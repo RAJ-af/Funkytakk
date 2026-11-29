@@ -37,6 +37,7 @@ import com.example.ui.components.MomentVideoPlayerDialog
 import com.example.ui.screens.post.CreatePostScreen
 import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
+import com.example.util.ToastDeduper
 import kotlinx.coroutines.launch
 
 private class MomentTabFeedState(val tabKey: String) {
@@ -197,11 +198,10 @@ fun MomentsTabContent(
                         updateMomentEverywhere(moment.id) {
                             it.copy(liked_by_me = prevLiked, likes_count = prevCount)
                         }
-                        Toast.makeText(
+                        ToastDeduper.showOnce(
                             context,
-                            err.message ?: "Something went wrong. Try again",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                            err.message ?: com.example.util.ErrorMapper.MSG_MOMENTS_RETRY
+                        )
                     }
                 }
         }
@@ -253,10 +253,13 @@ fun MomentsTabContent(
             feed.hasLoadedOnce = true
             feed.errorMessage = null
         }.onFailure { err ->
-            val msg = com.example.util.ErrorMapper.map(err)
+            val msg = com.example.util.ErrorMapper.mapMomentsError(
+                throwable = err,
+                isOnline = isOnline
+            )
             feed.errorMessage = msg
             if (feed.items.isNotEmpty()) {
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                com.example.util.ToastDeduper.showOnce(context, msg)
             }
         }
 
@@ -466,11 +469,10 @@ fun MomentsTabContent(
                                         ).show()
                                     }.onFailure { err ->
                                         updateAuthorFollowEverywhere(moment.author.id, prevFollowing)
-                                        Toast.makeText(
+                                        com.example.util.ToastDeduper.showOnce(
                                             context,
-                                            err.message ?: "Something went wrong. Try again",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                            err.message ?: com.example.util.ErrorMapper.MSG_MOMENTS_RETRY
+                                        )
                                     }
                                 }
                             },
@@ -623,7 +625,7 @@ fun MomentsTabContent(
                                 onClick = {
                                     showTopMenu = false
                                     if (!isOnline) {
-                                        Toast.makeText(context, com.example.util.ErrorMapper.MSG_OFFLINE, Toast.LENGTH_SHORT).show()
+                                        com.example.util.ToastDeduper.showOnce(context, com.example.util.ErrorMapper.MSG_NO_INTERNET)
                                     } else {
                                         showCreatePostSheet = true
                                     }
@@ -729,11 +731,10 @@ fun MomentsTabContent(
                                                 MomentsRepository.markMomentNotInterested(context, targetId)
                                                     .onFailure { err ->
                                                         if ((err as? MomentRpcException)?.isNotFound != true) {
-                                                            Toast.makeText(
+                                                            com.example.util.ToastDeduper.showOnce(
                                                                 context,
-                                                                err.message ?: "Something went wrong. Try again",
-                                                                Toast.LENGTH_SHORT
-                                                            ).show()
+                                                                err.message ?: com.example.util.ErrorMapper.MSG_MOMENTS_RETRY
+                                                            )
                                                         }
                                                     }
                                             }
@@ -808,11 +809,10 @@ fun MomentsTabContent(
                                                         if ((err as? MomentRpcException)?.isNotFound == true) {
                                                             removeMomentEverywhere(targetId)
                                                         }
-                                                        Toast.makeText(
+                                                        com.example.util.ToastDeduper.showOnce(
                                                             context,
-                                                            err.message ?: "Something went wrong. Try again",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
+                                                            err.message ?: com.example.util.ErrorMapper.MSG_MOMENTS_RETRY
+                                                        )
                                                     }
                                             }
                                         }

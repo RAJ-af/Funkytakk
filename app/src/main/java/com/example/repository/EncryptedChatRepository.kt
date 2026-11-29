@@ -51,7 +51,9 @@ object EncryptedChatRepository {
     private const val TAG = "EncryptedChatRepo"
     private const val KEY_CACHE_TTL_MS = 10 * 60 * 1000L
     private const val MAX_AUTO_RETRIES = 3
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + com.example.util.networkOnlyExceptionHandler(TAG)
+    )
 
     private data class CachedPublicKey(
         val publicKey: String,

@@ -2554,6 +2554,47 @@ fun SoftBackChevronIcon(
 }
 
 @Composable
+fun SoftMinimizeCallIcon(
+    modifier: Modifier = Modifier,
+    size: Dp = 24.dp,
+    color: Color = Color.White
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.095f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Top-right inward collapse arrow
+        val topRightShaft = Path().apply {
+            moveTo(w * 0.80f, h * 0.20f)
+            lineTo(w * 0.57f, h * 0.43f)
+        }
+        val topRightHead = Path().apply {
+            moveTo(w * 0.56f, h * 0.27f)
+            lineTo(w * 0.56f, h * 0.44f)
+            lineTo(w * 0.73f, h * 0.44f)
+        }
+
+        // Bottom-left inward collapse arrow
+        val bottomLeftShaft = Path().apply {
+            moveTo(w * 0.20f, h * 0.80f)
+            lineTo(w * 0.43f, h * 0.57f)
+        }
+        val bottomLeftHead = Path().apply {
+            moveTo(w * 0.27f, h * 0.56f)
+            lineTo(w * 0.44f, h * 0.56f)
+            lineTo(w * 0.44f, h * 0.73f)
+        }
+
+        drawPath(topRightShaft, color = color, style = stroke)
+        drawPath(topRightHead, color = color, style = stroke)
+        drawPath(bottomLeftShaft, color = color, style = stroke)
+        drawPath(bottomLeftHead, color = color, style = stroke)
+    }
+}
+
+@Composable
 fun SoftPhoneCallIcon(
     modifier: Modifier = Modifier,
     size: Dp = 22.dp,

@@ -227,6 +227,7 @@ fun FriendlyErrorRetryCard(
     testTagPrefix: String = "screen"
 ) {
     val funkyColors = LocalFunkyColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = funkyColors.surface,
@@ -272,14 +273,21 @@ fun FriendlyErrorRetryCard(
                 )
             }
             Button(
-                onClick = onRetry,
-                enabled = isOnline,
+                onClick = {
+                    val onlineNow = AppNetworkManager.checkConnection(context)
+                    if (onlineNow) {
+                        onRetry()
+                    } else {
+                        com.example.util.ToastDeduper.showOnce(
+                            context,
+                            com.example.util.ErrorMapper.MSG_NO_INTERNET
+                        )
+                    }
+                },
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = funkyColors.mango,
-                    contentColor = funkyColors.onMango,
-                    disabledContainerColor = funkyColors.soft,
-                    disabledContentColor = funkyColors.mute
+                    contentColor = funkyColors.onMango
                 ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)

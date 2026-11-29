@@ -17,7 +17,7 @@ android {
     minSdk = 28
     targetSdk = 36
     versionCode = project.findProperty("APP_VERSION_CODE")?.toString()?.toIntOrNull() ?: 1
-    versionName = project.findProperty("APP_VERSION_NAME")?.toString() ?: "0.9.0-beta1"
+    versionName = project.findProperty("APP_VERSION_NAME")?.toString() ?: "0.9.0-beta2"
 
     buildConfigField("String", "GROUP_INVITE_HOST", "\"funkytalk-f1aae.web.app\"")
 

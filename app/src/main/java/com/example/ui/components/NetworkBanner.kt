@@ -47,11 +47,19 @@ fun GlobalConnectivityBanner(
 
     val bgColor by animateColorAsState(
         targetValue = when (bannerState) {
-            ConnectivityBannerState.Offline -> Color(0xFFDC2626)
+            ConnectivityBannerState.Offline -> Color(0xFFFFB627)
             ConnectivityBannerState.BackOnline -> Color(0xFF16A34A)
             ConnectivityBannerState.Hidden -> Color.Transparent
         },
         label = "connectivity_banner_color"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when (bannerState) {
+            ConnectivityBannerState.Offline -> Color(0xFF14110A)
+            ConnectivityBannerState.BackOnline -> Color.White
+            ConnectivityBannerState.Hidden -> Color.Transparent
+        },
+        label = "connectivity_banner_content_color"
     )
 
     AnimatedVisibility(
@@ -77,7 +85,7 @@ fun GlobalConnectivityBanner(
                 Box(
                     modifier = Modifier
                         .size(7.dp)
-                        .background(Color.White, CircleShape)
+                        .background(contentColor, CircleShape)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
@@ -86,7 +94,7 @@ fun GlobalConnectivityBanner(
                     } else {
                         "No internet connection"
                     },
-                    color = Color.White,
+                    color = contentColor,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )

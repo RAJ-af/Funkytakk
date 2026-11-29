@@ -112,13 +112,8 @@ class AuthViewModel : ViewModel() {
     var tempOnboardingLearningLanguage = ""
     var tempOnboardingHobbies = emptyList<String>()
 
-    private val safeMainExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
-        if (throwable is kotlinx.coroutines.CancellationException) return@CoroutineExceptionHandler
-        Log.w("AuthViewModel", "Handled coroutine error (${throwable.javaClass.simpleName}): ${throwable.message}")
-        if (!com.example.util.ErrorMapper.isNetworkException(throwable)) {
-            TelemetryManager.recordNonFatal("auth_vm_coroutine", throwable)
-        }
-    }
+    private val safeMainExceptionHandler = com.example.util.networkOnlyExceptionHandler("AuthViewModelMain")
+    private val safeIoContext = Dispatchers.IO + com.example.util.networkOnlyExceptionHandler("AuthViewModelIO")
 
     private val _authState = MutableStateFlow<AuthState>(AuthState.Idle)
     val authState: StateFlow<AuthState> = _authState
@@ -343,7 +338,7 @@ class AuthViewModel : ViewModel() {
     }
 
     fun checkAccountReview(context: Context, onReviewEnded: (() -> Unit)? = null) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val res = ModerationManager.fetchMyAccountReview(context)
                 val isUnderReview = res.getOrNull()?.under_review == true
@@ -362,7 +357,7 @@ class AuthViewModel : ViewModel() {
 
     fun refreshModerationStatus(context: Context) {
         checkAccountReview(context)
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val status = ModerationManager.fetchMyModerationStatus(context)
                 _myModerationStatus.value = status
@@ -619,7 +614,7 @@ class AuthViewModel : ViewModel() {
             }
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val res = SupabaseClient.api.respondToSpeakerRequest(
                     auth = token,
@@ -639,7 +634,7 @@ class AuthViewModel : ViewModel() {
     fun refreshActiveRoomSpeakers(roomId: String, context: Context? = null) {
         val ctx = context ?: FunkyTalkApplication.appContext
         val token = ctx?.let { SupabaseSessionManager.getBearerToken(it) } ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val res = SupabaseClient.api.getRoomParticipants(auth = token, roomIdEq = "eq.$roomId")
                 if (res.isSuccessful) {
@@ -672,7 +667,7 @@ class AuthViewModel : ViewModel() {
 
     fun checkPendingSpeakerRequestsForHost(roomId: String, context: Context? = null) {
         val ctx = context ?: FunkyTalkApplication.appContext
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 if (ctx != null) {
                     SupabaseSessionManager.ensureActiveSession(ctx)
@@ -751,7 +746,7 @@ class AuthViewModel : ViewModel() {
 
     fun checkMySpeakerRequest(roomId: String, context: Context? = null) {
         val ctx = context ?: FunkyTalkApplication.appContext
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 if (ctx != null) {
                     SupabaseSessionManager.ensureActiveSession(ctx)
@@ -817,7 +812,7 @@ class AuthViewModel : ViewModel() {
             ?: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400"
 
         val token = SupabaseSessionManager.getBearerToken(context)
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 var reqId = "req_${System.currentTimeMillis()}"
                 var isSuccess = false
@@ -941,7 +936,7 @@ class AuthViewModel : ViewModel() {
     ) {
         val ctx = context ?: FunkyTalkApplication.appContext
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 if (ctx != null) {
                     SupabaseSessionManager.ensureActiveSession(ctx)
@@ -1020,7 +1015,7 @@ class AuthViewModel : ViewModel() {
         val ctx = context ?: FunkyTalkApplication.appContext
         val token = ctx?.let { SupabaseSessionManager.getBearerToken(it) } ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val res = SupabaseClient.api.inviteToSpeakerSeat(
                     auth = token,
@@ -1060,7 +1055,7 @@ class AuthViewModel : ViewModel() {
         val ctx = context ?: FunkyTalkApplication.appContext
         val token = ctx?.let { SupabaseSessionManager.getBearerToken(it) } ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val res = SupabaseClient.api.respondToSpeakerInvite(
                     auth = token,
@@ -1109,7 +1104,7 @@ class AuthViewModel : ViewModel() {
         val myUid = ctx?.let { SupabaseSessionManager.getUserId(it) }
             ?: (authState.value as? AuthState.Success)?.user?.uid
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val map = mutableMapOf<String, Any?>("p_room_id" to roomId)
                 if (!targetUserId.isNullOrBlank()) {
@@ -1194,7 +1189,7 @@ class AuthViewModel : ViewModel() {
         com.example.service.VoiceRoomOverlayManager.onToggleMicAction = { toggleMic(context) }
         com.example.service.VoiceRoomOverlayManager.onLeaveRoomAction = { leaveRoom(context, trigger = "notification_leave_action") }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 // Resolve hostId from DB if not known yet
                 var effectiveHostId = hostId ?: _activeRoomHostId.value
@@ -1317,7 +1312,7 @@ class AuthViewModel : ViewModel() {
 
         Log.i("VoiceRoomLifecycle", "RPC host_rejoin_voice_room: roomId=$roomId, trigger=$trigger, isHost=$isHost")
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val resp = SupabaseClient.api.hostRejoinVoiceRoom(
                     auth = token,
@@ -1397,7 +1392,7 @@ class AuthViewModel : ViewModel() {
             val userObj = (authState.value as? AuthState.Success)?.user
             val username = userObj?.displayName?.ifBlank { null } ?: userObj?.username?.ifBlank { null } ?: "Someone"
 
-            viewModelScope.launch(Dispatchers.IO) {
+            viewModelScope.launch(safeIoContext) {
                 // 1. Broadcast cancellation of any pending speaker request for this user
                 try {
                     VoiceRoomRealtimeManager.broadcastSpeakerRequest(
@@ -1494,7 +1489,7 @@ class AuthViewModel : ViewModel() {
                 timeZone = java.util.TimeZone.getTimeZone("UTC")
             }.format(java.util.Date())
 
-            viewModelScope.launch(Dispatchers.IO) {
+            viewModelScope.launch(safeIoContext) {
                 // Broadcast host away event
                 try {
                     VoiceRoomRealtimeManager.broadcastRoomLifecycle(
@@ -1565,7 +1560,7 @@ class AuthViewModel : ViewModel() {
                 timeZone = java.util.TimeZone.getTimeZone("UTC")
             }.format(java.util.Date())
 
-            viewModelScope.launch(Dispatchers.IO) {
+            viewModelScope.launch(safeIoContext) {
                 // Broadcast room_ended to realtime immediately so all participants exit
                 try {
                     VoiceRoomRealtimeManager.broadcastRoomLifecycle(
@@ -1627,7 +1622,7 @@ class AuthViewModel : ViewModel() {
             return
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val token = SupabaseSessionManager.getBearerToken(context)
                 val resp = SupabaseClient.api.getVoiceRoomById(auth = token, idEq = "eq.$roomId")
@@ -1737,7 +1732,7 @@ class AuthViewModel : ViewModel() {
         val clean = codeOrId.trim()
         if (clean.isBlank()) return
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             withContext(Dispatchers.Main) {
                 Toast.makeText(context, "Opening room $clean...", Toast.LENGTH_SHORT).show()
             }
@@ -1940,10 +1935,14 @@ class AuthViewModel : ViewModel() {
                         // Never lock out an already-cached/onboarded user with verify_error on cold start or expired JWT;
                         // log quietly for diagnostics while API calls auto-refresh when needed.
                         Log.w("AuthViewModel", "Background boot session refresh deferred (online=$online, hasLocalSession=$hasLocalSession)")
-                        com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
-                            source = "BootSessionRefresh",
-                            message = "Deferred background token refresh (online=$online)"
-                        )
+                        if (online) {
+                            com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
+                                source = "BootSessionRefresh",
+                                message = "Deferred background token refresh"
+                            )
+                        } else {
+                            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("AUTH", "Boot refresh deferred (offline)")
+                        }
                         return@launch
                     }
 
@@ -1989,9 +1988,17 @@ class AuthViewModel : ViewModel() {
                 }
 
                 if (verifiedUid.isNullOrBlank()) {
-                    Log.w("AuthViewModel", "Boot session verification failed")
-                    _sessionVerificationState.value = SessionVerificationState.Failed(com.example.util.ErrorMapper.MSG_UNAUTHORIZED)
-                    _authState.value = AuthState.Error(com.example.util.ErrorMapper.MSG_UNAUTHORIZED)
+                    val onlineNow = com.example.ui.components.AppNetworkManager.checkConnection(context)
+                    if (!onlineNow && firebaseAuth?.currentUser != null) {
+                        Log.w("AuthViewModel", "Boot session verification paused offline — preserving Firebase session")
+                        com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("AUTH", "Cold start offline with Firebase user")
+                        _sessionVerificationState.value = SessionVerificationState.Failed(com.example.util.ErrorMapper.MSG_NO_INTERNET)
+                        _authState.value = AuthState.Error(com.example.util.ErrorMapper.MSG_NO_INTERNET)
+                    } else {
+                        Log.w("AuthViewModel", "Boot session verification failed")
+                        _sessionVerificationState.value = SessionVerificationState.Failed(com.example.util.ErrorMapper.MSG_UNAUTHORIZED)
+                        _authState.value = AuthState.Error(com.example.util.ErrorMapper.MSG_UNAUTHORIZED)
+                    }
                     return@launch
                 }
 
@@ -2513,7 +2520,7 @@ class AuthViewModel : ViewModel() {
         displayName: String?,
         accessToken: String? = null
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val bearerToken = if (!accessToken.isNullOrBlank()) {
                     if (accessToken.startsWith("Bearer ")) accessToken else "Bearer $accessToken"
@@ -3880,11 +3887,19 @@ class AuthViewModel : ViewModel() {
     // --- Account Deletion Flow ---
 
     fun checkDeletionStatus(context: Context) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             val prefs = context.applicationContext.getSharedPreferences("funky_deletion_cache", Context.MODE_PRIVATE)
             val cachedPending = prefs.getBoolean("pending_deletion", false)
             if (cachedPending && _deletionStatus.value !is DeletionStatusState.Pending) {
                 _deletionStatus.value = DeletionStatusState.Checking
+            }
+            if (!com.example.ui.components.AppNetworkManager.isOnline.value) {
+                if (cachedPending) {
+                    _deletionStatus.value = DeletionStatusState.Failed(com.example.util.ErrorMapper.MSG_NO_INTERNET)
+                } else {
+                    _deletionStatus.value = DeletionStatusState.Clear
+                }
+                return@launch
             }
             try {
                 val activeUid = SupabaseSessionManager.ensureActiveSession(context)
@@ -3937,23 +3952,29 @@ class AuthViewModel : ViewModel() {
                 } else {
                     val errBody = response.errorBody()?.string()?.trim().orEmpty()
                     Log.w("AuthViewModel", "getMyDeletionStatus error ${response.code()}: $errBody")
-                    com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
-                        source = "DeletionStatusCheck",
-                        message = "HTTP ${response.code()} checking deletion status"
-                    )
+                    TelemetryManager.recordRpcFailure("DeletionStatusCheck", response.code(), errBody)
                     if (cachedPending) {
                         _deletionStatus.value = DeletionStatusState.Failed(com.example.util.ErrorMapper.mapHttp(response.code(), errBody))
                     } else {
                         _deletionStatus.value = DeletionStatusState.Clear
                     }
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
-                Log.w("AuthViewModel", "checkDeletionStatus exception: ${e.message}")
-                com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
-                    source = "DeletionStatusCheck",
-                    message = e.message ?: "Network error",
-                    throwable = e
-                )
+                Log.w("AuthViewModel", "checkDeletionStatus exception: ${e.javaClass.simpleName}")
+                if (com.example.util.ErrorMapper.isNetworkException(e)) {
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "RPC",
+                        "DeletionStatusCheck failed (offline/${e.javaClass.simpleName})"
+                    )
+                } else {
+                    com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
+                        source = "DeletionStatusCheck",
+                        message = e.message ?: "Error checking deletion status",
+                        throwable = e
+                    )
+                }
                 if (cachedPending) {
                     _deletionStatus.value = DeletionStatusState.Failed(com.example.util.ErrorMapper.map(e))
                 } else {
@@ -3964,7 +3985,7 @@ class AuthViewModel : ViewModel() {
     }
 
     fun cancelAccountDeletion(context: Context, onResult: (Boolean, String?) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val token = SupabaseSessionManager.getBearerToken(context)
                 val response = SupabaseClient.api.cancelMyAccountDeletion(
@@ -4013,7 +4034,7 @@ class AuthViewModel : ViewModel() {
         onSuccess: (DeletionReceiptData) -> Unit,
         onError: (String) -> Unit
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             try {
                 val fbUser = FirebaseAuth.getInstance().currentUser
                 if (fbUser == null) {
@@ -4115,7 +4136,7 @@ class AuthViewModel : ViewModel() {
     }
 
     fun finalizeDeletionAndSignOut(context: Context, onComplete: () -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(safeIoContext) {
             val prefs = context.getSharedPreferences("account_deletion_prefs", Context.MODE_PRIVATE)
             val shouldErase = prefs.getBoolean("pending_erase_local_chats", false)
             val targetUid = prefs.getString("pending_erase_uid", null)

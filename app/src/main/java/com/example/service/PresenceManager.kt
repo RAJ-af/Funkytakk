@@ -8,16 +8,20 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.example.BuildConfig
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
+import com.example.ui.components.AppNetworkManager
+import com.example.util.networkOnlyExceptionHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 object PresenceManager : DefaultLifecycleObserver {
     private const val TAG = "PresenceManager"
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + networkOnlyExceptionHandler(TAG))
     private var heartbeatJob: Job? = null
     private var appContext: Context? = null
 
@@ -45,7 +49,9 @@ object PresenceManager : DefaultLifecycleObserver {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
             while (isActive) {
-                sendHeartbeat()
+                if (AppNetworkManager.isOnline.value) {
+                    sendHeartbeat()
+                }
                 delay(60_000L) // repeating every 60 seconds
             }
         }
@@ -56,10 +62,11 @@ object PresenceManager : DefaultLifecycleObserver {
         heartbeatJob = null
     }
 
-    private fun sendHeartbeat() {
+    private suspend fun sendHeartbeat() {
         val context = appContext ?: return
+        if (!AppNetworkManager.isOnline.value) return
         val userId = SupabaseSessionManager.getUserId(context) ?: return
-        
+
         // Skip calling if user hasn't completed onboarding yet
         val prefs = context.getSharedPreferences("funky_talk_prefs", Context.MODE_PRIVATE)
         val isOnboardingComplete = prefs.getBoolean("profile_onboarding_complete_$userId", false)
@@ -68,26 +75,27 @@ object PresenceManager : DefaultLifecycleObserver {
             return
         }
 
-        scope.launch {
-            try {
-                val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                    ?: SupabaseSessionManager.getBearerToken(context)
-                    ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
+        try {
+            val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                ?: SupabaseSessionManager.getBearerToken(context)
+                ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
 
-                val response = SupabaseClient.api.heartbeat(auth = token)
-                if (response.isSuccessful) {
-                    Log.d(TAG, "Heartbeat sent successfully")
-                } else {
-                    Log.e(TAG, "Failed to send heartbeat: ${response.code()} ${response.message()}")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error sending heartbeat: ${e.message}")
+            val response = SupabaseClient.api.heartbeat(auth = token)
+            if (response.isSuccessful) {
+                Log.d(TAG, "Heartbeat sent successfully")
+            } else {
+                Log.w(TAG, "Failed to send heartbeat: ${response.code()} ${response.message()}")
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "Error sending heartbeat: ${e.javaClass.simpleName}")
         }
     }
 
     private fun goOffline() {
         val context = appContext ?: return
+        if (!AppNetworkManager.isOnline.value) return
         val userId = SupabaseSessionManager.getUserId(context) ?: return
 
         // Skip calling if user hasn't completed onboarding yet
@@ -108,10 +116,12 @@ object PresenceManager : DefaultLifecycleObserver {
                 if (response.isSuccessful) {
                     Log.d(TAG, "Set offline successfully")
                 } else {
-                    Log.e(TAG, "Failed to set offline: ${response.code()} ${response.message()}")
+                    Log.w(TAG, "Failed to set offline: ${response.code()} ${response.message()}")
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
-                Log.e(TAG, "Error setting offline: ${e.message}")
+                Log.w(TAG, "Error setting offline: ${e.javaClass.simpleName}")
             }
         }
     }

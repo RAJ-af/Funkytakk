@@ -18,12 +18,42 @@ import javax.net.ssl.SSLException
 object ErrorMapper {
 
     const val MSG_OFFLINE = "Can't reach FunkyTalk. Check your internet and try again."
+    const val MSG_NO_INTERNET = "No internet connection"
+    const val MSG_MOMENTS_RETRY = "Something went wrong. Tap to retry"
     const val MSG_UNAUTHORIZED = "Please sign in again."
     const val MSG_DEVICE_REVOKED = "You were signed out on this device."
     const val MSG_RATE_LIMITED = "Too many tries. Please wait a moment."
     const val MSG_SERVER_BUSY = "Server is busy. Please try again."
     const val MSG_PAYLOAD_TOO_LARGE = "File is too large to upload (20 MB max)."
     const val MSG_GENERIC = "Something went wrong. Please try again."
+
+    fun extractJsonErrorCode(rawBody: String?): String? {
+        val trimmed = rawBody?.trim().orEmpty()
+        if (trimmed.isBlank() || !trimmed.startsWith("{")) return null
+        return try {
+            val obj = org.json.JSONObject(trimmed)
+            listOf("error", "code")
+                .asSequence()
+                .map { obj.optString(it, "").trim() }
+                .firstOrNull { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun mapMomentsError(throwable: Throwable?, isOnline: Boolean = true): String {
+        if (!isOnline || isNetworkException(throwable)) return MSG_NO_INTERNET
+        val raw = throwable?.message?.lowercase().orEmpty()
+        if (raw.contains("unable to resolve host") ||
+            raw.contains("network") ||
+            raw.contains("timeout") ||
+            raw.contains("failed to connect") ||
+            raw.contains("offline")
+        ) {
+            return MSG_NO_INTERNET
+        }
+        return MSG_MOMENTS_RETRY
+    }
 
     fun isNetworkException(throwable: Throwable?): Boolean {
         var cur = throwable

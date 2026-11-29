@@ -45,7 +45,9 @@ object AppFlagsRepository {
 
     const val UPDATE_URL = "https://funkytalk.app/download" // TODO: replace with release download URL
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + com.example.util.networkOnlyExceptionHandler(TAG)
+    )
     private val refreshMutex = Mutex()
 
     @Volatile

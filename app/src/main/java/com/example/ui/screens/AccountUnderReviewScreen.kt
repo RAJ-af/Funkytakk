@@ -318,7 +318,9 @@ fun AccountUnderReviewScreen(
             TextButton(
                 onClick = {
                     isChecking = true
-                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    kotlinx.coroutines.CoroutineScope(
+                        kotlinx.coroutines.Dispatchers.IO + com.example.util.networkOnlyExceptionHandler("AccountUnderReview")
+                    ).launch {
                         try {
                             val res = ModerationManager.fetchMyAccountReview(context)
                             val isUnderReview = res.getOrNull()?.under_review == true

@@ -546,10 +546,20 @@ object PushNotificationManager : DefaultLifecycleObserver {
         var previousUnregistered = previousTokenToUnregister.isNullOrBlank()
 
         for (attempt in 1..MAX_RETRY_ATTEMPTS) {
+            if (!com.example.ui.components.AppNetworkManager.isOnline.value &&
+                !com.example.ui.components.AppNetworkManager.checkConnection(appCtx)
+            ) {
+                Log.d(TAG, "Push token registration paused while offline")
+                updateDebugState(appCtx, isRegistered = false, lastHttpStatus = "Offline", lastError = "Waiting for internet connection")
+                return false
+            }
             if (attempt > 1) {
                 val backoffMs = 1500L * (1 shl (attempt - 2)) // 1.5s, 3.0s
                 Log.d(TAG, "Retrying push token registration (attempt $attempt/$MAX_RETRY_ATTEMPTS) after ${backoffMs}ms...")
                 delay(backoffMs)
+                if (!com.example.ui.components.AppNetworkManager.isOnline.value) {
+                    return false
+                }
             }
 
             try {

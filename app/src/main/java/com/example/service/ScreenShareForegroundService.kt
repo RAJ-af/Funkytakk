@@ -46,6 +46,11 @@ class ScreenShareForegroundService : Service() {
             private set
 
         fun start(context: Context, roomTitle: String? = null) {
+            startImmediate(context, roomTitle)
+        }
+
+        @JvmStatic
+        fun startImmediate(context: Context, roomTitle: String? = null): Boolean {
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, ScreenShareForegroundService::class.java).apply {
                 action = ACTION_START
@@ -53,10 +58,22 @@ class ScreenShareForegroundService : Service() {
                     putExtra(EXTRA_ROOM_TITLE, roomTitle)
                 }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                appCtx.startForegroundService(intent)
-            } else {
-                appCtx.startService(intent)
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    appCtx.startForegroundService(intent)
+                } else {
+                    appCtx.startService(intent)
+                }
+                true
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start ScreenShareForegroundService immediately: ${e.javaClass.simpleName}", e)
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "FGS",
+                    "startImmediate failed (${e.javaClass.simpleName})"
+                )
+                isRunning = false
+                _runningFlow.value = false
+                false
             }
         }
 
@@ -110,6 +127,10 @@ class ScreenShareForegroundService : Service() {
                     _runningFlow.value = true
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to enter mediaProjection foreground state: ${e.message}", e)
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "FGS",
+                        "startForeground failed (${e.javaClass.simpleName})"
+                    )
                     isRunning = false
                     _runningFlow.value = false
                     onStopRequested?.invoke("fgs_start_failed")

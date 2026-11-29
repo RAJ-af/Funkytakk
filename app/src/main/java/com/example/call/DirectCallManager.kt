@@ -147,7 +147,9 @@ object DirectCallManager {
     private const val DISCONNECT_WATCHDOG_MS = 20_000L
     private const val REMOTE_SPEAK_HOLD_MS = 750L
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + com.example.util.networkOnlyExceptionHandler(TAG)
+    )
     private val callMutex = Mutex()
 
     private val _state = MutableStateFlow(DirectCallUiState())
@@ -1175,13 +1177,25 @@ object DirectCallManager {
         return try {
             SupabaseSessionManager.ensureActiveSession(context)
             var bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                ?: return StartCallOutcome.Failure(mapCallErrorCode("unauthenticated"))
+                ?: run {
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "RPC",
+                        "start-call failed (unauthenticated)"
+                    )
+                    return StartCallOutcome.Failure(mapCallErrorCode("unauthenticated"))
+                }
 
             var resp = SupabaseClient.api.startCall(auth = bearer, body = StartCallRequest(callee_id = calleeId))
             if (resp.code() == 401) {
                 SupabaseSessionManager.forceRefreshSession(context)
                 bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                    ?: return StartCallOutcome.Failure(mapCallErrorCode("unauthenticated"))
+                    ?: run {
+                        com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                            "RPC",
+                            "start-call failed (HTTP 401, error=unauthenticated)"
+                        )
+                        return StartCallOutcome.Failure(mapCallErrorCode("unauthenticated"))
+                    }
                 resp = SupabaseClient.api.startCall(auth = bearer, body = StartCallRequest(callee_id = calleeId))
             }
 
@@ -1192,18 +1206,30 @@ object DirectCallManager {
                     StartCallOutcome.Success(parsed)
                 } else {
                     val code = extractErrorCode(raw) ?: "daily_token_failed"
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "RPC",
+                        "start-call failed (HTTP ${resp.code()}, error=$code)"
+                    )
                     StartCallOutcome.Failure(mapCallErrorCode(code))
                 }
             } else {
-                val errRaw = resp.errorBody()?.string().orEmpty()
+                val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
                 val code = extractErrorCode(errRaw)
                     ?: if (resp.code() == 401) "unauthenticated" else "daily_token_failed"
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "RPC",
+                    "start-call failed (HTTP ${resp.code()}, error=$code)"
+                )
                 StartCallOutcome.Failure(mapCallErrorCode(code))
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             Log.w(TAG, "start-call failed: ${e.javaClass.simpleName}")
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                "RPC",
+                "start-call failed (${e.javaClass.simpleName})"
+            )
             StartCallOutcome.Failure(mapCallErrorCode("daily_token_failed"))
         }
     }
@@ -1212,13 +1238,25 @@ object DirectCallManager {
         return try {
             SupabaseSessionManager.ensureActiveSession(context)
             var bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                ?: return CallTokenOutcome.Failure(mapCallErrorCode("unauthenticated"))
+                ?: run {
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "RPC",
+                        "call-token failed (unauthenticated)"
+                    )
+                    return CallTokenOutcome.Failure(mapCallErrorCode("unauthenticated"))
+                }
 
             var resp = SupabaseClient.api.callToken(auth = bearer, body = CallTokenRequest(call_id = callId, action = action))
             if (resp.code() == 401) {
                 SupabaseSessionManager.forceRefreshSession(context)
                 bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                    ?: return CallTokenOutcome.Failure(mapCallErrorCode("unauthenticated"))
+                    ?: run {
+                        com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                            "RPC",
+                            "call-token failed (HTTP 401, error=unauthenticated)"
+                        )
+                        return CallTokenOutcome.Failure(mapCallErrorCode("unauthenticated"))
+                    }
                 resp = SupabaseClient.api.callToken(auth = bearer, body = CallTokenRequest(call_id = callId, action = action))
             }
 
@@ -1229,18 +1267,30 @@ object DirectCallManager {
                     CallTokenOutcome.Success(parsed)
                 } else {
                     val code = extractErrorCode(raw) ?: "daily_token_failed"
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "RPC",
+                        "call-token failed (HTTP ${resp.code()}, error=$code)"
+                    )
                     CallTokenOutcome.Failure(mapCallErrorCode(code))
                 }
             } else {
-                val errRaw = resp.errorBody()?.string().orEmpty()
+                val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
                 val code = extractErrorCode(errRaw)
                     ?: if (resp.code() == 401) "unauthenticated" else "daily_token_failed"
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "RPC",
+                    "call-token failed (HTTP ${resp.code()}, error=$code)"
+                )
                 CallTokenOutcome.Failure(mapCallErrorCode(code))
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             Log.w(TAG, "call-token failed: ${e.javaClass.simpleName}")
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                "RPC",
+                "call-token failed (${e.javaClass.simpleName})"
+            )
             CallTokenOutcome.Failure(mapCallErrorCode("daily_token_failed"))
         }
     }

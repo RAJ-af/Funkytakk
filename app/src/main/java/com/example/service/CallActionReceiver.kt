@@ -36,9 +36,10 @@ class CallActionReceiver : BroadcastReceiver() {
                 PushNotificationManager.cancelIncomingCallNotification(appCtx, callId)
                 val pendingResult = goAsync()
                 val job = DirectCallManager.declineIncomingCall(appCtx, callId)
-                CoroutineScope(Dispatchers.IO).launch {
+                CoroutineScope(Dispatchers.IO + com.example.util.networkOnlyExceptionHandler(TAG)).launch {
                     try {
                         withTimeoutOrNull(7_000L) { job.join() }
+                    } catch (_: Exception) {
                     } finally {
                         pendingResult.finish()
                     }
@@ -47,9 +48,10 @@ class CallActionReceiver : BroadcastReceiver() {
             ACTION_HANGUP_CALL -> {
                 Log.i(TAG, "Hang up call action received")
                 val pendingResult = goAsync()
-                CoroutineScope(Dispatchers.IO).launch {
+                CoroutineScope(Dispatchers.IO + com.example.util.networkOnlyExceptionHandler(TAG)).launch {
                     try {
                         DirectCallManager.hangUp(appCtx, "notification_hangup")
+                    } catch (_: Exception) {
                     } finally {
                         pendingResult.finish()
                     }

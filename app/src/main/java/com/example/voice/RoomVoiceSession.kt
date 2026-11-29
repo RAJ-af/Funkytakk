@@ -197,14 +197,23 @@ class RoomVoiceSession(
                 )
                 null
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
-            Log.e(TAG, "fetchRoomToken exception with stack trace", e)
+            Log.w(TAG, "fetchRoomToken exception (${e.javaClass.simpleName})")
             lastTokenErrorMsg = "Network error connecting voice"
-            com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
-                source = "RoomVoiceToken",
-                message = e.message ?: "Token request failed",
-                throwable = e
-            )
+            if (com.example.util.ErrorMapper.isNetworkException(e)) {
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "RPC",
+                    "get-room-token failed (offline/${e.javaClass.simpleName})"
+                )
+            } else {
+                com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
+                    source = "RoomVoiceToken",
+                    message = e.message ?: "Token request failed",
+                    throwable = e
+                )
+            }
             null
         }
     }

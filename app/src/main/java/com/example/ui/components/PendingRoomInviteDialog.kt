@@ -43,9 +43,12 @@ object RoomInviteOverlayManager {
     var currentInvite by mutableStateOf<ActiveRoomInviteInfo?>(null)
 
     fun checkAndShowPendingInvite(context: Context) {
+        if (!com.example.ui.components.AppNetworkManager.isOnline.value) return
         val uid = SupabaseSessionManager.getUserId(context) ?: return
         val token = SupabaseSessionManager.getBearerToken(context)
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+        kotlinx.coroutines.CoroutineScope(
+            Dispatchers.IO + com.example.util.networkOnlyExceptionHandler("RoomInviteOverlay")
+        ).launch {
             try {
                 val res = SupabaseClient.api.getPendingRoomInvites(auth = token, inviteeIdEq = "eq.$uid")
                 if (res.isSuccessful && !res.body().isNullOrEmpty()) {

@@ -13,11 +13,7 @@ import java.util.*
 
 object NotificationsManager {
     private const val TAG = "NotificationsManager"
-    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        if (throwable !is CancellationException) {
-            Log.w(TAG, "NotificationsManager scope error: ${throwable.message}")
-        }
-    }
+    private val exceptionHandler = com.example.util.networkOnlyExceptionHandler(TAG)
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler)
 
     private val _notifications = MutableStateFlow<List<SupabaseNotification>>(emptyList())
@@ -63,6 +59,7 @@ object NotificationsManager {
     }
 
     fun fetchNotifications(context: Context) {
+        if (!com.example.ui.components.AppNetworkManager.isOnline.value) return
         scope.launch {
             try {
                 val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)

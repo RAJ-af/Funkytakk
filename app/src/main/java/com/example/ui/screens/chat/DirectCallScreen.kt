@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -61,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,12 +72,12 @@ import com.example.call.DirectCallUiState
 import com.example.ui.components.CircleFlag
 import com.example.ui.components.RiverFlowBackground
 import com.example.ui.components.SecureWindow
-import com.example.ui.components.SoftBackChevronIcon
 import com.example.ui.components.SoftBlockIcon
 import com.example.ui.components.SoftCheckIcon
 import com.example.ui.components.SoftCloseIcon
 import com.example.ui.components.SoftMicIcon
 import com.example.ui.components.SoftMicOffIcon
+import com.example.ui.components.SoftMinimizeCallIcon
 import com.example.ui.components.SoftPhoneCallIcon
 import com.example.ui.components.SoftPhoneEndIcon
 import com.example.ui.components.SoftShieldIcon
@@ -97,8 +97,9 @@ private val CALL_REPORT_CATEGORIES = listOf(
 
 /**
  * Full-screen 1:1 Voice Call UI rendered over Daily.co (audio-only).
- * - Uses RiverFlowBackground (animated obsidian -> amber -> gold gradient).
+ * - Uses RiverFlowBackground (pure OLED-black ambient mesh glow).
  * - Sets FLAG_SECURE via SecureWindow(forceAlways = true) to block screenshots & recording.
+ * - Top-left minimize icon collapses the call into ReturnToCallBanner.
  * - No recording, no transcript, no add-person button, and never displays E2EE text.
  * - Reserves a top-right structural placeholder slot for a future Notes button.
  */
@@ -138,7 +139,7 @@ fun DirectCallScreen(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "ringPulse"
@@ -147,7 +148,7 @@ fun DirectCallScreen(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1150, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "speakPulse"
@@ -220,31 +221,34 @@ fun DirectCallScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 22.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar: Back minimize button on left, reserved 48.dp placeholder slot on right for future Notes button
+            // Top bar: Sleek frosted Minimize pill on left, reserved 48.dp placeholder slot on right for future Notes button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF14161D).copy(alpha = 0.86f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
                         .clickable(enabled = state.phase != DirectCallPhase.ENDED) {
                             onMinimize()
                         }
                         .testTag("direct_call_minimize_button")
-                        .semantics { contentDescription = "Minimize voice call" },
-                    contentAlignment = Alignment.Center
+                        .semantics { contentDescription = "Minimize voice call" }
                 ) {
-                    SoftBackChevronIcon(
-                        size = 24.dp,
-                        color = Color.White
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        SoftMinimizeCallIcon(
+                            size = 22.dp,
+                            color = Color.White
+                        )
+                    }
                 }
 
                 // Reserved layout slot for a future "Notes" button (not built in V1)
@@ -260,45 +264,53 @@ fun DirectCallScreen(
             // Center Avatar + Speaking / Ringing Halo + Country Flag Badge
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(180.dp)
+                modifier = Modifier.size(188.dp)
             ) {
+                // Soft static outer atmosphere ring
+                Box(
+                    modifier = Modifier
+                        .size(152.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.06f), CircleShape)
+                )
+
                 if (state.phase == DirectCallPhase.OUTGOING_RINGING ||
                     state.phase == DirectCallPhase.INCOMING_RINGING ||
                     state.phase == DirectCallPhase.CONNECTING ||
                     state.phase == DirectCallPhase.RECONNECTING
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val baseR = size.minDimension * 0.39f
-                        val expandR = baseR + (size.minDimension * 0.12f * ringPulse)
+                        val baseR = size.minDimension * 0.37f
+                        val expandR = baseR + (size.minDimension * 0.13f * ringPulse)
                         drawCircle(
-                            color = Color(0xFFFFC529).copy(alpha = (1f - ringPulse) * 0.34f),
+                            color = Color.White.copy(alpha = (1f - ringPulse) * 0.24f),
                             radius = expandR,
-                            style = Stroke(width = 2.4.dp.toPx())
+                            style = Stroke(width = 2.dp.toPx())
                         )
                     }
                 } else if (state.phase == DirectCallPhase.CONNECTED && state.isRemoteSpeaking) {
-                    // Light animated speaking glow ripple around avatar when remote user speaks
+                    // Subtle speaking glow ripple around avatar when remote user speaks
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val r1 = size.minDimension * 0.39f + (size.minDimension * 0.11f * speakPulse)
-                        val r2 = size.minDimension * 0.39f + (size.minDimension * 0.06f * ((speakPulse + 0.45f) % 1f))
+                        val r1 = size.minDimension * 0.37f + (size.minDimension * 0.12f * speakPulse)
+                        val r2 = size.minDimension * 0.37f + (size.minDimension * 0.065f * ((speakPulse + 0.45f) % 1f))
                         drawCircle(
-                            color = Color(0xFFFBBF24).copy(alpha = (1f - speakPulse) * 0.42f),
+                            color = Color(0xFF34D399).copy(alpha = (1f - speakPulse) * 0.38f),
                             radius = r1,
-                            style = Stroke(width = 3.dp.toPx())
+                            style = Stroke(width = 2.4.dp.toPx())
                         )
                         drawCircle(
-                            color = Color(0xFF34D399).copy(alpha = 0.28f),
+                            color = Color(0xFFFBBF24).copy(alpha = 0.24f),
                             radius = r2,
-                            style = Stroke(width = 2.dp.toPx())
+                            style = Stroke(width = 1.8.dp.toPx())
                         )
                     }
                 }
 
                 val avatarBorderColor by animateColorAsState(
                     targetValue = if (state.isRemoteSpeaking && state.phase == DirectCallPhase.CONNECTED) {
-                        Color(0xFFFBBF24)
+                        Color(0xFF34D399)
                     } else {
-                        Color.White.copy(alpha = 0.20f)
+                        Color.White.copy(alpha = 0.18f)
                     },
                     animationSpec = tween(220),
                     label = "avatarBorder"
@@ -306,14 +318,14 @@ fun DirectCallScreen(
 
                 Box(
                     modifier = Modifier
-                        .size(138.dp)
+                        .size(134.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(Color(0xFF282C37), Color(0xFF151820))
+                                colors = listOf(Color(0xFF1F242E), Color(0xFF0E1117))
                             )
                         )
-                        .border(2.5.dp, avatarBorderColor, CircleShape),
+                        .border(2.dp, avatarBorderColor, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     if (!state.peerAvatarUrl.isNullOrBlank()) {
@@ -338,11 +350,11 @@ fun DirectCallScreen(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 18.dp, bottom = 18.dp)
+                            .padding(end = 22.dp, bottom = 22.dp)
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF0A0B0E))
-                            .border(2.dp, Color(0xFF0A0B0E), CircleShape)
+                            .background(Color(0xFF050608))
+                            .border(2.dp, Color(0xFF050608), CircleShape)
                             .padding(1.5.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -356,14 +368,15 @@ fun DirectCallScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             // Peer name
             Text(
                 text = state.peerName.ifBlank { "User" },
                 color = Color.White,
-                fontSize = 27.sp,
+                fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -371,40 +384,63 @@ fun DirectCallScreen(
                     .testTag("direct_call_peer_name")
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Status text right under name
+            // Status pill right under name when not actively connected
             if (statusSubtext.isNotBlank() && state.phase != DirectCallPhase.CONNECTED) {
-                Text(
-                    text = statusSubtext,
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.testTag("direct_call_status_text")
-                )
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = Color.White.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                ) {
+                    Text(
+                        text = statusSubtext,
+                        color = Color.White.copy(alpha = 0.86f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp, vertical = 5.dp)
+                            .testTag("direct_call_status_text")
+                    )
+                }
             }
 
-            // Timer + soft voice wave icon during active/reconnecting call
+            // Tabular timer + soft voice wave icon inside sleek obsidian capsule during active/reconnecting call
             if (isTimerVisible) {
                 if (state.phase == DirectCallPhase.RECONNECTING) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.testTag("direct_call_timer_row")
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = Color(0xFF101319).copy(alpha = 0.90f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f))
                 ) {
-                    SoftVoiceWaveIcon(
-                        size = 20.dp,
-                        color = if (state.isMuted) Color(0xFF9CA3AF) else Color(0xFFFFD54F),
-                        levels = waveLevels
-                    )
-                    Text(
-                        text = timerFormatted,
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .testTag("direct_call_timer_row")
+                    ) {
+                        SoftVoiceWaveIcon(
+                            size = 18.dp,
+                            color = when {
+                                state.isMuted -> Color(0xFF9CA3AF)
+                                state.isRemoteSpeaking -> Color(0xFF34D399)
+                                else -> Color(0xFFFFD54F)
+                            },
+                            levels = waveLevels
+                        )
+                        Text(
+                            text = timerFormatted,
+                            color = Color.White.copy(alpha = 0.92f),
+                            style = TextStyle(
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            )
+                        )
+                    }
                 }
             }
 
@@ -412,22 +448,28 @@ fun DirectCallScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     shape = RoundedCornerShape(99.dp),
-                    color = Color(0xFFEF4444).copy(alpha = 0.24f),
-                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.55f))
+                    color = Color(0xFFEF4444).copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f))
                 ) {
-                    Text(
-                        text = "Muted",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                             .testTag("direct_call_muted_label")
-                    )
+                    ) {
+                        SoftMicOffIcon(size = 13.dp, color = Color(0xFFFCA5A5))
+                        Text(
+                            text = "Muted",
+                            color = Color(0xFFFEE2E2),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1.2f))
+            Spacer(modifier = Modifier.weight(1.25f))
 
             // Bottom Controls
             if (state.phase == DirectCallPhase.INCOMING_RINGING) {
@@ -442,9 +484,10 @@ fun DirectCallScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(70.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFFEF4444))
+                                .border(2.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                                 .clickable(onClick = onDecline)
                                 .testTag("direct_call_decline_button")
                                 .semantics { contentDescription = "Decline call" },
@@ -455,7 +498,7 @@ fun DirectCallScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Decline",
-                            color = Color.White,
+                            color = Color.White.copy(alpha = 0.90f),
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -464,9 +507,10 @@ fun DirectCallScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(70.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF22C55E))
+                                .border(2.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                                 .clickable(onClick = onAccept)
                                 .testTag("direct_call_accept_button")
                                 .semantics { contentDescription = "Accept call" },
@@ -477,7 +521,7 @@ fun DirectCallScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Accept",
-                            color = Color.White,
+                            color = Color.White.copy(alpha = 0.90f),
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -486,18 +530,18 @@ fun DirectCallScreen(
             } else {
                 Surface(
                     shape = RoundedCornerShape(36.dp),
-                    color = Color(0xFF111318).copy(alpha = 0.90f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                    shadowElevation = 14.dp,
+                    color = Color(0xFF0E1015).copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                    shadowElevation = 16.dp,
                     modifier = Modifier
-                        .widthIn(max = 380.dp)
+                        .widthIn(max = 384.dp)
                         .fillMaxWidth()
                         .padding(bottom = 10.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -563,7 +607,7 @@ fun DirectCallScreen(
                                 expanded = showMoreMenu,
                                 onDismissRequest = { showMoreMenu = false },
                                 shape = RoundedCornerShape(18.dp),
-                                containerColor = Color(0xFF1A1D24),
+                                containerColor = Color(0xFF161922),
                                 modifier = Modifier
                                     .widthIn(min = 175.dp)
                                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
@@ -626,7 +670,7 @@ fun DirectCallScreen(
                             ) {
                                 SoftPhoneEndIcon(size = 26.dp, color = Color.White)
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(5.dp))
                             Text(
                                 text = if (state.phase == DirectCallPhase.OUTGOING_RINGING) "Cancel" else "End",
                                 color = Color.White.copy(alpha = 0.85f),
@@ -660,7 +704,7 @@ fun DirectCallScreen(
         if (showBlockDialog) {
             AlertDialog(
                 onDismissRequest = { showBlockDialog = false },
-                containerColor = Color(0xFF191C24),
+                containerColor = Color(0xFF161922),
                 titleContentColor = Color.White,
                 textContentColor = Color(0xFFD1D5DB),
                 title = {
@@ -717,6 +761,7 @@ private fun CallControlPillItem(
                 .size(54.dp)
                 .clip(CircleShape)
                 .background(bgColor)
+                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
                 .clickable(onClick = onClick)
                 .testTag(testTag)
                 .semantics { this.contentDescription = contentDescription },
@@ -724,7 +769,7 @@ private fun CallControlPillItem(
         ) {
             icon()
         }
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(5.dp))
         Text(
             text = label,
             color = labelColor,
@@ -747,7 +792,7 @@ private fun CallReportDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
-        containerColor = Color(0xFF191C24),
+        containerColor = Color(0xFF161922),
         titleContentColor = Color.White,
         textContentColor = Color(0xFFE5E7EB),
         title = {
@@ -769,9 +814,10 @@ private fun CallReportDialog(
                 }
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = !isSubmitting, onClick = onDismiss),
+                        .clickable(enabled = !isSubmitting, onClick = onDismiss)
+                        .semantics { contentDescription = "Close report dialog" },
                     contentAlignment = Alignment.Center
                 ) {
                     SoftCloseIcon(size = 18.dp, color = Color(0xFF9CA3AF))
@@ -872,7 +918,7 @@ private fun CallReportDialog(
 
 /**
  * Green "Return to call" top banner shown across the app whenever the user minimizes
- * an ongoing call with the back chevron.
+ * an ongoing call with the minimize button.
  */
 @Composable
 fun ReturnToCallBanner(
@@ -937,8 +983,11 @@ fun ReturnToCallBanner(
                     Text(
                         text = durationLabel,
                         color = Color.White.copy(alpha = 0.94f),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        style = TextStyle(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        )
                     )
                 }
                 Box(

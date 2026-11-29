@@ -36,7 +36,9 @@ object RoomMicController {
     private var currentRole: String = "listener"
     private var lastWrittenServerValue: Boolean? = null
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scope = CoroutineScope(
+        Dispatchers.IO + SupervisorJob() + com.example.util.networkOnlyExceptionHandler(TAG)
+    )
     private var debounceJob: Job? = null
     private val writeMutex = Mutex()
 

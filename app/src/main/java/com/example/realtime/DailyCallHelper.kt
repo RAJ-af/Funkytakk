@@ -66,7 +66,14 @@ object DailyCallHelper {
                     clientSettings,
                     RequestListenerWithData { result ->
                         if (result.isError) {
-                            Log.w(TAG, "Daily join failed: ${result.error}")
+                            val safeReason = (result.error?.toString() ?: "unknown")
+                                .replace(Regex("https?://\\S+"), "[url]")
+                                .take(80)
+                            Log.w(TAG, "Daily join failed: $safeReason")
+                            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                                "DAILY",
+                                "join failed ($safeReason)"
+                            )
                             joinDone.complete(false)
                         } else {
                             joinDone.complete(true)
@@ -75,10 +82,22 @@ object DailyCallHelper {
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Daily join threw ${e.javaClass.simpleName}")
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "DAILY",
+                    "join failed (${e.javaClass.simpleName})"
+                )
                 joinDone.complete(false)
             }
         }
-        return withTimeoutOrNull(timeoutMs) { joinDone.await() } ?: false
+        val joined = withTimeoutOrNull(timeoutMs) { joinDone.await() }
+        if (joined == null) {
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                "DAILY",
+                "join failed (timeout)"
+            )
+            return false
+        }
+        return joined
     }
 
     suspend fun leaveAndRelease(

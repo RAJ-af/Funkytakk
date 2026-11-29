@@ -39,7 +39,9 @@ data class CachedVoiceProfile(
  */
 object VoiceRoomProfileManager {
     private const val TAG = "VoiceRoomProfileMgr"
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scope = CoroutineScope(
+        Dispatchers.IO + SupervisorJob() + com.example.util.networkOnlyExceptionHandler(TAG)
+    )
 
     // In-memory cache of user profiles (persists across room events)
     private val profileCache = ConcurrentHashMap<String, CachedVoiceProfile>()

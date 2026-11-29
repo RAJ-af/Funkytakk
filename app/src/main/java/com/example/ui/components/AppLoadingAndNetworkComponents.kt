@@ -131,17 +131,16 @@ object AppNetworkManager : DefaultLifecycleObserver {
     val resumeRefreshEvents: kotlinx.coroutines.flow.SharedFlow<Unit> = _resumeRefreshEvents
 
     private val activeNetworks = java.util.concurrent.ConcurrentHashMap.newKeySet<Network>()
-    private val networkExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
-        if (throwable !is kotlinx.coroutines.CancellationException) {
-            android.util.Log.w("AppNetworkManager", "Background task error: ${throwable.message}")
-        }
-    }
+    private val networkExceptionHandler = com.example.util.networkOnlyExceptionHandler("AppNetworkManager")
     private val managerScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + networkExceptionHandler
     )
 
     @Volatile
     private var backOnlineHideJob: kotlinx.coroutines.Job? = null
+
+    @Volatile
+    private var debounceJob: kotlinx.coroutines.Job? = null
 
     @Volatile
     private var isMonitoringStarted = false
@@ -157,6 +156,9 @@ object AppNetworkManager : DefaultLifecycleObserver {
 
     @Volatile
     private var lastResumeEmitMs = 0L
+
+    internal fun isCapabilitiesOnline(hasInternet: Boolean, hasValidated: Boolean): Boolean =
+        hasInternet && hasValidated
 
     override fun onStart(owner: LifecycleOwner) {
         super.onStart(owner)
@@ -174,6 +176,7 @@ object AppNetworkManager : DefaultLifecycleObserver {
     }
 
     fun requestResumeRefresh(evictPools: Boolean = true) {
+        if (!_isOnline.value) return
         if (evictPools) {
             evictAllHttpPools()
         }
@@ -213,9 +216,23 @@ object AppNetworkManager : DefaultLifecycleObserver {
         }
     }
 
+    private fun scheduleConnectivityUpdate(online: Boolean, fromNetworkTransition: Boolean = false) {
+        debounceJob?.cancel()
+        debounceJob = managerScope.launch {
+            kotlinx.coroutines.delay(950L)
+            updateConnectivityState(online, fromNetworkTransition = fromNetworkTransition)
+        }
+    }
+
     private fun updateConnectivityState(online: Boolean, fromNetworkTransition: Boolean = false) {
         val previouslyOnline = _isOnline.value
         _isOnline.value = online
+        if (previouslyOnline != online) {
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                "NET",
+                if (online) "online" else "offline"
+            )
+        }
         if (!online) {
             backOnlineHideJob?.cancel()
             _bannerState.value = ConnectivityBannerState.Offline
@@ -223,6 +240,9 @@ object AppNetworkManager : DefaultLifecycleObserver {
             _showNoInternetDialog.value = false
             if (!previouslyOnline) {
                 evictAllHttpPools()
+                try {
+                    com.example.realtime.VoiceRoomRealtimeManager.evictConnectionsAndReconnect(forceReconnect = true)
+                } catch (_: Throwable) {}
                 _networkRestoredEvents.tryEmit(Unit)
                 _resumeRefreshEvents.tryEmit(Unit)
                 backOnlineHideJob?.cancel()
@@ -252,73 +272,89 @@ object AppNetworkManager : DefaultLifecycleObserver {
 
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         if (cm != null) {
-            val isCurrentlyOnline = checkConnection(context)
+            val isCurrentlyOnline = querySystemOnline(cm)
             _isOnline.value = isCurrentlyOnline
             _bannerState.value = if (isCurrentlyOnline) ConnectivityBannerState.Hidden else ConnectivityBannerState.Offline
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                "NET",
+                if (isCurrentlyOnline) "online (boot)" else "offline (boot)"
+            )
 
-            val request = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .build()
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                    val isOnlineNow = hasValidatedInternet(caps)
+                    if (isOnlineNow) {
+                        val isNewNetwork = activeNetworks.add(network)
+                        scheduleConnectivityUpdate(true, fromNetworkTransition = isNewNetwork)
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    val hasValidInternet = hasValidatedInternet(networkCapabilities)
+                    if (hasValidInternet) {
+                        val isNew = activeNetworks.add(network)
+                        scheduleConnectivityUpdate(true, fromNetworkTransition = isNew)
+                    } else {
+                        activeNetworks.remove(network)
+                        val stillOnline = querySystemOnline(cm)
+                        scheduleConnectivityUpdate(stillOnline)
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    activeNetworks.remove(network)
+                    evictAllHttpPools()
+                    val stillOnline = querySystemOnline(cm)
+                    scheduleConnectivityUpdate(stillOnline)
+                }
+
+                override fun onUnavailable() {
+                    activeNetworks.clear()
+                    val stillOnline = querySystemOnline(cm)
+                    scheduleConnectivityUpdate(stillOnline)
+                }
+            }
 
             try {
-                cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) {
-                        val isNewNetwork = activeNetworks.add(network)
-                        updateConnectivityState(true, fromNetworkTransition = isNewNetwork)
-                        try {
-                            com.example.realtime.VoiceRoomRealtimeManager.evictConnectionsAndReconnect(forceReconnect = false)
-                        } catch (_: Throwable) {}
-                    }
-
-                    override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                        val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                        if (hasInternet) {
-                            activeNetworks.add(network)
-                            updateConnectivityState(true)
-                        } else {
-                            activeNetworks.remove(network)
-                            val stillOnline = activeNetworks.isNotEmpty() || querySystemOnline(cm)
-                            updateConnectivityState(stillOnline)
-                        }
-                    }
-
-                    override fun onLost(network: Network) {
-                        activeNetworks.remove(network)
-                        evictAllHttpPools()
-                        val stillOnline = activeNetworks.isNotEmpty() || querySystemOnline(cm)
-                        updateConnectivityState(stillOnline)
-                    }
-
-                    override fun onUnavailable() {
-                        val stillOnline = activeNetworks.isNotEmpty() || querySystemOnline(cm)
-                        updateConnectivityState(stillOnline)
-                    }
-                })
+                cm.registerDefaultNetworkCallback(callback)
             } catch (_: Exception) {
-                // Fallback gracefully if permission or callback setup encounters restriction
+                try {
+                    val request = NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build()
+                    cm.registerNetworkCallback(request, callback)
+                } catch (_: Exception) {
+                    // Fallback gracefully if callback setup encounters restriction
+                }
             }
         }
+    }
+
+    private fun hasValidatedInternet(capabilities: NetworkCapabilities?): Boolean {
+        if (capabilities == null) return false
+        return isCapabilitiesOnline(
+            hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            hasValidated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        )
     }
 
     private fun querySystemOnline(cm: ConnectivityManager): Boolean {
         val activeNetwork = cm.activeNetwork
         if (activeNetwork != null) {
             val capabilities = cm.getNetworkCapabilities(activeNetwork)
-            if (capabilities != null && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            if (hasValidatedInternet(capabilities)) {
                 return true
             }
         }
-        @Suppress("DEPRECATION")
-        return cm.allNetworks.any { network ->
-            val capabilities = cm.getNetworkCapabilities(network)
-            capabilities != null && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        }
+        return false
     }
 
     fun checkConnection(context: Context): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return true
         val online = querySystemOnline(cm)
+        debounceJob?.cancel()
         updateConnectivityState(online)
         return online
     }

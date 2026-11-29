@@ -26,13 +26,16 @@ data class GroupTombstoneAlert(
 
 object TombstoneManager {
     private const val TAG = "TombstoneManager"
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO + com.example.util.networkOnlyExceptionHandler(TAG)
+    )
 
     private val pendingAlertsQueue = mutableListOf<GroupTombstoneAlert>()
     private val _currentAlert = MutableStateFlow<GroupTombstoneAlert?>(null)
     val currentAlert: StateFlow<GroupTombstoneAlert?> = _currentAlert.asStateFlow()
 
     fun checkTombstones(context: Context) {
+        if (!com.example.ui.components.AppNetworkManager.isOnline.value) return
         scope.launch {
             try {
                 SupabaseSessionManager.ensureActiveSession(context)

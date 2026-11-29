@@ -14,7 +14,9 @@ import java.util.*
 
 object AdminSupportManager {
     private const val TAG = "AdminSupportManager"
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scope = CoroutineScope(
+        Dispatchers.IO + SupervisorJob() + com.example.util.networkOnlyExceptionHandler(TAG)
+    )
 
     private val _conversations = MutableStateFlow<List<SupabaseSupportConversation>>(emptyList())
     val conversations: StateFlow<List<SupabaseSupportConversation>> = _conversations.asStateFlow()

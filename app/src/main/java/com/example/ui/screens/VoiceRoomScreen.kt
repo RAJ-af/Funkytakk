@@ -508,14 +508,25 @@ fun VoiceRoomScreen(
     ) { result ->
         val projectionData = result.data
         if (result.resultCode == Activity.RESULT_OK && projectionData != null && activeRoomId.isNotBlank()) {
+            if (!AppFlagsRepository.flags.value.screenShareEnabled) return@rememberLauncherForActivityResult
+            val resolvedRoomTitle = cachedRoomTitle.ifBlank { activeRoomTitle }
+            val fgsStarted = com.example.service.ScreenShareForegroundService.startImmediate(
+                context = context,
+                roomTitle = resolvedRoomTitle
+            )
+            if (!fgsStarted) {
+                com.example.util.ToastDeduper.showOnce(context, "Couldn't start. Try again")
+                return@rememberLauncherForActivityResult
+            }
             RoomScreenShareManager.startHostScreenShare(
                 context = context,
                 roomId = activeRoomId,
-                roomTitle = cachedRoomTitle.ifBlank { activeRoomTitle },
-                projectionIntent = projectionData
+                roomTitle = resolvedRoomTitle,
+                projectionIntent = projectionData,
+                fgsPreStarted = true
             )
         } else if (result.resultCode != Activity.RESULT_CANCELED) {
-            Toast.makeText(context, "Screen capture permission was not granted.", Toast.LENGTH_SHORT).show()
+            com.example.util.ToastDeduper.showOnce(context, "Screen capture permission was not granted.")
         }
     }
 
@@ -530,10 +541,10 @@ fun VoiceRoomScreen(
         RoomScreenShareManager.notices.collect { notice ->
             when (notice) {
                 is ScreenShareNotice.ToastMessage -> {
-                    Toast.makeText(context, notice.message, Toast.LENGTH_SHORT).show()
+                    com.example.util.ToastDeduper.showOnce(context, notice.message)
                 }
                 is ScreenShareNotice.ReauthRequired -> {
-                    Toast.makeText(context, notice.message, Toast.LENGTH_LONG).show()
+                    com.example.util.ToastDeduper.showOnce(context, notice.message, Toast.LENGTH_LONG)
                     SupabaseSessionManager.forceRefreshSession(context)
                 }
             }
@@ -4281,7 +4292,9 @@ fun VoiceRoomScreen(
 
 private fun triggerUserEntryAnimation(context: android.content.Context, userId: String, userName: String) {
     if (userId.isBlank()) return
-    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+    kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.Dispatchers.IO + com.example.util.networkOnlyExceptionHandler("EntryAnimation")
+    ).launch {
         val cosmeticsMap = com.example.store.CosmeticsManager.getUserCosmetics(context, listOf(userId))
         val cosmetics = cosmeticsMap[userId] ?: com.example.store.CosmeticsManager.getCachedCosmetics(userId)
         val entrySlot = cosmetics?.entry_animation

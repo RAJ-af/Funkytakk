@@ -320,9 +320,10 @@ object MomentsRepository {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "RPC exception: ${e.message}", e)
-            TelemetryManager.recordRpcFailure("moments_rpc", null, e.message)
-            Result.failure(MomentRpcException("network_error", com.example.util.ErrorMapper.map(e)))
+            Log.w(TAG, "RPC exception: ${e.javaClass.simpleName}")
+            TelemetryManager.recordRpcFailure("moments_rpc", null, e.message ?: e.javaClass.simpleName)
+            val msg = com.example.util.ErrorMapper.mapMomentsError(e, com.example.ui.components.AppNetworkManager.isOnline.value)
+            Result.failure(MomentRpcException("network_error", msg))
         }
     }
 
@@ -386,9 +387,10 @@ object MomentsRepository {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(logTag, "RPC exception: ${e.javaClass.simpleName}: ${e.message}", e)
-            TelemetryManager.recordRpcFailure(logTag, null, e.message)
-            Result.failure(MomentRpcException("network_error", com.example.util.ErrorMapper.map(e)))
+            Log.w(logTag, "RPC exception: ${e.javaClass.simpleName}")
+            TelemetryManager.recordRpcFailure(logTag, null, e.message ?: e.javaClass.simpleName)
+            val msg = com.example.util.ErrorMapper.mapMomentsError(e, com.example.ui.components.AppNetworkManager.isOnline.value)
+            Result.failure(MomentRpcException("network_error", msg))
         }
     }
 

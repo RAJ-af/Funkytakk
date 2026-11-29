@@ -92,7 +92,9 @@ object GroupChatRepository {
     private const val MEMBER_CACHE_TTL_MS = 2 * 60 * 1000L
     private const val KEY_CACHE_TTL_MS = 10 * 60 * 1000L
     private const val MAX_AUTO_RETRIES = 3
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + com.example.util.networkOnlyExceptionHandler(TAG)
+    )
 
     @Volatile
     private var database: EncryptedChatDatabase? = null
@@ -163,14 +165,15 @@ object GroupChatRepository {
     }
 
     fun onAppResumed(context: Context) {
+        if (!com.example.ui.components.AppNetworkManager.isOnline.value) return
         val appContext = context.applicationContext
         scope.launch {
             try {
                 VoiceRoomRealtimeManager.reconnectNowIfNeeded(forceVerify = true)
-                launch { syncUserGroups(appContext) }
-                launch { fetchAndProcessPendingGroupMessages(appContext) }
-                launch { resumePendingGroupOutbox(appContext) }
-                activeOpenGroupId?.let { syncMissedGroupEvents(appContext, it) }
+                launch { runCatching { syncUserGroups(appContext) } }
+                launch { runCatching { fetchAndProcessPendingGroupMessages(appContext) } }
+                launch { runCatching { resumePendingGroupOutbox(appContext) } }
+                activeOpenGroupId?.let { runCatching { syncMissedGroupEvents(appContext, it) } }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {}

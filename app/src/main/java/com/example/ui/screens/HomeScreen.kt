@@ -259,7 +259,11 @@ fun HomeScreen(
                     com.example.util.UiState.Content(Unit, isRefreshing = false, isFromCache = false)
                 }
             }.onFailure { err ->
-                val friendly = com.example.util.ErrorMapper.map(err)
+                val friendly = if (!isOnline || com.example.util.ErrorMapper.isNetworkException(err)) {
+                    com.example.util.ErrorMapper.MSG_NO_INTERNET
+                } else {
+                    com.example.util.ErrorMapper.map(err)
+                }
                 homeLoadError = friendly
                 if (roomsList.isEmpty()) {
                     homeUiState = com.example.util.UiState.Error(friendly, canRetry = true)
@@ -271,11 +275,11 @@ fun HomeScreen(
 
         refreshRoomsAndFriends()
 
-        // Background polling fallback every 8 seconds only while UI is foregrounded (STARTED)
+        // Background polling fallback every 8 seconds only while UI is foregrounded (STARTED) and online
         launch {
             while (isActive) {
                 delay(8000)
-                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                if (isOnline && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     try {
                         refreshRoomsAndFriends()
                     } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -318,9 +322,11 @@ fun HomeScreen(
         launch {
             try {
                 com.example.ui.components.AppNetworkManager.resumeRefreshEvents.collect {
-                    viewModel.fetchSupabaseProfiles(context)
-                    com.example.NotificationsManager.fetchNotifications(context)
-                    refreshRoomsAndFriends()
+                    if (isOnline) {
+                        viewModel.fetchSupabaseProfiles(context)
+                        com.example.NotificationsManager.fetchNotifications(context)
+                        refreshRoomsAndFriends()
+                    }
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
@@ -330,6 +336,7 @@ fun HomeScreen(
             try {
                 com.example.ui.components.AppNetworkManager.networkRestoredEvents.collect {
                     viewModel.fetchSupabaseProfiles(context)
+                    com.example.NotificationsManager.fetchNotifications(context)
                     refreshRoomsAndFriends()
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {

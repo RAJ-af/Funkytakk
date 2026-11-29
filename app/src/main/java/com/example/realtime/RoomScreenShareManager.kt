@@ -131,7 +131,9 @@ object RoomScreenShareManager {
     private const val HOST_ZERO_VIEWER_TIMEOUT_MS = 60_000L
     private const val VIEWER_BACKGROUND_TIMEOUT_MS = 60_000L
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + com.example.util.networkOnlyExceptionHandler(TAG)
+    )
     private val sessionMutex = Mutex()
 
     private val _state = MutableStateFlow(RoomScreenShareUiState())
@@ -281,25 +283,61 @@ object RoomScreenShareManager {
     /**
      * Host flow: called after safe-share countdown + `MediaProjectionManager.createScreenCaptureIntent()`
      * granted `RESULT_OK` with non-null `projectionIntent`.
+     *
+     * When [fgsPreStarted] is true, [ScreenShareForegroundService.startImmediate] was already
+     * called synchronously on the Main thread inside the ActivityResult callback so Android 14/15
+     * "Share one app" mode never throws `ForegroundServiceStartNotAllowedException`.
      */
     fun startHostScreenShare(
         context: Context,
         roomId: String,
         roomTitle: String?,
-        projectionIntent: Intent
+        projectionIntent: Intent,
+        fgsPreStarted: Boolean = false
     ) {
         val ctx = context.applicationContext
         ensureProcessLifecycleObserver(ctx)
-        if (roomId.isBlank()) return
+        if (roomId.isBlank()) {
+            if (fgsPreStarted) ScreenShareForegroundService.stop(ctx)
+            return
+        }
 
         if (!AppFlagsRepository.flags.value.screenShareEnabled) {
+            if (fgsPreStarted) ScreenShareForegroundService.stop(ctx)
             return
         }
 
         scope.launch {
             sessionMutex.withLock {
-                // Clean up any leftover Daily session cleanly first
-                stopSessionLocked(ctx, reason = "restart_host_share", callBackendLeave = true)
+                // Register stop callback immediately so early Stop/task_removed works even during setup
+                ScreenShareForegroundService.onStopRequested = { reason ->
+                    stopSessionAsync(ctx, reason)
+                }
+
+                // If caller didn't pre-start FGS in ActivityResult, start it right away before network calls
+                if (!fgsPreStarted) {
+                    val fgsQueued = ScreenShareForegroundService.startImmediate(ctx, roomTitle)
+                    if (!fgsQueued) {
+                        _state.update {
+                            it.copy(
+                                isConnecting = false,
+                                isConnected = false,
+                                role = ScreenShareRole.NONE,
+                                currentShareId = null
+                            )
+                        }
+                        _notices.tryEmit(ScreenShareNotice.ToastMessage("Couldn't start. Try again"))
+                        return@withLock
+                    }
+                }
+
+                // Clean up any leftover Daily session without tearing down the freshly started FGS
+                stopSessionLocked(
+                    ctx,
+                    reason = "restart_host_share",
+                    callBackendLeave = true,
+                    stopForegroundService = false
+                )
 
                 _state.update {
                     it.copy(
@@ -311,6 +349,30 @@ object RoomScreenShareManager {
                     )
                 }
 
+                val fgsReady = ScreenShareForegroundService.isRunning ||
+                    (withTimeoutOrNull(3_000L) {
+                        ScreenShareForegroundService.runningFlow.first { it }
+                    } ?: false)
+
+                if (!fgsReady) {
+                    Log.w(TAG, "ScreenShareForegroundService did not enter foreground in time")
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "FGS",
+                        "ScreenShareForegroundService ready timeout"
+                    )
+                    ScreenShareForegroundService.stop(ctx)
+                    _state.update {
+                        it.copy(
+                            isConnecting = false,
+                            isConnected = false,
+                            role = ScreenShareRole.NONE,
+                            currentShareId = null
+                        )
+                    }
+                    _notices.tryEmit(ScreenShareNotice.ToastMessage("Couldn't start. Try again"))
+                    return@withLock
+                }
+
                 val tokenResult = fetchScreenShareToken(
                     context = ctx,
                     request = GetScreenShareTokenRequest(action = "start", room_id = roomId)
@@ -319,6 +381,7 @@ object RoomScreenShareManager {
                 val payload = when (tokenResult) {
                     is TokenFetchOutcome.Success -> tokenResult.payload
                     is TokenFetchOutcome.Failure -> {
+                        ScreenShareForegroundService.stop(ctx)
                         handleTokenError(ctx, tokenResult.error)
                         _state.update {
                             it.copy(
@@ -330,33 +393,6 @@ object RoomScreenShareManager {
                         }
                         return@withLock
                     }
-                }
-
-                // Register stop callback for notification Stop action or task removal
-                ScreenShareForegroundService.onStopRequested = { reason ->
-                    stopSessionAsync(ctx, reason)
-                }
-
-                // Android 10–15+: enter mediaProjection foreground state BEFORE startScreenShare()
-                ScreenShareForegroundService.start(ctx, roomTitle)
-                val fgsReady = withTimeoutOrNull(3_000L) {
-                    ScreenShareForegroundService.runningFlow.first { it }
-                } ?: false
-
-                if (!fgsReady) {
-                    Log.w(TAG, "ScreenShareForegroundService did not enter foreground in time")
-                    ScreenShareForegroundService.stop(ctx)
-                    callLeaveScreenShareBackend(ctx, payload.shareId)
-                    _state.update {
-                        it.copy(
-                            isConnecting = false,
-                            isConnected = false,
-                            role = ScreenShareRole.NONE,
-                            currentShareId = null
-                        )
-                    }
-                    _notices.tryEmit(ScreenShareNotice.ToastMessage("Couldn't start. Try again"))
-                    return@withLock
                 }
 
                 pendingProjectionIntent = projectionIntent
@@ -380,6 +416,7 @@ object RoomScreenShareManager {
 
                 if (!joined) {
                     pendingProjectionIntent = null
+                    leaveDailyClientOnly()
                     ScreenShareForegroundService.stop(ctx)
                     callLeaveScreenShareBackend(ctx, payload.shareId)
                     _state.update {
@@ -557,7 +594,8 @@ object RoomScreenShareManager {
     private suspend fun stopSessionLocked(
         context: Context,
         reason: String,
-        callBackendLeave: Boolean
+        callBackendLeave: Boolean,
+        stopForegroundService: Boolean = true
     ) {
         val shareIdToLeave = _state.value.currentShareId
         val wasRole = _state.value.role
@@ -570,7 +608,9 @@ object RoomScreenShareManager {
         viewerBackgroundAutoStopJob?.cancel()
         viewerBackgroundAutoStopJob = null
         pendingProjectionIntent = null
-        ScreenShareForegroundService.onStopRequested = null
+        if (stopForegroundService) {
+            ScreenShareForegroundService.onStopRequested = null
+        }
 
         _state.update {
             it.copy(
@@ -585,7 +625,9 @@ object RoomScreenShareManager {
         }
 
         leaveDailyClientOnly()
-        ScreenShareForegroundService.stop(context)
+        if (stopForegroundService) {
+            ScreenShareForegroundService.stop(context)
+        }
 
         if (callBackendLeave && !shareIdToLeave.isNullOrBlank()) {
             withContext(NonCancellable + Dispatchers.IO) {
@@ -678,7 +720,12 @@ object RoomScreenShareManager {
                     projectionIntent,
                     RequestListener { result ->
                         if (result.isError) {
-                            Log.w(TAG, "Daily startScreenShare error: ${result.error}")
+                            val errReason = result.error?.toString()?.take(80) ?: "unknown"
+                            Log.w(TAG, "Daily startScreenShare error: $errReason")
+                            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                                "DAILY",
+                                "startScreenShare failed ($errReason)"
+                            )
                             started.complete(false)
                         } else {
                             started.complete(true)
@@ -687,13 +734,29 @@ object RoomScreenShareManager {
                 )
             } catch (se: SecurityException) {
                 Log.e(TAG, "SecurityException starting screen capture: ${se.message}")
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "DAILY",
+                    "startScreenShare failed (SecurityException)"
+                )
                 started.complete(false)
             } catch (e: Exception) {
-                Log.e(TAG, "Exception starting screen capture: ${e.message}")
+                Log.e(TAG, "Exception starting screen capture: ${e.javaClass.simpleName}")
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "DAILY",
+                    "startScreenShare failed (${e.javaClass.simpleName})"
+                )
                 started.complete(false)
             }
         }
-        return withTimeoutOrNull(10_000L) { started.await() } ?: false
+        val result = withTimeoutOrNull(10_000L) { started.await() }
+        if (result == null) {
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                "DAILY",
+                "startScreenShare failed (timeout)"
+            )
+            return false
+        }
+        return result
     }
 
     private suspend fun leaveDailyClientOnly() {
@@ -884,13 +947,25 @@ object RoomScreenShareManager {
         return try {
             SupabaseSessionManager.ensureActiveSession(context)
             var bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                ?: return TokenFetchOutcome.Failure(mapErrorCodeToUserMessage("unauthenticated"))
+                ?: run {
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "RPC",
+                        "get-screenshare-token failed (unauthenticated)"
+                    )
+                    return TokenFetchOutcome.Failure(mapErrorCodeToUserMessage("unauthenticated"))
+                }
 
             var resp = SupabaseClient.api.getScreenShareToken(auth = bearer, body = request)
             if (resp.code() == 401) {
                 SupabaseSessionManager.forceRefreshSession(context)
                 bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                    ?: return TokenFetchOutcome.Failure(mapErrorCodeToUserMessage("unauthenticated"))
+                    ?: run {
+                        com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                            "RPC",
+                            "get-screenshare-token failed (HTTP 401, error=unauthenticated)"
+                        )
+                        return TokenFetchOutcome.Failure(mapErrorCodeToUserMessage("unauthenticated"))
+                    }
                 resp = SupabaseClient.api.getScreenShareToken(auth = bearer, body = request)
             }
 
@@ -901,12 +976,20 @@ object RoomScreenShareManager {
                     TokenFetchOutcome.Success(parsed)
                 } else {
                     val errorCode = extractErrorCodeFromJson(raw)
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "RPC",
+                        "get-screenshare-token failed (HTTP ${resp.code()}, error=${errorCode ?: "malformed_payload"})"
+                    )
                     TokenFetchOutcome.Failure(mapErrorCodeToUserMessage(errorCode ?: "daily_token_failed"))
                 }
             } else {
-                val errRaw = resp.errorBody()?.string().orEmpty()
+                val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
                 val errorCode = extractErrorCodeFromJson(errRaw)
                     ?: if (resp.code() == 401) "unauthenticated" else "daily_token_failed"
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "RPC",
+                    "get-screenshare-token failed (HTTP ${resp.code()}, error=$errorCode)"
+                )
                 if (errorCode == "unauthenticated") {
                     SupabaseSessionManager.forceRefreshSession(context)
                     val retriedBearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
@@ -918,6 +1001,13 @@ object RoomScreenShareManager {
                             if (parsed != null) {
                                 return TokenFetchOutcome.Success(parsed)
                             }
+                        } else {
+                            val retryErrRaw = runCatching { retryResp.errorBody()?.string().orEmpty() }.getOrDefault("")
+                            val retryErrCode = extractErrorCodeFromJson(retryErrRaw) ?: "http_${retryResp.code()}"
+                            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                                "RPC",
+                                "get-screenshare-token retry failed (HTTP ${retryResp.code()}, error=$retryErrCode)"
+                            )
                         }
                     }
                 }
@@ -927,6 +1017,10 @@ object RoomScreenShareManager {
             throw ce
         } catch (e: Exception) {
             Log.w(TAG, "get-screenshare-token request failed: ${e.javaClass.simpleName}")
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                "RPC",
+                "get-screenshare-token failed (${e.javaClass.simpleName})"
+            )
             TokenFetchOutcome.Failure(mapErrorCodeToUserMessage("daily_token_failed"))
         }
     }

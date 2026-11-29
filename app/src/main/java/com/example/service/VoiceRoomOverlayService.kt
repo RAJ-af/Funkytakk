@@ -65,7 +65,9 @@ class VoiceRoomOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, 
         private const val CHANNEL_ID = "voice_room_overlay_channel"
     }
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main + com.example.util.networkOnlyExceptionHandler("VoiceRoomOverlayService")
+    )
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
     private val store = ViewModelStore()
