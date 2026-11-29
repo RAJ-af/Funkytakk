@@ -72,6 +72,7 @@ class FunkyTalkApplication : Application(), ImageLoaderFactory {
         AppFlagsRepository.refreshAsync(this)
         com.example.ui.theme.AppThemeManager.init(this)
         TelemetryManager.init(this)
+        com.example.ui.components.AppNetworkManager.startMonitoring(this)
         PushNotificationManager.initialize(this)
         PresenceManager.initialize(this)
         com.example.crypto.ChatLockManager.attachLifecycleObserver(this)
@@ -82,6 +83,9 @@ class FunkyTalkApplication : Application(), ImageLoaderFactory {
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .pingInterval(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .addInterceptor { chain ->
                 val request = chain.request()
                 val rawUrl = request.url.toString()

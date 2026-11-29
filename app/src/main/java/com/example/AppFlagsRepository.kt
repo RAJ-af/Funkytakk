@@ -18,14 +18,15 @@ data class AppFlags(
     val coinStoreEnabled: Boolean = false,
     val vipEnabled: Boolean = false,
     val minSupportedVersionCode: Int = 0,
-    val screenShareEnabled: Boolean = false
+    val screenShareEnabled: Boolean = false,
+    val callsEnabled: Boolean = false
 )
 
 /**
  * Reads remote feature/release flags from Supabase `get_app_flags` RPC (anon-readable, pre-login).
  *
  * Security & fail-closed guarantees:
- * - Defaults to `AppFlags(coinStoreEnabled = false, vipEnabled = false, minSupportedVersionCode = 0, screenShareEnabled = false)`.
+ * - Defaults to `AppFlags(coinStoreEnabled = false, vipEnabled = false, minSupportedVersionCode = 0, screenShareEnabled = false, callsEnabled = false)`.
  * - Fails closed on network failure, 3s timeout, unexpected payload, or missing/non-typed keys.
  * - Caches the last valid server payload in SharedPreferences (`app_flags_cache`) for immediate cold-start reads.
  * - Debug overrides are compiled/applied ONLY when `BuildConfig.DEBUG` is true and never exist in release UI.
@@ -38,6 +39,7 @@ object AppFlagsRepository {
     private const val KEY_VIP = "vip_enabled"
     private const val KEY_MIN_VERSION = "min_supported_version_code"
     private const val KEY_SCREEN_SHARE = "screen_share_enabled"
+    private const val KEY_CALLS = "calls_enabled"
     private const val STALE_AFTER_MS = 10L * 60L * 1000L
     private const val RPC_TIMEOUT_MS = 3000L
 
@@ -68,6 +70,9 @@ object AppFlagsRepository {
     @Volatile
     private var debugOverrideScreenShare: Boolean? = null
 
+    @Volatile
+    private var debugOverrideCalls: Boolean? = null
+
     private val _flags = MutableStateFlow(AppFlags())
     val flags: StateFlow<AppFlags> = _flags.asStateFlow()
 
@@ -81,7 +86,8 @@ object AppFlagsRepository {
                     coinStoreEnabled = prefs.getBoolean(KEY_COIN_STORE, false),
                     vipEnabled = prefs.getBoolean(KEY_VIP, false),
                     minSupportedVersionCode = prefs.getInt(KEY_MIN_VERSION, 0).coerceAtLeast(0),
-                    screenShareEnabled = prefs.getBoolean(KEY_SCREEN_SHARE, false)
+                    screenShareEnabled = prefs.getBoolean(KEY_SCREEN_SHARE, false),
+                    callsEnabled = prefs.getBoolean(KEY_CALLS, false)
                 )
                 publishEffectiveFlags()
             } else {
@@ -149,6 +155,7 @@ object AppFlagsRepository {
                     .putBoolean(KEY_VIP, fetched.vipEnabled)
                     .putInt(KEY_MIN_VERSION, fetched.minSupportedVersionCode)
                     .putBoolean(KEY_SCREEN_SHARE, fetched.screenShareEnabled)
+                    .putBoolean(KEY_CALLS, fetched.callsEnabled)
                     .apply()
             } else {
                 // Fail closed when RPC fails, times out, or returns an unexpected payload.
@@ -179,11 +186,16 @@ object AppFlagsRepository {
                 is Boolean -> v
                 else -> false
             }
+            val calls = when (val v = obj.opt(KEY_CALLS)) {
+                is Boolean -> v
+                else -> false
+            }
             AppFlags(
                 coinStoreEnabled = coinStore,
                 vipEnabled = vip,
                 minSupportedVersionCode = minVersion,
-                screenShareEnabled = screenShare
+                screenShareEnabled = screenShare,
+                callsEnabled = calls
             )
         } catch (_: Exception) {
             null
@@ -196,7 +208,8 @@ object AppFlagsRepository {
                 coinStoreEnabled = debugOverrideCoinStore ?: serverFlags.coinStoreEnabled,
                 vipEnabled = debugOverrideVip ?: serverFlags.vipEnabled,
                 minSupportedVersionCode = debugOverrideMinVersion ?: serverFlags.minSupportedVersionCode,
-                screenShareEnabled = debugOverrideScreenShare ?: serverFlags.screenShareEnabled
+                screenShareEnabled = debugOverrideScreenShare ?: serverFlags.screenShareEnabled,
+                callsEnabled = debugOverrideCalls ?: serverFlags.callsEnabled
             )
         } else {
             serverFlags
@@ -230,12 +243,19 @@ object AppFlagsRepository {
         publishEffectiveFlags()
     }
 
+    fun setDebugCallsOverride(enabled: Boolean?) {
+        if (!BuildConfig.DEBUG) return
+        debugOverrideCalls = enabled
+        publishEffectiveFlags()
+    }
+
     fun hasDebugOverrides(): Boolean {
         if (!BuildConfig.DEBUG) return false
         return debugOverrideCoinStore != null ||
             debugOverrideVip != null ||
             debugOverrideMinVersion != null ||
-            debugOverrideScreenShare != null
+            debugOverrideScreenShare != null ||
+            debugOverrideCalls != null
     }
 
     fun clearDebugOverrides() {
@@ -244,6 +264,7 @@ object AppFlagsRepository {
         debugOverrideVip = null
         debugOverrideMinVersion = null
         debugOverrideScreenShare = null
+        debugOverrideCalls = null
         publishEffectiveFlags()
     }
 }

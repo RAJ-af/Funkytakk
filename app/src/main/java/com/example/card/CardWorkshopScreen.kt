@@ -151,6 +151,12 @@ fun CardWorkshopScreen(
     }
 
     fun loadPacks(force: Boolean = false) {
+        if (!com.example.FeatureFlags.STICKERS_ENABLED) {
+            stickerPacks = emptyList()
+            packsError = null
+            isLoadingPacks = false
+            return
+        }
         if (isLoadingPacks) return
         scope.launch {
             isLoadingPacks = true
@@ -160,7 +166,7 @@ fun CardWorkshopScreen(
             if (list.isEmpty()) {
                 // Verify whether network error occurred by trying direct fetch only on explicit retry
                 if (force) {
-                    val res = com.example.store.CosmeticsManager.getStoreItems(context, type = "sticker_pack")
+                    val res = com.example.repository.StickerRepositoryProvider.current.getStoreStickerPacks(context, ownedOnly = false)
                     res.onSuccess { stickerPacks = it }.onFailure { err ->
                         packsError = err.message ?: "Could not load sticker packs."
                     }

@@ -57,18 +57,29 @@ fun FunkyStoreSheet(
     fun loadData() {
         scope.launch {
             isLoading = true
-            CosmeticsManager.getOrCreateWallet(context)
-            val type = tabTypes[selectedTabIndex]
-            val res = CosmeticsManager.getStoreItems(context, type = type)
-            val items = res.getOrDefault(emptyList())
-            items.filter { it.item_type == "avatar_frame" }.forEach { item ->
-                val parsed = runCatching { CosmeticsConfigParser.parseAvatarFrame(item.config) }.getOrNull()
-                val version = parsed?.asset?.version ?: 1
-                CosmeticsManager.preloadFrameAsset(context, item.preview_url, version)
-                CosmeticsManager.preloadFrameAsset(context, parsed?.asset?.url, version)
+            try {
+                CosmeticsManager.getOrCreateWallet(context)
+                val type = tabTypes[selectedTabIndex]
+                if (type == "sticker_pack" && !com.example.FeatureFlags.STICKERS_ENABLED) {
+                    storeItems = emptyList()
+                    return@launch
+                }
+                val res = CosmeticsManager.getStoreItems(context, type = type)
+                val items = res.getOrDefault(emptyList())
+                items.filter { it.item_type == "avatar_frame" }.forEach { item ->
+                    val parsed = runCatching { CosmeticsConfigParser.parseAvatarFrame(item.config) }.getOrNull()
+                    val version = parsed?.asset?.version ?: 1
+                    CosmeticsManager.preloadFrameAsset(context, item.preview_url, version)
+                    CosmeticsManager.preloadFrameAsset(context, parsed?.asset?.url, version)
+                }
+                storeItems = items
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                storeItems = emptyList()
+            } finally {
+                isLoading = false
             }
-            storeItems = items
-            isLoading = false
         }
     }
 
@@ -166,7 +177,16 @@ fun FunkyStoreSheet(
             Spacer(modifier = Modifier.height(16.dp))
 
             // Items Content Grid
-            if (isLoading) {
+            if (tabTypes[selectedTabIndex] == "sticker_pack" && !com.example.FeatureFlags.STICKERS_ENABLED) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(280.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.example.ui.components.StickersComingSoonCard()
+                }
+            } else if (isLoading) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

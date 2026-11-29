@@ -70,15 +70,19 @@ fun HomeScreen(
     val context = LocalContext.current
 
     LaunchedEffect(Unit) {
-        viewModel.fetchSupabaseProfiles(context)
-        com.example.NotificationsManager.init(context)
-        com.example.SupportChatManager.init(context)
-        com.example.repository.GroupChatRepository.init(context)
-        val prefs = context.getSharedPreferences("funky_talk_prefs", android.content.Context.MODE_PRIVATE)
-        val savedCode = prefs.getString("pending_group_invite_code", null)
-        if (!savedCode.isNullOrBlank() && com.example.repository.GroupChatRepository.pendingInviteCode.value.isNullOrBlank()) {
-            com.example.repository.GroupChatRepository.setPendingInviteCode(savedCode)
-        }
+        try {
+            viewModel.fetchSupabaseProfiles(context)
+            com.example.NotificationsManager.init(context)
+            com.example.SupportChatManager.init(context)
+            com.example.repository.GroupChatRepository.init(context)
+            val prefs = context.getSharedPreferences("funky_talk_prefs", android.content.Context.MODE_PRIVATE)
+            val savedCode = prefs.getString("pending_group_invite_code", null)
+            if (!savedCode.isNullOrBlank() && com.example.repository.GroupChatRepository.pendingInviteCode.value.isNullOrBlank()) {
+                com.example.repository.GroupChatRepository.setPendingInviteCode(savedCode)
+            }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {}
     }
 
     var showCreateRoomBottomSheet by remember { mutableStateOf(false) }
@@ -88,7 +92,11 @@ fun HomeScreen(
     val homeScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
-        myModerationStatus = com.example.ModerationManager.fetchMyModerationStatus(context)
+        try {
+            myModerationStatus = com.example.ModerationManager.fetchMyModerationStatus(context)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {}
     }
 
     LaunchedEffect(openCreateRoomTrigger) {
@@ -301,6 +309,27 @@ fun HomeScreen(
         launch {
             try {
                 VoiceRoomRealtimeManager.roomLiveParticipants.collect {
+                    refreshRoomsAndFriends()
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {}
+        }
+        launch {
+            try {
+                com.example.ui.components.AppNetworkManager.resumeRefreshEvents.collect {
+                    viewModel.fetchSupabaseProfiles(context)
+                    com.example.NotificationsManager.fetchNotifications(context)
+                    refreshRoomsAndFriends()
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {}
+        }
+        launch {
+            try {
+                com.example.ui.components.AppNetworkManager.networkRestoredEvents.collect {
+                    viewModel.fetchSupabaseProfiles(context)
                     refreshRoomsAndFriends()
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -961,7 +990,11 @@ fun HomeScreen(
                 Button(
                     onClick = {
                         homeScope.launch {
-                            myModerationStatus = com.example.ModerationManager.fetchMyModerationStatus(context)
+                            try {
+                                myModerationStatus = com.example.ModerationManager.fetchMyModerationStatus(context)
+                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {}
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = funkyColors.danger)

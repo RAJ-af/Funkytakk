@@ -18,7 +18,12 @@ object SupportChatManager {
     private const val TAG = "SupportChatManager"
     private const val KEY_LAST_AUTO_OPEN_ADMIN_MSG_ID = "last_auto_open_admin_msg_id"
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            Log.w(TAG, "SupportChatManager scope error: ${throwable.message}")
+        }
+    }
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler)
 
     private val _session = MutableStateFlow<GetMySupportSessionResponse?>(null)
     val session: StateFlow<GetMySupportSessionResponse?> = _session.asStateFlow()

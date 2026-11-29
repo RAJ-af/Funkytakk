@@ -5,6 +5,11 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Handler
+import android.os.Looper
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -109,7 +114,7 @@ object AppLoadingManager {
 /**
  * Global Network State & Connectivity Monitor
  */
-object AppNetworkManager {
+object AppNetworkManager : DefaultLifecycleObserver {
     private val _isOnline = MutableStateFlow(true)
     val isOnline = _isOnline.asStateFlow()
 
@@ -122,9 +127,17 @@ object AppNetworkManager {
     private val _networkRestoredEvents = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     val networkRestoredEvents: kotlinx.coroutines.flow.SharedFlow<Unit> = _networkRestoredEvents
 
+    private val _resumeRefreshEvents = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    val resumeRefreshEvents: kotlinx.coroutines.flow.SharedFlow<Unit> = _resumeRefreshEvents
+
     private val activeNetworks = java.util.concurrent.ConcurrentHashMap.newKeySet<Network>()
+    private val networkExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is kotlinx.coroutines.CancellationException) {
+            android.util.Log.w("AppNetworkManager", "Background task error: ${throwable.message}")
+        }
+    }
     private val managerScope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + networkExceptionHandler
     )
 
     @Volatile
@@ -133,7 +146,74 @@ object AppNetworkManager {
     @Volatile
     private var isMonitoringStarted = false
 
-    private fun updateConnectivityState(online: Boolean) {
+    @Volatile
+    private var isLifecycleRegistered = false
+
+    @Volatile
+    private var hasEnteredForegroundOnce = false
+
+    @Volatile
+    private var wasInBackground = false
+
+    @Volatile
+    private var lastResumeEmitMs = 0L
+
+    override fun onStart(owner: LifecycleOwner) {
+        super.onStart(owner)
+        val returningFromBackground = hasEnteredForegroundOnce && wasInBackground
+        hasEnteredForegroundOnce = true
+        wasInBackground = false
+        if (returningFromBackground) {
+            requestResumeRefresh(evictPools = true)
+        }
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+        super.onStop(owner)
+        wasInBackground = true
+    }
+
+    fun requestResumeRefresh(evictPools: Boolean = true) {
+        if (evictPools) {
+            evictAllHttpPools()
+        }
+        try {
+            com.example.realtime.VoiceRoomRealtimeManager.reconnectNowIfNeeded(forceVerify = true)
+        } catch (_: Throwable) {}
+        val now = System.currentTimeMillis()
+        if (now - lastResumeEmitMs >= 1_000L) {
+            lastResumeEmitMs = now
+            _resumeRefreshEvents.tryEmit(Unit)
+        }
+    }
+
+    private fun evictAllHttpPools() {
+        try {
+            com.example.SupabaseClient.evictConnections()
+        } catch (_: Throwable) {}
+        try {
+            LottieJsonSanitizer.evictConnections()
+        } catch (_: Throwable) {}
+    }
+
+    private fun registerProcessLifecycleObserver() {
+        if (isLifecycleRegistered) return
+        val attach = Runnable {
+            if (!isLifecycleRegistered) {
+                try {
+                    ProcessLifecycleOwner.get().lifecycle.addObserver(this)
+                    isLifecycleRegistered = true
+                } catch (_: Throwable) {}
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            attach.run()
+        } else {
+            Handler(Looper.getMainLooper()).post(attach)
+        }
+    }
+
+    private fun updateConnectivityState(online: Boolean, fromNetworkTransition: Boolean = false) {
         val previouslyOnline = _isOnline.value
         _isOnline.value = online
         if (!online) {
@@ -142,7 +222,9 @@ object AppNetworkManager {
         } else {
             _showNoInternetDialog.value = false
             if (!previouslyOnline) {
+                evictAllHttpPools()
                 _networkRestoredEvents.tryEmit(Unit)
+                _resumeRefreshEvents.tryEmit(Unit)
                 backOnlineHideJob?.cancel()
                 _bannerState.value = ConnectivityBannerState.BackOnline
                 backOnlineHideJob = managerScope.launch {
@@ -151,13 +233,20 @@ object AppNetworkManager {
                         _bannerState.value = ConnectivityBannerState.Hidden
                     }
                 }
-            } else if (_bannerState.value == ConnectivityBannerState.Offline) {
-                _bannerState.value = ConnectivityBannerState.Hidden
+            } else {
+                if (fromNetworkTransition) {
+                    evictAllHttpPools()
+                    _networkRestoredEvents.tryEmit(Unit)
+                }
+                if (_bannerState.value == ConnectivityBannerState.Offline) {
+                    _bannerState.value = ConnectivityBannerState.Hidden
+                }
             }
         }
     }
 
     fun startMonitoring(context: Context) {
+        registerProcessLifecycleObserver()
         if (isMonitoringStarted) return
         isMonitoringStarted = true
 
@@ -174,8 +263,11 @@ object AppNetworkManager {
             try {
                 cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
-                        activeNetworks.add(network)
-                        updateConnectivityState(true)
+                        val isNewNetwork = activeNetworks.add(network)
+                        updateConnectivityState(true, fromNetworkTransition = isNewNetwork)
+                        try {
+                            com.example.realtime.VoiceRoomRealtimeManager.evictConnectionsAndReconnect(forceReconnect = false)
+                        } catch (_: Throwable) {}
                     }
 
                     override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
@@ -192,6 +284,7 @@ object AppNetworkManager {
 
                     override fun onLost(network: Network) {
                         activeNetworks.remove(network)
+                        evictAllHttpPools()
                         val stillOnline = activeNetworks.isNotEmpty() || querySystemOnline(cm)
                         updateConnectivityState(stillOnline)
                     }

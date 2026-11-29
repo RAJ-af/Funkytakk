@@ -295,20 +295,22 @@ object SupabaseSessionManager {
             return@withContext null
         }
         val tokenBeforeWait = getAccessToken(context)
-        return@withContext refreshMutex.withLock {
-            if (com.example.repository.DeviceSessionRepository.isRevocationInProgress()) {
-                return@withLock null
+        return@withContext withTimeoutOrNull(18_000L) {
+            refreshMutex.withLock {
+                if (com.example.repository.DeviceSessionRepository.isRevocationInProgress()) {
+                    return@withLock null
+                }
+                val currentToken = getAccessToken(context)
+                val currentUid = getUserId(context)
+                if (!currentToken.isNullOrBlank() &&
+                    currentToken != tokenBeforeWait &&
+                    !shouldRefreshToken(currentToken) &&
+                    isValidUuid(currentUid)
+                ) {
+                    return@withLock currentUid
+                }
+                refreshSessionFromFirebaseLocked(context, forceFirebaseRefresh = true)
             }
-            val currentToken = getAccessToken(context)
-            val currentUid = getUserId(context)
-            if (!currentToken.isNullOrBlank() &&
-                currentToken != tokenBeforeWait &&
-                !shouldRefreshToken(currentToken) &&
-                isValidUuid(currentUid)
-            ) {
-                return@withLock currentUid
-            }
-            refreshSessionFromFirebaseLocked(context, forceFirebaseRefresh = true)
         }
     }
 

@@ -180,6 +180,9 @@ class MainActivity : FragmentActivity() {
                             CloudAiManager.init(applicationContext)
                             com.example.crypto.VaultSecurityManager.init(applicationContext)
                             TelemetryManager.onLogin(authedUid)
+                            com.example.call.DirectCallManager.ensureInitialized(applicationContext)
+                            com.example.realtime.VoiceRoomRealtimeManager.subscribeDmCalls(authedUid)
+                            com.example.call.DirectCallManager.syncActiveCallOnStart(applicationContext)
 
                             coroutineScope {
                                 listOf(
@@ -310,6 +313,7 @@ class MainActivity : FragmentActivity() {
                                 // Keep Side Dynamic Island strictly in-app while foregrounded
                                 com.example.service.VoiceRoomOverlayManager.stopService(this@MainActivity)
                                 if (SupabaseSessionManager.hasStoredAccount(applicationContext) && authState is AuthState.Success) {
+                                    com.example.ui.components.AppNetworkManager.requestResumeRefresh(evictPools = false)
                                     authViewModel.refreshModerationStatus(applicationContext)
                                     authViewModel.checkAccountReview(applicationContext)
                                     com.example.SupportChatManager.fetchSupportSession(applicationContext)
@@ -318,6 +322,10 @@ class MainActivity : FragmentActivity() {
                                     com.example.repository.EncryptedChatRepository.onAppResumed(applicationContext)
                                     com.example.repository.GroupChatRepository.onAppResumed(applicationContext)
                                     com.example.ui.components.RoomInviteOverlayManager.checkAndShowPendingInvite(applicationContext)
+                                    SupabaseSessionManager.getUserId(applicationContext)?.let { uid ->
+                                        com.example.realtime.VoiceRoomRealtimeManager.subscribeDmCalls(uid)
+                                    }
+                                    com.example.call.DirectCallManager.syncActiveCallOnStart(applicationContext)
                                     lifecycleOwner.lifecycleScope.launch {
                                         try {
                                             SupabaseSessionManager.ensureActiveSession(applicationContext)
@@ -431,22 +439,38 @@ class MainActivity : FragmentActivity() {
                             coroutineScope {
                                 listOf(
                                     async {
-                                        com.example.util.StartupTimingTracker.measure("e2ee_init") {
-                                            com.example.crypto.E2EEManager.ensureIdentityKeyInitialized(applicationContext)
-                                        }
+                                        try {
+                                            com.example.util.StartupTimingTracker.measure("e2ee_init") {
+                                                com.example.crypto.E2EEManager.ensureIdentityKeyInitialized(applicationContext)
+                                            }
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {}
                                     },
                                     async {
-                                        com.example.util.StartupTimingTracker.measure("push_token_register") {
-                                            com.example.service.PushNotificationManager.registerCurrentToken(applicationContext, force = false)
-                                        }
+                                        try {
+                                            com.example.util.StartupTimingTracker.measure("push_token_register") {
+                                                com.example.service.PushNotificationManager.registerCurrentToken(applicationContext, force = false)
+                                            }
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {}
                                     },
                                     async {
-                                        com.example.util.StartupTimingTracker.measure("cosmetics_me") {
-                                            com.example.store.CosmeticsManager.refreshMyCosmetics(applicationContext, user.uid)
-                                        }
+                                        try {
+                                            com.example.util.StartupTimingTracker.measure("cosmetics_me") {
+                                                com.example.store.CosmeticsManager.refreshMyCosmetics(applicationContext, user.uid)
+                                            }
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {}
                                     },
                                     async {
-                                        com.example.data.StartupPrefsStore.recordActiveUid(applicationContext, user.uid, user.onboardingComplete)
+                                        try {
+                                            com.example.data.StartupPrefsStore.recordActiveUid(applicationContext, user.uid, user.onboardingComplete)
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {}
                                     }
                                 ).awaitAll()
                             }
@@ -954,6 +978,86 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
+                    val directCallState by com.example.call.DirectCallManager.state.collectAsState()
+                    val callPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                    ) { granted ->
+                        com.example.call.DirectCallManager.onRecordAudioPermissionResult(applicationContext, granted)
+                    }
+                    LaunchedEffect(directCallState.pendingPermissionAnswerCallId) {
+                        if (directCallState.pendingPermissionAnswerCallId != null) {
+                            callPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                    LaunchedEffect(directCallState.phase) {
+                        val showOverLock = directCallState.phase == com.example.call.DirectCallPhase.INCOMING_RINGING
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                            setShowWhenLocked(showOverLock)
+                            setTurnScreenOn(showOverLock)
+                        }
+                    }
+                    LaunchedEffect(Unit) {
+                        com.example.call.DirectCallManager.notices.collect { notice ->
+                            when (notice) {
+                                is com.example.call.DirectCallNotice.ToastMessage -> {
+                                    android.widget.Toast.makeText(applicationContext, notice.message, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                                is com.example.call.DirectCallNotice.ReauthRequired -> {
+                                    android.widget.Toast.makeText(applicationContext, notice.message, android.widget.Toast.LENGTH_LONG).show()
+                                    SupabaseSessionManager.forceRefreshSession(applicationContext)
+                                }
+                            }
+                        }
+                    }
+
+                    if (directCallState.isCallActive && directCallState.isMinimized) {
+                        com.example.ui.screens.chat.ReturnToCallBanner(
+                            state = directCallState,
+                            onExpand = { com.example.call.DirectCallManager.expandCallUi() },
+                            onHangUp = { com.example.call.DirectCallManager.hangUp(applicationContext, "banner_hangup") },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .zIndex(196f)
+                        )
+                    }
+
+                    if (directCallState.isCallActive && !directCallState.isMinimized) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = {
+                                if (directCallState.phase != com.example.call.DirectCallPhase.ENDED) {
+                                    com.example.call.DirectCallManager.minimizeCall()
+                                }
+                            },
+                            properties = androidx.compose.ui.window.DialogProperties(
+                                usePlatformDefaultWidth = false,
+                                decorFitsSystemWindows = false
+                            )
+                        ) {
+                            com.example.ui.screens.chat.DirectCallScreen(
+                                state = directCallState,
+                                onMinimize = { com.example.call.DirectCallManager.minimizeCall() },
+                                onAccept = {
+                                    com.example.call.DirectCallManager.acceptIncomingCall(applicationContext)
+                                },
+                                onDecline = {
+                                    com.example.call.DirectCallManager.declineIncomingCall(applicationContext)
+                                },
+                                onHangUp = {
+                                    com.example.call.DirectCallManager.hangUp(applicationContext, "user_hangup")
+                                },
+                                onToggleSpeaker = {
+                                    com.example.call.DirectCallManager.toggleSpeaker()
+                                },
+                                onToggleMute = {
+                                    com.example.call.DirectCallManager.toggleMute()
+                                },
+                                onBlockAndHangUp = {
+                                    com.example.call.DirectCallManager.blockPeerAndHangUp(applicationContext)
+                                }
+                            )
+                        }
+                    }
+
                     // Global Connectivity Banner (Offline / 2s Back online)
                     com.example.ui.components.GlobalConnectivityBanner(
                         modifier = Modifier
@@ -1034,6 +1138,45 @@ class MainActivity : FragmentActivity() {
     private fun handlePushNotificationIntent(intent: Intent?) {
         if (intent == null) return
 
+        val action = intent.action
+        val msgType = intent.getStringExtra("type")?.takeIf { it.isNotBlank() }
+        val callId = intent.getStringExtra("call_id")?.takeIf { it.isNotBlank() }
+        val navigateTo = intent.getStringExtra("navigate_to")?.takeIf { it.isNotBlank() }
+
+        if (action == com.example.service.PushNotificationManager.ACTION_INCOMING_CALL ||
+            action == com.example.service.PushNotificationManager.ACTION_ANSWER_CALL ||
+            (msgType == "call" && !callId.isNullOrBlank())
+        ) {
+            val callerId = intent.getStringExtra("caller_id")
+            val callerName = intent.getStringExtra("caller_name")
+            val ringSec = intent.getStringExtra("ring_seconds")?.toIntOrNull() ?: 45
+            val autoAnswer = (action == com.example.service.PushNotificationManager.ACTION_ANSWER_CALL) ||
+                intent.getBooleanExtra("auto_answer", false)
+            com.example.call.DirectCallManager.onIncomingPushIntent(
+                context = applicationContext,
+                callId = callId,
+                callerId = callerId,
+                callerName = callerName,
+                ringSeconds = ringSec,
+                autoAnswer = autoAnswer
+            )
+            intent.action = null
+            intent.removeExtra("type")
+            intent.removeExtra("call_id")
+            intent.removeExtra("caller_id")
+            intent.removeExtra("caller_name")
+            intent.removeExtra("ring_seconds")
+            intent.removeExtra("auto_answer")
+            return
+        }
+
+        if (navigateTo == "active_call") {
+            com.example.call.DirectCallManager.expandCallUi()
+            intent.removeExtra("navigate_to")
+            intent.removeExtra("call_id")
+            return
+        }
+
         val fromPush = intent.getBooleanExtra("from_push", false) ||
             intent.getStringExtra("from_push")?.equals("true", ignoreCase = true) == true
         val kind = intent.getStringExtra("kind")?.takeIf { it.isNotBlank() }
@@ -1041,13 +1184,16 @@ class MainActivity : FragmentActivity() {
         val groupId = intent.getStringExtra("group_id")?.takeIf { it.isNotBlank() }
         val senderId = intent.getStringExtra("sender_id")?.takeIf { it.isNotBlank() }
         val partnerUserId = intent.getStringExtra("partnerUserId")?.takeIf { it.isNotBlank() }
-        val navigateTo = intent.getStringExtra("navigate_to")?.takeIf { it.isNotBlank() }
 
         val hasChatExtras = !kind.isNullOrBlank() ||
             !conversationId.isNullOrBlank() ||
             !groupId.isNullOrBlank() ||
             !senderId.isNullOrBlank() ||
             !partnerUserId.isNullOrBlank()
+
+        if (fromPush || hasChatExtras || kind != null || !navigateTo.isNullOrBlank()) {
+            com.example.ui.components.AppNetworkManager.requestResumeRefresh(evictPools = true)
+        }
 
         if (kind == "staff_report" || navigateTo == "moderation_hub") {
             val targetReportId = intent.getStringExtra("target_report_id") ?: intent.getStringExtra("report_id")
@@ -1116,6 +1262,10 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         if (isFinishing) {
             com.example.realtime.RoomScreenShareManager.stopSessionAsync(
+                context = applicationContext,
+                reason = "activity_destroyed"
+            )
+            com.example.call.DirectCallManager.hangUp(
                 context = applicationContext,
                 reason = "activity_destroyed"
             )

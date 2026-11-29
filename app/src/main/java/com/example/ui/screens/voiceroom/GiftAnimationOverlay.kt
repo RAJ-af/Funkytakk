@@ -732,9 +732,10 @@ private fun Tier3GrandAnimation(data: GiftAnimationData) {
                 }
             }
         } else if (!hasMediaError && isLottie && animUrl.isNotBlank()) {
-            // Lottie .json animation with disk caching enabled
-            val composition by rememberLottieComposition(
-                LottieCompositionSpec.Url(animUrl)
+            // Lottie .json animation with pre-validation and polystar sanitization
+            val composition = com.example.ui.components.rememberSafeLottieCompositionFromUrl(
+                url = animUrl,
+                onFailure = { hasMediaError = true }
             )
             val lottieAnimState = animateLottieCompositionAsState(
                 composition = composition,

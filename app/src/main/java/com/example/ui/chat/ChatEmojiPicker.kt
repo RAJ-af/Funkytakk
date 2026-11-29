@@ -21,8 +21,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.FeatureFlags
 import com.example.StoreItemRow
-import com.example.store.CosmeticsManager
+import com.example.repository.StickerRepositoryProvider
+import com.example.ui.components.StickersComingSoonCard
 
 enum class EmojiCategory(val label: String, val iconEmoji: String) {
     SMILEYS("Smileys", "😀"),
@@ -102,10 +104,10 @@ fun FluentEmojiPicker(
     var isLoadingStickers by remember { mutableStateOf(false) }
 
     LaunchedEffect(pickerMode) {
-        if (pickerMode == 1) {
+        if (pickerMode == 1 && FeatureFlags.STICKERS_ENABLED) {
             isLoadingStickers = true
             try {
-                val res = CosmeticsManager.getStoreItems(context, type = "sticker_pack", ownedOnly = true)
+                val res = StickerRepositoryProvider.current.getOwnedChatStickerPacks(context)
                 ownedStickerPacks = res.getOrDefault(emptyList())
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
@@ -114,6 +116,9 @@ fun FluentEmojiPicker(
             } finally {
                 isLoadingStickers = false
             }
+        } else if (pickerMode == 1) {
+            ownedStickerPacks = emptyList()
+            isLoadingStickers = false
         }
     }
 
@@ -252,6 +257,16 @@ fun FluentEmojiPicker(
                         Text(emoji, fontSize = 24.sp)
                     }
                 }
+            }
+        } else if (!FeatureFlags.STICKERS_ENABLED) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                StickersComingSoonCard(compact = true)
             }
         } else {
             // Stickers Mode: Animated Lottie Stickers + Owned Store Packs

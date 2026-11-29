@@ -1995,6 +1995,51 @@ interface SupabaseApi {
         @Query("status") statusEq: String = "eq.active",
         @Query("limit") limit: Int = 1
     ): Response<List<RoomScreenShareRow>>
+
+    // ----------------------------------------------------
+    // 1:1 DM VOICE CALLS (Daily.co audio-only)
+    // ----------------------------------------------------
+    @POST("functions/v1/start-call")
+    suspend fun startCall(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: StartCallRequest
+    ): Response<ResponseBody>
+
+    @POST("functions/v1/call-token")
+    suspend fun callToken(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: CallTokenRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/end_call")
+    suspend fun endCallRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: CallIdRpcRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/call_heartbeat")
+    suspend fun callHeartbeatRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: CallIdRpcRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_active_call")
+    suspend fun getActiveCallRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: Map<String, String> = emptyMap()
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/report_call")
+    suspend fun reportCallRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: ReportCallRequest
+    ): Response<ResponseBody>
 }
 
 @JsonClass(generateAdapter = true)
@@ -3240,4 +3285,30 @@ data class RoomScreenShareRow(
     val started_at: String? = null,
     val ended_at: String? = null,
     val end_reason: String? = null
+)
+
+// ----------------------------------------------------
+// 1:1 DM VOICE CALL DTOs
+// ----------------------------------------------------
+@JsonClass(generateAdapter = true)
+data class StartCallRequest(
+    val callee_id: String
+)
+
+@JsonClass(generateAdapter = true)
+data class CallTokenRequest(
+    val call_id: String,
+    val action: String // "answer" | "join"
+)
+
+@JsonClass(generateAdapter = true)
+data class CallIdRpcRequest(
+    val p_call_id: String
+)
+
+@JsonClass(generateAdapter = true)
+data class ReportCallRequest(
+    val p_call_id: String,
+    val p_category: String,
+    val p_reason: String? = null
 )

@@ -28,6 +28,7 @@ object SecureWindowRegistry {
     private const val KEY_BLOCK_SCREENSHOTS = "block_screenshots"
 
     private val windowTokens = IdentityHashMap<Window, MutableSet<Any>>()
+    private val forcedWindowTokens = IdentityHashMap<Window, MutableSet<Any>>()
     private val pausedPre33Activities = Collections.newSetFromMap(IdentityHashMap<Window, Boolean>())
 
     private val _blockScreenshots = MutableStateFlow(true)
@@ -53,18 +54,22 @@ object SecureWindowRegistry {
     }
 
     @Synchronized
-    fun acquire(window: Window, token: Any) {
-        val set = windowTokens.getOrPut(window) { Collections.newSetFromMap(IdentityHashMap()) }
+    fun acquire(window: Window, token: Any, forceAlways: Boolean = false) {
+        val targetMap = if (forceAlways) forcedWindowTokens else windowTokens
+        val set = targetMap.getOrPut(window) { Collections.newSetFromMap(IdentityHashMap()) }
         set.add(token)
         applyFlag(window)
     }
 
     @Synchronized
     fun release(window: Window, token: Any) {
-        val set = windowTokens[window]
-        set?.remove(token)
-        if (set != null && set.isEmpty()) {
-            windowTokens.remove(window)
+        windowTokens[window]?.let { set ->
+            set.remove(token)
+            if (set.isEmpty()) windowTokens.remove(window)
+        }
+        forcedWindowTokens[window]?.let { set ->
+            set.remove(token)
+            if (set.isEmpty()) forcedWindowTokens.remove(window)
         }
         applyFlag(window)
     }
@@ -83,6 +88,7 @@ object SecureWindowRegistry {
 
     @Synchronized
     fun isSecureActiveForTest(window: Window): Boolean {
+        if (!forcedWindowTokens[window].isNullOrEmpty()) return true
         if (!_blockScreenshots.value) return false
         return !windowTokens[window].isNullOrEmpty() || pausedPre33Activities.contains(window)
     }
@@ -90,15 +96,17 @@ object SecureWindowRegistry {
     private fun reapplyAllTrackedWindowsLocked() {
         val allWindows = LinkedHashSet<Window>().apply {
             addAll(windowTokens.keys)
+            addAll(forcedWindowTokens.keys)
             addAll(pausedPre33Activities)
         }
         allWindows.forEach { applyFlag(it) }
     }
 
     private fun applyFlag(window: Window) {
-        val shouldSecure = _blockScreenshots.value &&
+        val hasForced = !forcedWindowTokens[window].isNullOrEmpty()
+        val hasPreferenceSecure = _blockScreenshots.value &&
             (!windowTokens[window].isNullOrEmpty() || pausedPre33Activities.contains(window))
-        if (shouldSecure) {
+        if (hasForced || hasPreferenceSecure) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -118,7 +126,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
  * clearing it cleanly when leaving composition (unless another [SecureWindow] remains active).
  */
 @Composable
-fun SecureWindow(enabled: Boolean = true) {
+fun SecureWindow(enabled: Boolean = true, forceAlways: Boolean = false) {
     val context = LocalContext.current
     val view = LocalView.current
     val token = remember { Any() }
@@ -128,11 +136,11 @@ fun SecureWindow(enabled: Boolean = true) {
         (view.parent as? DialogWindowProvider)?.window
     }
 
-    DisposableEffect(enabled, activityWindow, dialogWindow) {
+    DisposableEffect(enabled, forceAlways, activityWindow, dialogWindow) {
         if (enabled) {
-            activityWindow?.let { SecureWindowRegistry.acquire(it, token) }
+            activityWindow?.let { SecureWindowRegistry.acquire(it, token, forceAlways = forceAlways) }
             if (dialogWindow != null && dialogWindow !== activityWindow) {
-                SecureWindowRegistry.acquire(dialogWindow, token)
+                SecureWindowRegistry.acquire(dialogWindow, token, forceAlways = forceAlways)
             }
         }
         onDispose {

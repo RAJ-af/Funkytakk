@@ -598,7 +598,10 @@ private fun AssetEntryAnimation(item: EntryAnimationData) {
                 )
             }
             format == "json" || url.endsWith(".json", ignoreCase = true) -> {
-                val composition by rememberLottieComposition(LottieCompositionSpec.Url(url))
+                val composition = com.example.ui.components.rememberSafeLottieCompositionFromUrl(
+                    url = url,
+                    onFailure = { hasError = true }
+                )
                 val lottieState = animateLottieCompositionAsState(
                     composition = composition,
                     iterations = 1

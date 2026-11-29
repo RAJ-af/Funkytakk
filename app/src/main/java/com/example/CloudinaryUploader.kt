@@ -73,6 +73,8 @@ object CloudinaryUploader {
         .writeTimeout(120, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .callTimeout(5, TimeUnit.MINUTES)
+        .pingInterval(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()

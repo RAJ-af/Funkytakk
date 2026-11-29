@@ -101,6 +101,11 @@ object PushNotificationManager : DefaultLifecycleObserver {
     private const val CHANNEL_NAME_STAFF_REPORTS = "Staff Reports"
     const val CHANNEL_ID_SUPPORT_CHAT = "support_chat"
     private const val CHANNEL_NAME_SUPPORT_CHAT = "Support Chat"
+    const val CHANNEL_ID_CALLS = "calls"
+    private const val CHANNEL_NAME_CALLS = "Voice Calls"
+    const val ACTION_INCOMING_CALL = "com.example.ACTION_INCOMING_CALL"
+    const val ACTION_ANSWER_CALL = "com.example.ACTION_ANSWER_CALL"
+    private const val NOTIFICATION_ID_INCOMING_CALL = 9060
 
     private const val PREFS_NAME = "push_notification_debug_prefs"
     private const val KEY_IS_REGISTERED = "is_registered"
@@ -113,7 +118,12 @@ object PushNotificationManager : DefaultLifecycleObserver {
     private const val MAX_RETRY_ATTEMPTS = 3
     private const val DEBOUNCE_WINDOW_MS = 60_000L
 
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scopeExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            Log.w(TAG, "PushNotificationManager scope error: ${throwable.message}")
+        }
+    }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + scopeExceptionHandler)
     private val registrationMutex = Mutex()
 
     @Volatile
@@ -155,10 +165,13 @@ object PushNotificationManager : DefaultLifecycleObserver {
 
     fun triggerInboxDrainOnTap(context: Context) {
         val appCtx = context.applicationContext
+        com.example.ui.components.AppNetworkManager.requestResumeRefresh(evictPools = true)
         scope.launch {
             try {
                 EncryptedChatRepository.drainPendingDmMessages(appCtx)
                 GroupChatRepository.drainPendingGroupMessages(appCtx)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 Log.w(TAG, "Error draining inbox on push tap: ${e.message}")
             }
@@ -441,6 +454,24 @@ object PushNotificationManager : DefaultLifecycleObserver {
                     lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
                 }
                 notificationManager?.createNotificationChannel(supportChannel)
+
+                val callsChannel = NotificationChannel(
+                    CHANNEL_ID_CALLS,
+                    CHANNEL_NAME_CALLS,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Incoming 1:1 FunkyTalk voice calls"
+                    enableVibration(true)
+                    setShowBadge(false)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    val ringtoneUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)
+                    val audioAttrs = android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    setSound(ringtoneUri, audioAttrs)
+                }
+                notificationManager?.createNotificationChannel(callsChannel)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed creating notification channels", e)
             }
@@ -1054,5 +1085,124 @@ object PushNotificationManager : DefaultLifecycleObserver {
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         notificationManager?.notify(notificationId, notification)
+    }
+
+    internal fun isCallPushExpired(
+        sentTimeMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        ringSeconds: Int = 45
+    ): Boolean {
+        if (sentTimeMs <= 0L) return false
+        val maxAgeMs = ringSeconds.coerceIn(15, 60) * 1000L
+        return (nowMs - sentTimeMs) > maxAgeMs
+    }
+
+    private fun incomingCallNotificationId(callId: String?): Int {
+        return if (!callId.isNullOrBlank()) {
+            ("dm_call_" + callId.trim()).hashCode()
+        } else {
+            NOTIFICATION_ID_INCOMING_CALL
+        }
+    }
+
+    fun showIncomingCallNotification(
+        context: Context,
+        data: Map<String, String>
+    ) {
+        createNotificationChannels(context)
+        if (!SystemNotificationHelper.hasNotificationPermission(context)) {
+            return
+        }
+
+        val callId = data["call_id"]?.trim().orEmpty()
+        val callerId = data["caller_id"]?.trim().orEmpty()
+        val callerName = data["caller_name"]?.trim()?.ifBlank { null } ?: "Incoming voice call"
+        val ringSeconds = data["ring_seconds"]?.toIntOrNull()?.coerceIn(15, 60) ?: 45
+        val timeoutMs = ringSeconds * 1000L
+        val notificationId = incomingCallNotificationId(callId)
+
+        val fullScreenIntent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_INCOMING_CALL
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("type", "call")
+            putExtra("call_id", callId)
+            putExtra("caller_id", callerId)
+            putExtra("caller_name", callerName)
+            putExtra("ring_seconds", ringSeconds.toString())
+            putExtra("auto_answer", false)
+        }
+        val fullScreenPendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            fullScreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val answerIntent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_ANSWER_CALL
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("type", "call")
+            putExtra("call_id", callId)
+            putExtra("caller_id", callerId)
+            putExtra("caller_name", callerName)
+            putExtra("ring_seconds", ringSeconds.toString())
+            putExtra("auto_answer", true)
+        }
+        val answerPendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId + 1,
+            answerIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val declineIntent = Intent(context, CallActionReceiver::class.java).apply {
+            action = CallActionReceiver.ACTION_DECLINE_CALL
+            putExtra(CallActionReceiver.EXTRA_CALL_ID, callId)
+        }
+        val declinePendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId + 2,
+            declineIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val callerPerson = androidx.core.app.Person.Builder()
+            .setName(callerName)
+            .setImportant(true)
+            .build()
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_CALLS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(callerName)
+            .setContentText("Incoming Funkytalk voice call")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(true)
+            .setTimeoutAfter(timeoutMs)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .setContentIntent(fullScreenPendingIntent)
+            .setStyle(
+                NotificationCompat.CallStyle.forIncomingCall(
+                    callerPerson,
+                    declinePendingIntent,
+                    answerPendingIntent
+                )
+            )
+            .build()
+
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        notificationManager?.notify(notificationId, notification)
+    }
+
+    fun cancelIncomingCallNotification(context: Context, callId: String? = null) {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (!callId.isNullOrBlank()) {
+                nm.cancel(incomingCallNotificationId(callId))
+            }
+            nm.cancel(NOTIFICATION_ID_INCOMING_CALL)
+        } catch (_: Exception) {}
     }
 }

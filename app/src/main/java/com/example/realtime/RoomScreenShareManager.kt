@@ -165,6 +165,13 @@ object RoomScreenShareManager {
         override fun onStart(owner: LifecycleOwner) {
             viewerBackgroundAutoStopJob?.cancel()
             viewerBackgroundAutoStopJob = null
+            val ctx = appContext
+            val roomId = _state.value.activeRoomId
+            if (ctx != null && !roomId.isNullOrBlank()) {
+                scope.launch {
+                    refreshActiveShareForRoom(ctx, roomId)
+                }
+            }
         }
     }
 
@@ -592,19 +599,14 @@ object RoomScreenShareManager {
         payload: ScreenShareTokenPayload,
         isSharer: Boolean
     ): Boolean {
-        val client = withContext(Dispatchers.Main) {
-            runCatching {
-                callClient?.release()
-            }
-            val newClient = CallClient(context)
-            newClient.addListener(dailyListener)
-            callClient = newClient
-            newClient
+        val oldClient = callClient
+        if (oldClient != null) {
+            callClient = null
+            DailyCallHelper.leaveAndRelease(oldClient, dailyListener, stopScreenShare = true)
         }
 
         // Subscribe strictly to remote screenVideo for viewers; disable ALL audio in Daily
         // so Agora remains the sole room audio engine.
-        val baseProfile = SubscriptionProfile("base")
         val subProfileSettings = MediaSubscriptionSettingsUpdate(
             microphone = AudioSubscriptionSettingsUpdate(subscriptionState = Unsubscribed()),
             camera = VideoSubscriptionSettingsUpdate(subscriptionState = Unsubscribed()),
@@ -613,16 +615,13 @@ object RoomScreenShareManager {
                 subscriptionState = if (isSharer) Unsubscribed() else Subscribed()
             )
         )
-        val subResult = CompletableDeferred<Boolean>()
-        withContext(Dispatchers.Main) {
-            client.updateSubscriptionProfiles(
-                mapOf(baseProfile to subProfileSettings),
-                RequestListener { res ->
-                    subResult.complete(!res.isError)
-                }
-            )
-        }
-        withTimeoutOrNull(5_000L) { subResult.await() }
+
+        val client = DailyCallHelper.createClient(
+            context = context,
+            listener = dailyListener,
+            baseSubscriptionProfile = subProfileSettings
+        )
+        callClient = client
 
         val screenHeightPx = context.resources.displayMetrics.heightPixels.coerceAtLeast(1)
         val targetMaxHeight = payload.maxHeight.coerceIn(360, 1080)
@@ -662,24 +661,12 @@ object RoomScreenShareManager {
             )
         )
 
-        val joinDone = CompletableDeferred<Boolean>()
-        withContext(Dispatchers.Main) {
-            client.join(
-                payload.roomUrl,
-                MeetingToken(payload.token),
-                clientSettings,
-                RequestListenerWithData { result ->
-                    if (result.isError) {
-                        Log.w(TAG, "Daily join error: ${result.error}")
-                        joinDone.complete(false)
-                    } else {
-                        joinDone.complete(true)
-                    }
-                }
-            )
-        }
-
-        return withTimeoutOrNull(15_000L) { joinDone.await() } ?: false
+        return DailyCallHelper.joinRoom(
+            client = client,
+            roomUrl = payload.roomUrl,
+            token = payload.token,
+            clientSettings = clientSettings
+        )
     }
 
     private suspend fun startDailyScreenCapture(projectionIntent: Intent): Boolean {
@@ -711,25 +698,8 @@ object RoomScreenShareManager {
 
     private suspend fun leaveDailyClientOnly() {
         val client = callClient ?: return
-        withContext(NonCancellable + Dispatchers.Main) {
-            runCatching {
-                val stopDone = CompletableDeferred<Unit>()
-                client.stopScreenShare(RequestListener { stopDone.complete(Unit) })
-                withTimeoutOrNull(1_500L) { stopDone.await() }
-            }
-            runCatching {
-                val leaveDone = CompletableDeferred<Unit>()
-                client.leave(RequestListener { leaveDone.complete(Unit) })
-                withTimeoutOrNull(2_000L) { leaveDone.await() }
-            }
-            runCatching {
-                client.removeListener(dailyListener)
-                client.release()
-            }
-            if (callClient === client) {
-                callClient = null
-            }
-        }
+        callClient = null
+        DailyCallHelper.leaveAndRelease(client, dailyListener, stopScreenShare = true)
     }
 
     private val dailyListener = object : CallClientListener {

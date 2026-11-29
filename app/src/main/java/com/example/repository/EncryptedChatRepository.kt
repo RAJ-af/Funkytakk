@@ -199,10 +199,14 @@ object EncryptedChatRepository {
     fun onAppResumed(context: Context) {
         val appContext = context.applicationContext
         scope.launch {
-            VoiceRoomRealtimeManager.reconnectNowIfNeeded()
-            fetchAndProcessPendingInbox(appContext)
-            resumePendingOutbox(appContext)
-            resumePendingDmMediaDownloads(appContext)
+            try {
+                VoiceRoomRealtimeManager.reconnectNowIfNeeded(forceVerify = true)
+                launch { fetchAndProcessPendingInbox(appContext) }
+                launch { resumePendingOutbox(appContext) }
+                launch { resumePendingDmMediaDownloads(appContext) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {}
         }
     }
 

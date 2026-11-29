@@ -72,11 +72,14 @@ object CardDesignRepository {
         context: Context,
         forceRefresh: Boolean = false
     ): List<StoreItemRow> = withContext(Dispatchers.IO) {
+        if (!com.example.FeatureFlags.STICKERS_ENABLED) {
+            return@withContext emptyList()
+        }
         val now = System.currentTimeMillis()
         if (!forceRefresh && _stickerPacks.value.isNotEmpty() && (now - packsFetchedAtMs) < CACHE_TTL_MS) {
             return@withContext _stickerPacks.value
         }
-        val res = CosmeticsManager.getStoreItems(context, type = "sticker_pack", ownedOnly = false)
+        val res = com.example.repository.StickerRepositoryProvider.current.getStoreStickerPacks(context, ownedOnly = false)
         res.onSuccess { list ->
             _stickerPacks.value = list
             packsFetchedAtMs = System.currentTimeMillis()

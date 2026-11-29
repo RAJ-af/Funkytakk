@@ -39,9 +39,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
 import com.airbnb.lottie.compose.LottieConstants
-import com.airbnb.lottie.compose.rememberLottieComposition
+import com.example.ui.components.rememberSafeLottieCompositionFromJson
 import com.example.ui.theme.LocalFunkyColors
 
 data class AnimatedStickerSpec(
@@ -110,7 +109,7 @@ object ChatAnimatedStickers {
               },
               "shapes":[
                 {"ty":"gr","it":[
-                  {"ty":"sr","sy":1,"pt":{"a":0,"k":$ringPoints},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0},"ir":{"a":0,"k":64},"or":{"a":0,"k":76}},
+                  {"ty":"sr","sy":1,"pt":{"a":0,"k":$ringPoints},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0},"ir":{"a":0,"k":64},"or":{"a":0,"k":76},"is":{"a":0,"k":0},"os":{"a":0,"k":0}},
                   {"ty":"st","c":{"a":0,"k":[$r2,$g2,$b2,1]},"o":{"a":0,"k":55},"w":{"a":0,"k":3}},
                   {"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}
                 ]}
@@ -128,7 +127,7 @@ object ChatAnimatedStickers {
               },
               "shapes":[
                 {"ty":"gr","it":[
-                  {"ty":"sr","sy":1,"pt":{"a":0,"k":4},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0},"ir":{"a":0,"k":6},"or":{"a":0,"k":20}},
+                  {"ty":"sr","sy":1,"pt":{"a":0,"k":4},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0},"ir":{"a":0,"k":6},"or":{"a":0,"k":20},"is":{"a":0,"k":0},"os":{"a":0,"k":0}},
                   {"ty":"fl","c":{"a":0,"k":[$r2,$g2,$b2,1]},"o":{"a":0,"k":100}},
                   {"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}
                 ]}
@@ -146,7 +145,7 @@ object ChatAnimatedStickers {
               },
               "shapes":[
                 {"ty":"gr","it":[
-                  {"ty":"sr","sy":1,"pt":{"a":0,"k":4},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0},"ir":{"a":0,"k":4},"or":{"a":0,"k":14}},
+                  {"ty":"sr","sy":1,"pt":{"a":0,"k":4},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0},"ir":{"a":0,"k":4},"or":{"a":0,"k":14},"is":{"a":0,"k":0},"os":{"a":0,"k":0}},
                   {"ty":"fl","c":{"a":0,"k":[$r,$g,$b,1]},"o":{"a":0,"k":90}},
                   {"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}
                 ]}
@@ -205,15 +204,10 @@ fun AnimatedStickerGraphic(
     emojiFontSizeSp: Int = 52,
     enableTapBounce: Boolean = true
 ) {
-    val spec = remember(sticker.id) {
-        LottieCompositionSpec.JsonString(sticker.lottieJson)
-    }
-    val compositionResult = rememberLottieComposition(spec)
-    val composition = if (compositionResult.error == null && !compositionResult.isFailure) {
-        compositionResult.value
-    } else {
-        null
-    }
+    val composition = rememberSafeLottieCompositionFromJson(
+        rawJson = sticker.lottieJson,
+        cacheKey = sticker.id
+    )
 
     var bounceTrigger by remember { mutableStateOf(false) }
     LaunchedEffect(bounceTrigger) {

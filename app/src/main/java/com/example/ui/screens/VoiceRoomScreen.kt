@@ -521,6 +521,7 @@ fun VoiceRoomScreen(
 
     LaunchedEffect(activeRoomId) {
         if (activeRoomId.isNotBlank()) {
+            AppFlagsRepository.refreshAsync(context)
             RoomScreenShareManager.onRoomEntered(context, activeRoomId)
         }
     }

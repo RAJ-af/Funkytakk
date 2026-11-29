@@ -180,13 +180,31 @@ fun DirectChatScreen(
     var isPreparingMediaLabel by remember { mutableStateOf<String?>(null) }
     var showReportUserDialog by remember { mutableStateOf(false) }
     var showPartnerProfile by remember(partnerUserId) { mutableStateOf(false) }
-    var showVoiceCallOverlay by remember(partnerUserId) { mutableStateOf(false) }
+    val appFlags by com.example.AppFlagsRepository.flags.collectAsState()
     var showTopMenu by remember { mutableStateOf(false) }
     var showBlockConfirmDialog by remember { mutableStateOf(false) }
     var isBlockingUser by remember { mutableStateOf(false) }
     var isChatBlocked by remember { mutableStateOf(false) }
     val blockedUserIds by BlockRepository.blockedUserIds.collectAsState()
     val isPartnerBlockedLocally = partnerUserId.isNotBlank() && blockedUserIds.contains(partnerUserId)
+
+    val callAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (partnerUserId.isNotBlank() && appFlags.callsEnabled) {
+                com.example.call.DirectCallManager.startOutgoingCall(
+                    context = context,
+                    peerUserId = partnerUserId,
+                    peerName = partnerName,
+                    peerAvatarUrl = partnerAvatarUrl,
+                    peerCountryCode = partnerCountryCode
+                )
+            }
+        } else {
+            Toast.makeText(context, "Microphone permission is needed for voice calls", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val vaultStatus by com.example.crypto.VaultSecurityManager.vaultStatus.collectAsState()
     var showVaultGateDialog by remember { mutableStateOf(false) }
@@ -647,9 +665,7 @@ fun DirectChatScreen(
         }
 
         BackHandler {
-            if (showVoiceCallOverlay) {
-                showVoiceCallOverlay = false
-            } else if (showAttachmentChooser) {
+            if (showAttachmentChooser) {
                 showAttachmentChooser = false
             } else if (showPartnerProfile) {
                 showPartnerProfile = false
@@ -811,9 +827,25 @@ fun DirectChatScreen(
                                     }
                                 }
 
-                                if (!isChatBlocked && !isPartnerBlockedLocally) {
+                                if (appFlags.callsEnabled && partnerUserId.isNotBlank() && !isChatBlocked && !isPartnerBlockedLocally) {
                                     IconButton(
-                                        onClick = { showVoiceCallOverlay = true },
+                                        onClick = {
+                                            val hasMic = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (hasMic) {
+                                                com.example.call.DirectCallManager.startOutgoingCall(
+                                                    context = context,
+                                                    peerUserId = partnerUserId,
+                                                    peerName = partnerName,
+                                                    peerAvatarUrl = resolvedAvatarUrl.ifBlank { partnerAvatarUrl },
+                                                    peerCountryCode = resolvedCountryCode.ifBlank { partnerCountryCode }
+                                                )
+                                            } else {
+                                                callAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        },
                                         modifier = Modifier
                                             .size(48.dp)
                                             .testTag("direct_chat_voice_call_button")
@@ -2331,20 +2363,6 @@ fun DirectChatScreen(
                     onStartChat = { showPartnerProfile = false }
                 )
             }
-        }
-
-        AnimatedVisibility(
-            visible = showVoiceCallOverlay,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(180)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            DirectVoiceCallOverlay(
-                partnerName = partnerName,
-                partnerAvatarUrl = resolvedAvatarUrl.ifBlank { partnerAvatarUrl },
-                partnerCountryCode = resolvedCountryCode.ifBlank { partnerCountryCode },
-                onDismiss = { showVoiceCallOverlay = false }
-            )
         }
         }
     }

@@ -130,28 +130,51 @@ sealed class RealtimeTableEvent {
         val status: String? = null,
         val endReason: String? = null
     ) : RealtimeTableEvent()
+    data class DmCallChanged(
+        val eventType: String,
+        val record: JSONObject?,
+        val callId: String? = null,
+        val callerId: String? = null,
+        val calleeId: String? = null,
+        val status: String? = null,
+        val endReason: String? = null
+    ) : RealtimeTableEvent()
     data class Reconnected(val timestamp: Long = System.currentTimeMillis()) : RealtimeTableEvent()
 }
 
 object VoiceRoomRealtimeManager {
     private const val TAG = "VoiceRoomRealtime"
     private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private var webSocket: WebSocket? = null
     private val refCounter = AtomicInteger(1)
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val realtimeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            Log.w(TAG, "Realtime scope error: ${throwable.message}")
+        }
+    }
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + realtimeExceptionHandler)
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
 
     private val subscribedRoomChannels = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val subscribedGroupIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val joinedTopicsForCurrentSocket = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val confirmedSubscribedTopics = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    private var lastServerActivityAtMs: Long = 0L
     @Volatile
     private var subscribedGroupRecipientId: String? = null
     @Volatile
     private var subscribedDmRecipientId: String? = null
+    @Volatile
+    private var subscribedDmCallUserId: String? = null
     private var networkObserverJob: Job? = null
 
     private val userSnippets = java.util.concurrent.ConcurrentHashMap<String, UserSnippet>()
@@ -264,17 +287,77 @@ object VoiceRoomRealtimeManager {
         }
     }
 
-    fun reconnectNowIfNeeded() {
-        if (!isConnected && webSocket == null) {
+    private fun hasCoreTopicsSubscribed(): Boolean {
+        val coreTopics = mutableListOf(
+            "realtime:public:voice_rooms",
+            "realtime:public:room_participants"
+        )
+        subscribedDmRecipientId?.takeIf { it.isNotBlank() }?.let { uid ->
+            coreTopics.add("realtime:public:dm_messages:recipient_id=eq.$uid")
+        }
+        subscribedGroupRecipientId?.takeIf { it.isNotBlank() }?.let { uid ->
+            coreTopics.add("realtime:public:group_message_recipients:recipient_id=eq.$uid")
+        }
+        subscribedDmCallUserId?.takeIf { it.isNotBlank() }?.let { uid ->
+            coreTopics.add("realtime:public:dm_calls:caller_id=eq.$uid")
+            coreTopics.add("realtime:public:dm_calls:callee_id=eq.$uid")
+        }
+        return coreTopics.all { confirmedSubscribedTopics.contains(it) }
+    }
+
+    fun reconnectNowIfNeeded(forceVerify: Boolean = false) {
+        val ws = webSocket
+        if (!isConnected || ws == null) {
             reconnectJob?.cancel()
             reconnectJob = null
             connect()
+            return
+        }
+        if (forceVerify) {
+            val staleByTime = lastServerActivityAtMs > 0L &&
+                (System.currentTimeMillis() - lastServerActivityAtMs) > 45_000L
+            val missingCore = confirmedSubscribedTopics.isNotEmpty() && !hasCoreTopicsSubscribed()
+            val pingSent = try {
+                val heartbeat = JSONObject().apply {
+                    put("topic", "phoenix")
+                    put("event", "heartbeat")
+                    put("payload", JSONObject())
+                    put("ref", refCounter.getAndIncrement().toString())
+                }
+                ws.send(heartbeat.toString())
+            } catch (_: Exception) {
+                false
+            }
+            if (!pingSent || staleByTime || missingCore) {
+                Log.w(TAG, "Realtime socket verification failed (pingSent=$pingSent, staleByTime=$staleByTime, missingCore=$missingCore); reconnecting")
+                evictConnectionsAndReconnect(forceReconnect = true)
+            }
+        }
+    }
+
+    fun evictConnectionsAndReconnect(forceReconnect: Boolean = false) {
+        try {
+            client.connectionPool.evictAll()
+        } catch (_: Exception) {}
+        if (forceReconnect || !isConnected || webSocket == null) {
+            val oldWs = webSocket
+            isConnected = false
+            cleanup()
+            try {
+                oldWs?.cancel()
+            } catch (_: Exception) {}
+            reconnectJob?.cancel()
+            reconnectJob = null
+            connect()
+        } else {
+            reconnectNowIfNeeded(forceVerify = true)
         }
     }
 
     private fun connect() {
         try {
             joinedTopicsForCurrentSocket.clear()
+            confirmedSubscribedTopics.clear()
             val host = BuildConfig.SUPABASE_URL.replace("https://", "").replace("http://", "").trimEnd('/')
             val tokenParam = currentAuthToken?.let { "&token=$it" } ?: ""
             val wsUrl = "wss://$host/realtime/v1/websocket?apikey=${BuildConfig.SUPABASE_ANON_KEY}$tokenParam&vsn=1.0.0"
@@ -287,7 +370,9 @@ object VoiceRoomRealtimeManager {
                 override fun onOpen(ws: WebSocket, response: Response) {
                     Log.d(TAG, "Connected to Supabase Realtime WebSocket")
                     isConnected = true
+                    lastServerActivityAtMs = System.currentTimeMillis()
                     joinedTopicsForCurrentSocket.clear()
+                    confirmedSubscribedTopics.clear()
                     subscribeToTopics(ws)
                     startHeartbeat(ws)
                     _events.tryEmit(RealtimeTableEvent.Reconnected())
@@ -516,6 +601,11 @@ object VoiceRoomRealtimeManager {
             subscribeGroupRealtime(gid)
         }
 
+        // Resubscribe to 1:1 DM calls for the signed-in user
+        subscribedDmCallUserId?.takeIf { it.isNotBlank() }?.let { uid ->
+            subscribeDmCalls(uid)
+        }
+
         // Resubscribe to any active room broadcast & postgres channels
         subscribedRoomChannels.forEach { roomId ->
             sendJoinRoomChannel(ws, roomId)
@@ -547,10 +637,24 @@ object VoiceRoomRealtimeManager {
 
     private fun handleMessage(text: String) {
         try {
+            lastServerActivityAtMs = System.currentTimeMillis()
             val json = JSONObject(text)
             val event = json.optString("event")
             val topic = json.optString("topic")
             val payload = json.optJSONObject("payload")
+
+            if (event == "phx_reply" && topic.isNotBlank()) {
+                val status = payload?.optString("status", "") ?: ""
+                if (topic != "phoenix") {
+                    if (status == "ok") {
+                        confirmedSubscribedTopics.add(topic)
+                    } else if (status == "error") {
+                        confirmedSubscribedTopics.remove(topic)
+                        joinedTopicsForCurrentSocket.remove(topic)
+                    }
+                }
+                return
+            }
 
             // Realtime Broadcast Event on per-room channel (e.g. topic "realtime:room:xyz" or "room:xyz")
             if (event == "broadcast" || event == "emoji" || event == "chat_message" || event == "participant_update" || event == "speaker_request" || event == "speaker_request_update") {
@@ -862,6 +966,26 @@ object VoiceRoomRealtimeManager {
                             endReason = endReason
                         )
                     )
+                } else if (table == "dm_calls" || topic.contains("dm_calls")) {
+                    val callId = record?.optString("id")?.ifBlank { null }
+                    val callerId = record?.optString("caller_id")?.ifBlank { null }
+                    val calleeId = record?.optString("callee_id")?.ifBlank { null }
+                    val status = record?.optString("status")?.ifBlank { null }
+                    val endReason = record?.optString("end_reason")?.ifBlank { null }
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "[Realtime] Received dm_calls ($eventType): callId=$callId, status=$status")
+                    }
+                    _events.tryEmit(
+                        RealtimeTableEvent.DmCallChanged(
+                            eventType = eventType,
+                            record = record,
+                            callId = callId,
+                            callerId = callerId,
+                            calleeId = calleeId,
+                            status = status,
+                            endReason = endReason
+                        )
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -1017,6 +1141,50 @@ object VoiceRoomRealtimeManager {
         } catch (e: Exception) {
             joinedTopicsForCurrentSocket.remove(topic)
             Log.w(TAG, "Error sending join for dm_messages recipient channel $recipientId: ${e.message}")
+        }
+    }
+
+    fun subscribeDmCalls(userId: String) {
+        if (userId.isBlank()) return
+        subscribedDmCallUserId = userId
+        val ws = webSocket ?: return
+        val filters = listOf(
+            "caller_id=eq.$userId",
+            "callee_id=eq.$userId"
+        )
+        val token = currentAuthToken
+        filters.forEach { filter ->
+            val topic = "realtime:public:dm_calls:$filter"
+            if (!joinedTopicsForCurrentSocket.add(topic)) return@forEach
+            try {
+                val joinMsg = JSONObject().apply {
+                    put("topic", topic)
+                    put("event", "phx_join")
+                    put("payload", JSONObject().apply {
+                        if (!token.isNullOrBlank()) {
+                            put("access_token", token)
+                        }
+                        put("config", JSONObject().apply {
+                            put("postgres_changes", org.json.JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("event", "*")
+                                    put("schema", "public")
+                                    put("table", "dm_calls")
+                                    put("filter", filter)
+                                })
+                            })
+                        })
+                    })
+                    put("ref", refCounter.getAndIncrement().toString())
+                }
+                ws.send(joinMsg.toString())
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "Subscribed to postgres_changes dm_calls ($filter)")
+                }
+            } catch (e: Exception) {
+                joinedTopicsForCurrentSocket.remove(topic)
+                Log.w(TAG, "Error sending join for dm_calls ($filter): ${e.message}")
+            }
         }
     }
 
@@ -1610,6 +1778,7 @@ object VoiceRoomRealtimeManager {
         heartbeatJob = null
         webSocket = null
         joinedTopicsForCurrentSocket.clear()
+        confirmedSubscribedTopics.clear()
     }
 
     private fun scheduleReconnect() {
@@ -1638,6 +1807,7 @@ object VoiceRoomRealtimeManager {
         val ws = webSocket
         webSocket = null
         joinedTopicsForCurrentSocket.clear()
+        confirmedSubscribedTopics.clear()
         try {
             ws?.close(1000, "logout")
         } catch (_: Exception) {}
@@ -1646,6 +1816,7 @@ object VoiceRoomRealtimeManager {
         subscribedGroupIds.clear()
         subscribedGroupRecipientId = null
         subscribedDmRecipientId = null
+        subscribedDmCallUserId = null
         userSnippets.clear()
         _roomLiveParticipants.value = emptyMap()
     }

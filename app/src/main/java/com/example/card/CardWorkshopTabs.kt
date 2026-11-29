@@ -260,6 +260,14 @@ fun WorkshopStickersTab(
             }
 
             StickerSubTab.PACKS -> {
+                if (!com.example.FeatureFlags.STICKERS_ENABLED) {
+                    com.example.ui.components.StickersComingSoonCard(
+                        compact = true,
+                        title = "Sticker packs coming soon",
+                        subtitle = "Store packs for Discover Cards will unlock soon — use Words & Emoji stamps for now!",
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
                 when {
                     isLoadingPacks -> {
                         Box(
@@ -407,6 +415,7 @@ fun WorkshopStickersTab(
                             }
                         }
                     }
+                }
                 }
             }
         }

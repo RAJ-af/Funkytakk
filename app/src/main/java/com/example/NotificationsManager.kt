@@ -13,7 +13,12 @@ import java.util.*
 
 object NotificationsManager {
     private const val TAG = "NotificationsManager"
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            Log.w(TAG, "NotificationsManager scope error: ${throwable.message}")
+        }
+    }
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler)
 
     private val _notifications = MutableStateFlow<List<SupabaseNotification>>(emptyList())
     val notifications: StateFlow<List<SupabaseNotification>> = _notifications.asStateFlow()
@@ -175,6 +180,8 @@ object NotificationsManager {
                         idFilter = "eq.${item.id}",
                         body = UpdateNotificationReadRequest(is_read = true)
                     )
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: Exception) {}
             }
         }

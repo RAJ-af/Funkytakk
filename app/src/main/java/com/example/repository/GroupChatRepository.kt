@@ -165,11 +165,15 @@ object GroupChatRepository {
     fun onAppResumed(context: Context) {
         val appContext = context.applicationContext
         scope.launch {
-            VoiceRoomRealtimeManager.reconnectNowIfNeeded()
-            launch { syncUserGroups(appContext) }
-            launch { fetchAndProcessPendingGroupMessages(appContext) }
-            launch { resumePendingGroupOutbox(appContext) }
-            activeOpenGroupId?.let { syncMissedGroupEvents(appContext, it) }
+            try {
+                VoiceRoomRealtimeManager.reconnectNowIfNeeded(forceVerify = true)
+                launch { syncUserGroups(appContext) }
+                launch { fetchAndProcessPendingGroupMessages(appContext) }
+                launch { resumePendingGroupOutbox(appContext) }
+                activeOpenGroupId?.let { syncMissedGroupEvents(appContext, it) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {}
         }
     }
 
