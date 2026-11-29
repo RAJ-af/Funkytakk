@@ -17,14 +17,12 @@ import co.daily.model.RequestListener
 import co.daily.model.RequestListenerWithData
 import co.daily.settings.BitRate
 import co.daily.settings.CameraInputSettingsUpdate
-import co.daily.settings.CameraPublishingSettingsUpdate
 import co.daily.settings.ClientSettingsUpdate
 import co.daily.settings.Disable
 import co.daily.settings.Enable
 import co.daily.settings.FrameRate
 import co.daily.settings.InputSettingsUpdate
 import co.daily.settings.MicrophoneInputSettingsUpdate
-import co.daily.settings.MicrophonePublishingSettingsUpdate
 import co.daily.settings.PublishingSettingsUpdate
 import co.daily.settings.Scale
 import co.daily.settings.ScreenVideoPublishingSettingsUpdate
@@ -39,13 +37,14 @@ import co.daily.settings.subscription.SubscriptionProfile
 import co.daily.settings.subscription.Unsubscribed
 import co.daily.settings.subscription.VideoSubscriptionSettingsUpdate
 import com.example.AppFlagsRepository
+import com.example.GetScreenShareTokenRequest
 import com.example.RoomScreenShareRow
 import com.example.ScreenShareHeartbeatResponse
 import com.example.ScreenShareIdRequest
-import com.example.GetScreenShareTokenRequest
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
 import com.example.service.ScreenShareForegroundService
+import com.example.util.ErrorMapper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -432,6 +431,8 @@ object RoomScreenShareManager {
                     return@withLock
                 }
 
+                applyHostScreenPublishingSettings(ctx, payload)
+
                 val captureStarted = startDailyScreenCapture(projectionIntent)
                 pendingProjectionIntent = null
 
@@ -524,6 +525,7 @@ object RoomScreenShareManager {
                 )
 
                 if (!joined) {
+                    leaveDailyClientOnly()
                     callLeaveScreenShareBackend(ctx, payload.shareId)
                     _state.update {
                         it.copy(
@@ -665,41 +667,12 @@ object RoomScreenShareManager {
         )
         callClient = client
 
-        val screenHeightPx = context.resources.displayMetrics.heightPixels.coerceAtLeast(1)
-        val targetMaxHeight = payload.maxHeight.coerceIn(360, 1080)
-        val scaleDown = (screenHeightPx.toFloat() / targetMaxHeight.toFloat()).coerceIn(1.0f, 4.0f)
-        val targetMaxFps = payload.maxFps.coerceIn(5, 30)
-
-        val screenPublishingUpdate = if (isSharer) {
-            ScreenVideoPublishingSettingsUpdate(
-                isPublishing = Enable(),
-                sendSettings = VideoSendSettingsUpdate(
-                    maxQuality = VideoMaxQualityUpdate.high,
-                    encodings = VideoEncodingsSettingsUpdate(
-                        settings = mapOf(
-                            VideoMaxQualityUpdate.high to VideoEncodingSettingsUpdate(
-                                maxBitrate = BitRate(900_000),
-                                maxFramerate = FrameRate(targetMaxFps),
-                                scaleResolutionDownBy = Scale(scaleDown)
-                            )
-                        )
-                    ),
-                    allowAdaptiveLayers = Disable()
-                )
-            )
-        } else {
-            ScreenVideoPublishingSettingsUpdate(isPublishing = Disable())
-        }
-
+        // Join with minimal valid client settings (camera OFF, microphone OFF, NO sendSettings / publishingSettings).
+        // Host screenVideo publishing settings are applied after join succeeds.
         val clientSettings = ClientSettingsUpdate(
             inputSettings = InputSettingsUpdate(
                 camera = CameraInputSettingsUpdate(isEnabled = Disable()),
                 microphone = MicrophoneInputSettingsUpdate(isEnabled = Disable())
-            ),
-            publishingSettings = PublishingSettingsUpdate(
-                camera = CameraPublishingSettingsUpdate(isPublishing = Disable()),
-                microphone = MicrophonePublishingSettingsUpdate(isPublishing = Disable()),
-                screenVideo = screenPublishingUpdate
             )
         )
 
@@ -711,6 +684,58 @@ object RoomScreenShareManager {
         )
     }
 
+    private suspend fun applyHostScreenPublishingSettings(
+        context: Context,
+        payload: ScreenShareTokenPayload
+    ) {
+        val client = callClient ?: return
+        try {
+            val screenHeightPx = context.resources.displayMetrics.heightPixels.coerceAtLeast(1)
+            val targetMaxHeight = payload.maxHeight.coerceIn(360, 1080)
+            val scaleDown = (screenHeightPx.toFloat() / targetMaxHeight.toFloat()).coerceIn(1.0f, 4.0f)
+            val targetMaxFps = payload.maxFps.coerceIn(5, 30)
+
+            val publishSettings = PublishingSettingsUpdate(
+                screenVideo = ScreenVideoPublishingSettingsUpdate(
+                    isPublishing = Enable(),
+                    sendSettings = VideoSendSettingsUpdate(
+                        maxQuality = VideoMaxQualityUpdate.low,
+                        encodings = VideoEncodingsSettingsUpdate(
+                            settings = mapOf(
+                                VideoMaxQualityUpdate.low to VideoEncodingSettingsUpdate(
+                                    maxBitrate = BitRate(900_000),
+                                    maxFramerate = FrameRate(targetMaxFps),
+                                    scaleResolutionDownBy = Scale(scaleDown)
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+
+            DailyCallHelper.updatePublishing(client, publishSettings).onFailure { err ->
+                val safeReason = ErrorMapper.sanitizeBreadcrumbText(err.message, 220)
+                Log.w(TAG, "updatePublishing screenVideo failed; continuing with defaults: $safeReason")
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "DAILY",
+                    "updatePublishing screenVideo failed ($safeReason); using defaults"
+                )
+            }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val safeReason = ErrorMapper.sanitizeBreadcrumbText(
+                "${e.javaClass.simpleName}: ${e.message.orEmpty()}",
+                220
+            )
+            Log.w(TAG, "applyHostScreenPublishingSettings threw; continuing with defaults: $safeReason")
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                "DAILY",
+                "updatePublishing screenVideo threw ($safeReason); using defaults"
+            )
+        }
+    }
+
     private suspend fun startDailyScreenCapture(projectionIntent: Intent): Boolean {
         val client = callClient ?: return false
         val started = CompletableDeferred<Boolean>()
@@ -720,7 +745,7 @@ object RoomScreenShareManager {
                     projectionIntent,
                     RequestListener { result ->
                         if (result.isError) {
-                            val errReason = result.error?.toString()?.take(80) ?: "unknown"
+                            val errReason = ErrorMapper.sanitizeBreadcrumbText(result.error?.toString(), 220)
                             Log.w(TAG, "Daily startScreenShare error: $errReason")
                             com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
                                 "DAILY",
@@ -955,7 +980,7 @@ object RoomScreenShareManager {
                     return TokenFetchOutcome.Failure(mapErrorCodeToUserMessage("unauthenticated"))
                 }
 
-            var resp = SupabaseClient.api.getScreenShareToken(auth = bearer, body = request)
+            var resp = SupabaseClient.edgeApi.getScreenShareToken(auth = bearer, body = request)
             if (resp.code() == 401) {
                 SupabaseSessionManager.forceRefreshSession(context)
                 bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
@@ -966,7 +991,7 @@ object RoomScreenShareManager {
                         )
                         return TokenFetchOutcome.Failure(mapErrorCodeToUserMessage("unauthenticated"))
                     }
-                resp = SupabaseClient.api.getScreenShareToken(auth = bearer, body = request)
+                resp = SupabaseClient.edgeApi.getScreenShareToken(auth = bearer, body = request)
             }
 
             if (resp.isSuccessful) {
@@ -975,26 +1000,35 @@ object RoomScreenShareManager {
                 if (parsed != null) {
                     TokenFetchOutcome.Success(parsed)
                 } else {
-                    val errorCode = extractErrorCodeFromJson(raw)
+                    val errorCode = ErrorMapper.extractJsonErrorCode(raw)
                     com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
                         "RPC",
-                        "get-screenshare-token failed (HTTP ${resp.code()}, error=${errorCode ?: "malformed_payload"})"
+                        ErrorMapper.formatEdgeFailureBreadcrumb(
+                            fnName = "get-screenshare-token",
+                            httpCode = resp.code(),
+                            rawBody = raw
+                        )
                     )
                     TokenFetchOutcome.Failure(mapErrorCodeToUserMessage(errorCode ?: "daily_token_failed"))
                 }
             } else {
                 val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
-                val errorCode = extractErrorCodeFromJson(errRaw)
-                    ?: if (resp.code() == 401) "unauthenticated" else "daily_token_failed"
+                val serverErrorCode = ErrorMapper.extractJsonErrorCode(errRaw)
                 com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
                     "RPC",
-                    "get-screenshare-token failed (HTTP ${resp.code()}, error=$errorCode)"
+                    ErrorMapper.formatEdgeFailureBreadcrumb(
+                        fnName = "get-screenshare-token",
+                        httpCode = resp.code(),
+                        rawBody = errRaw
+                    )
                 )
-                if (errorCode == "unauthenticated") {
+                val resolvedCode = serverErrorCode
+                    ?: if (resp.code() == 401) "unauthenticated" else "daily_token_failed"
+                if (resolvedCode == "unauthenticated") {
                     SupabaseSessionManager.forceRefreshSession(context)
                     val retriedBearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
                     if (retriedBearer != null) {
-                        val retryResp = SupabaseClient.api.getScreenShareToken(auth = retriedBearer, body = request)
+                        val retryResp = SupabaseClient.edgeApi.getScreenShareToken(auth = retriedBearer, body = request)
                         if (retryResp.isSuccessful) {
                             val retryRaw = retryResp.body()?.string().orEmpty()
                             val parsed = parseTokenSuccessJson(retryRaw)
@@ -1003,24 +1037,25 @@ object RoomScreenShareManager {
                             }
                         } else {
                             val retryErrRaw = runCatching { retryResp.errorBody()?.string().orEmpty() }.getOrDefault("")
-                            val retryErrCode = extractErrorCodeFromJson(retryErrRaw) ?: "http_${retryResp.code()}"
                             com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
                                 "RPC",
-                                "get-screenshare-token retry failed (HTTP ${retryResp.code()}, error=$retryErrCode)"
+                                ErrorMapper.formatEdgeFailureBreadcrumb(
+                                    fnName = "get-screenshare-token retry",
+                                    httpCode = retryResp.code(),
+                                    rawBody = retryErrRaw
+                                )
                             )
                         }
                     }
                 }
-                TokenFetchOutcome.Failure(mapErrorCodeToUserMessage(errorCode))
+                TokenFetchOutcome.Failure(mapErrorCodeToUserMessage(resolvedCode))
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.w(TAG, "get-screenshare-token request failed: ${e.javaClass.simpleName}")
-            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
-                "RPC",
-                "get-screenshare-token failed (${e.javaClass.simpleName})"
-            )
+            val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("get-screenshare-token", throwable = e)
+            Log.w(TAG, crumb)
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
             TokenFetchOutcome.Failure(mapErrorCodeToUserMessage("daily_token_failed"))
         }
     }

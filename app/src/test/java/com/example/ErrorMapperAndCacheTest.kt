@@ -120,4 +120,51 @@ class ErrorMapperAndCacheTest {
         assertTrue(ErrorMapper.isNetworkException(SocketTimeoutException("timeout")))
         assertNull(StartupTimingTracker.getReport().slowestRequestName)
     }
+
+    @Test
+    fun `ErrorMapper detects timeouts and formats safe Edge Function breadcrumbs`() {
+        assertTrue(ErrorMapper.isTimeoutException(SocketTimeoutException("Read timed out")))
+        assertTrue(ErrorMapper.isTimeoutException(RuntimeException("outer", java.io.InterruptedIOException("timeout"))))
+        assertFalse(ErrorMapper.isTimeoutException(UnknownHostException("offline")))
+
+        val sanitized = ErrorMapper.sanitizeBreadcrumbText(
+            "join failed https://secret.daily.co/room?t=1 eyJhbGciOiJIUzI1NiJ9.payload123.sig_456\nline2",
+            maxLen = 220
+        )
+        assertFalse(sanitized.contains("https://"))
+        assertFalse(sanitized.contains("eyJhbGci"))
+        assertTrue(sanitized.contains("[url]"))
+        assertTrue(sanitized.contains("[token]"))
+
+        assertEquals(
+            "start-call failed (HTTP 403, error=calls_disabled)",
+            ErrorMapper.formatEdgeFailureBreadcrumb(
+                fnName = "start-call",
+                httpCode = 403,
+                rawBody = """{"error":"calls_disabled","token":"eyJhbGciOiJIUzI1NiJ9.abc.def"}"""
+            )
+        )
+        assertEquals(
+            "get-screenshare-token failed (HTTP 502, error=none)",
+            ErrorMapper.formatEdgeFailureBreadcrumb(
+                fnName = "get-screenshare-token",
+                httpCode = 502,
+                rawBody = "Bad Gateway"
+            )
+        )
+        assertEquals(
+            "start-call failed (timeout/SocketTimeoutException)",
+            ErrorMapper.formatEdgeFailureBreadcrumb(
+                fnName = "start-call",
+                throwable = SocketTimeoutException("Read timed out")
+            )
+        )
+        assertEquals(
+            "call-token failed (offline/UnknownHostException)",
+            ErrorMapper.formatEdgeFailureBreadcrumb(
+                fnName = "call-token",
+                throwable = UnknownHostException("api.example.com")
+            )
+        )
+    }
 }

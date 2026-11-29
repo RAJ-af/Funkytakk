@@ -315,15 +315,21 @@ object CloudAiManager {
                 return Result.success(AiResult(text = resultText, provider = provider))
             }
 
+            if (code == 401 && !isRetry) {
+                SupabaseSessionManager.ensureActiveSession(context)
+                return executeAiRequest(context, request, isRetry = true)
+            }
+
+            val rawErr = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
+            val crumb = com.example.util.ErrorMapper.formatEdgeFailureBreadcrumb(
+                fnName = "ai-assist",
+                httpCode = code,
+                rawBody = rawErr
+            )
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
+
             return when (code) {
-                401 -> {
-                    if (!isRetry) {
-                        SupabaseSessionManager.ensureActiveSession(context)
-                        executeAiRequest(context, request, isRetry = true)
-                    } else {
-                        Result.failure(AiError.Generic("Session expired. Please re-login."))
-                    }
-                }
+                401 -> Result.failure(AiError.Generic("Session expired. Please re-login."))
                 403 -> {
                     getPrefsForActiveUser(context)
                         ?.edit()
@@ -336,12 +342,17 @@ object CloudAiManager {
                 400 -> Result.failure(AiError.TextTooLong("Text is too long (max 1,000 characters). Please shorten it."))
                 503 -> Result.failure(AiError.ServiceUnavailable("AI is unavailable right now"))
                 else -> {
-                    val rawErr = resp.errorBody()?.string().orEmpty()
                     val mappedErr = mapAiError(rawErr)
                     Result.failure(AiError.Generic(mappedErr))
                 }
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                "RPC",
+                com.example.util.ErrorMapper.formatEdgeFailureBreadcrumb("ai-assist", throwable = e)
+            )
             return Result.failure(AiError.Generic(e.message ?: "Failed to connect to AI service"))
         }
     }

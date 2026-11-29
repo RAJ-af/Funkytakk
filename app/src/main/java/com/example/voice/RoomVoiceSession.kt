@@ -190,27 +190,33 @@ class RoomVoiceSession(
                     410 -> "This voice room has ended."
                     else -> "Voice server error ($code)"
                 }
-                Log.w(TAG, "fetchRoomToken error: httpCode=$code, errorBody=$errBody")
+                val crumb = com.example.util.ErrorMapper.formatEdgeFailureBreadcrumb(
+                    fnName = "get-room-token",
+                    httpCode = code,
+                    rawBody = errBody
+                )
+                Log.w(TAG, crumb)
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
                 com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
                     source = "RoomVoiceToken",
-                    message = "HTTP $code fetching voice token"
+                    message = crumb
                 )
                 null
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.w(TAG, "fetchRoomToken exception (${e.javaClass.simpleName})")
+            val crumb = com.example.util.ErrorMapper.formatEdgeFailureBreadcrumb(
+                fnName = "get-room-token",
+                throwable = e
+            )
+            Log.w(TAG, crumb)
             lastTokenErrorMsg = "Network error connecting voice"
-            if (com.example.util.ErrorMapper.isNetworkException(e)) {
-                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
-                    "RPC",
-                    "get-room-token failed (offline/${e.javaClass.simpleName})"
-                )
-            } else {
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
+            if (!com.example.util.ErrorMapper.isNetworkException(e)) {
                 com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
                     source = "RoomVoiceToken",
-                    message = e.message ?: "Token request failed",
+                    message = crumb,
                     throwable = e
                 )
             }

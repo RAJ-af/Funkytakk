@@ -13,15 +13,11 @@ import co.daily.model.ParticipantId
 import co.daily.model.ParticipantLeftReason
 import co.daily.model.RequestListener
 import co.daily.settings.CameraInputSettingsUpdate
-import co.daily.settings.CameraPublishingSettingsUpdate
 import co.daily.settings.ClientSettingsUpdate
 import co.daily.settings.Disable
 import co.daily.settings.Enable
 import co.daily.settings.InputSettingsUpdate
 import co.daily.settings.MicrophoneInputSettingsUpdate
-import co.daily.settings.MicrophonePublishingSettingsUpdate
-import co.daily.settings.PublishingSettingsUpdate
-import co.daily.settings.ScreenVideoPublishingSettingsUpdate
 import co.daily.settings.subscription.AudioSubscriptionSettingsUpdate
 import co.daily.settings.subscription.MediaSubscriptionSettingsUpdate
 import co.daily.settings.subscription.Subscribed
@@ -40,6 +36,7 @@ import com.example.realtime.VoiceRoomRealtimeManager
 import com.example.repository.BlockRepository
 import com.example.service.DirectCallForegroundService
 import com.example.service.PushNotificationManager
+import com.example.util.ErrorMapper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -370,6 +367,14 @@ object DirectCallManager {
                         }
                         startRingTimeout(ctx, payload.callId, payload.ringSeconds, isCaller = true)
                     }
+                    is StartCallOutcome.AlreadyAccepted -> {
+                        val latest = _state.value
+                        if (latest.phase != DirectCallPhase.OUTGOING_RINGING) {
+                            callEndCallRpc(ctx, result.active.callId)
+                            return@withLock
+                        }
+                        resumeAcceptedCallLocked(ctx, result.active)
+                    }
                     is StartCallOutcome.Failure -> {
                         handleErrorOutcome(ctx, result.error)
                         resetToIdleStateLocked()
@@ -698,11 +703,20 @@ object DirectCallManager {
             if (resp.isSuccessful) {
                 Result.success(Unit)
             } else {
+                val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "RPC",
+                    ErrorMapper.formatEdgeFailureBreadcrumb("report_call", resp.code(), errRaw)
+                )
                 Result.failure(IllegalStateException("Could not submit report"))
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                "RPC",
+                ErrorMapper.formatEdgeFailureBreadcrumb("report_call", throwable = e)
+            )
             Result.failure(e)
         }
     }
@@ -824,17 +838,13 @@ object DirectCallManager {
         isExpectedConnectedOrJoining = true
 
         val initialMuted = _state.value.isMuted
+        // Audio-only voice call: omit publishingSettings and any video sendSettings completely.
         val clientSettings = ClientSettingsUpdate(
             inputSettings = InputSettingsUpdate(
                 camera = CameraInputSettingsUpdate(isEnabled = Disable()),
                 microphone = MicrophoneInputSettingsUpdate(
                     isEnabled = if (initialMuted) Disable() else Enable()
                 )
-            ),
-            publishingSettings = PublishingSettingsUpdate(
-                camera = CameraPublishingSettingsUpdate(isPublishing = Disable()),
-                microphone = MicrophonePublishingSettingsUpdate(isPublishing = Enable()),
-                screenVideo = ScreenVideoPublishingSettingsUpdate(isPublishing = Disable())
             )
         )
 
@@ -1163,14 +1173,35 @@ object DirectCallManager {
     // Networking + Pure-JVM JSON Parsers
     // ---------------------------------------------------------
 
-    private sealed class StartCallOutcome {
+    internal sealed class StartCallOutcome {
         data class Success(val payload: StartCallPayload) : StartCallOutcome()
+        data class AlreadyAccepted(val active: ActiveCallPayload) : StartCallOutcome()
         data class Failure(val error: CallErrorOutcome) : StartCallOutcome()
     }
 
     private sealed class CallTokenOutcome {
         data class Success(val payload: CallTokenPayload) : CallTokenOutcome()
         data class Failure(val error: CallErrorOutcome) : CallTokenOutcome()
+    }
+
+    internal fun resolveStartCallTimeoutFallback(
+        calleeId: String,
+        active: ActiveCallPayload?
+    ): StartCallOutcome {
+        if (active == null) {
+            return StartCallOutcome.Failure(mapCallErrorCode("daily_token_failed"))
+        }
+        val matchesCallee = active.otherUserId.isBlank() || active.otherUserId == calleeId
+        if (!matchesCallee) {
+            return StartCallOutcome.Failure(mapCallErrorCode("already_in_call"))
+        }
+        return when (active.status.lowercase()) {
+            "ringing" -> StartCallOutcome.Success(
+                StartCallPayload(callId = active.callId, ringSeconds = DEFAULT_RING_SECONDS)
+            )
+            "accepted" -> StartCallOutcome.AlreadyAccepted(active)
+            else -> StartCallOutcome.Failure(mapCallErrorCode("daily_token_failed"))
+        }
     }
 
     private suspend fun requestStartCall(context: Context, calleeId: String): StartCallOutcome {
@@ -1185,7 +1216,7 @@ object DirectCallManager {
                     return StartCallOutcome.Failure(mapCallErrorCode("unauthenticated"))
                 }
 
-            var resp = SupabaseClient.api.startCall(auth = bearer, body = StartCallRequest(callee_id = calleeId))
+            var resp = SupabaseClient.edgeApi.startCall(auth = bearer, body = StartCallRequest(callee_id = calleeId))
             if (resp.code() == 401) {
                 SupabaseSessionManager.forceRefreshSession(context)
                 bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
@@ -1196,7 +1227,7 @@ object DirectCallManager {
                         )
                         return StartCallOutcome.Failure(mapCallErrorCode("unauthenticated"))
                     }
-                resp = SupabaseClient.api.startCall(auth = bearer, body = StartCallRequest(callee_id = calleeId))
+                resp = SupabaseClient.edgeApi.startCall(auth = bearer, body = StartCallRequest(callee_id = calleeId))
             }
 
             if (resp.isSuccessful) {
@@ -1205,36 +1236,59 @@ object DirectCallManager {
                 if (parsed != null) {
                     StartCallOutcome.Success(parsed)
                 } else {
-                    val code = extractErrorCode(raw) ?: "daily_token_failed"
+                    val code = ErrorMapper.extractJsonErrorCode(raw)
                     com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
                         "RPC",
-                        "start-call failed (HTTP ${resp.code()}, error=$code)"
+                        ErrorMapper.formatEdgeFailureBreadcrumb("start-call", resp.code(), raw)
                     )
-                    StartCallOutcome.Failure(mapCallErrorCode(code))
+                    StartCallOutcome.Failure(mapCallErrorCode(code ?: "daily_token_failed"))
                 }
             } else {
                 val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
-                val code = extractErrorCode(errRaw)
-                    ?: if (resp.code() == 401) "unauthenticated" else "daily_token_failed"
                 com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
                     "RPC",
-                    "start-call failed (HTTP ${resp.code()}, error=$code)"
+                    ErrorMapper.formatEdgeFailureBreadcrumb("start-call", resp.code(), errRaw)
                 )
+                val code = ErrorMapper.extractJsonErrorCode(errRaw)
+                    ?: if (resp.code() == 401) "unauthenticated" else "daily_token_failed"
                 StartCallOutcome.Failure(mapCallErrorCode(code))
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.w(TAG, "start-call failed: ${e.javaClass.simpleName}")
-            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
-                "RPC",
-                "start-call failed (${e.javaClass.simpleName})"
-            )
+            val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("start-call", throwable = e)
+            Log.w(TAG, crumb)
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
+            if (ErrorMapper.isTimeoutException(e)) {
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "RPC",
+                    "start-call timed out; checking get_active_call"
+                )
+                val active = fetchActiveCallFromServer(context)
+                val fallback = resolveStartCallTimeoutFallback(calleeId, active)
+                if (fallback !is StartCallOutcome.Failure && active != null) {
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "RPC",
+                        "start-call recovered via get_active_call (status=${active.status})"
+                    )
+                } else {
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "RPC",
+                        "start-call timeout fallback found no matching active call"
+                    )
+                }
+                return fallback
+            }
             StartCallOutcome.Failure(mapCallErrorCode("daily_token_failed"))
         }
     }
 
-    private suspend fun fetchCallToken(context: Context, callId: String, action: String): CallTokenOutcome {
+    private suspend fun fetchCallToken(
+        context: Context,
+        callId: String,
+        action: String,
+        allowTimeoutRetry: Boolean = true
+    ): CallTokenOutcome {
         return try {
             SupabaseSessionManager.ensureActiveSession(context)
             var bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
@@ -1246,7 +1300,7 @@ object DirectCallManager {
                     return CallTokenOutcome.Failure(mapCallErrorCode("unauthenticated"))
                 }
 
-            var resp = SupabaseClient.api.callToken(auth = bearer, body = CallTokenRequest(call_id = callId, action = action))
+            var resp = SupabaseClient.edgeApi.callToken(auth = bearer, body = CallTokenRequest(call_id = callId, action = action))
             if (resp.code() == 401) {
                 SupabaseSessionManager.forceRefreshSession(context)
                 bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context)
@@ -1257,7 +1311,7 @@ object DirectCallManager {
                         )
                         return CallTokenOutcome.Failure(mapCallErrorCode("unauthenticated"))
                     }
-                resp = SupabaseClient.api.callToken(auth = bearer, body = CallTokenRequest(call_id = callId, action = action))
+                resp = SupabaseClient.edgeApi.callToken(auth = bearer, body = CallTokenRequest(call_id = callId, action = action))
             }
 
             if (resp.isSuccessful) {
@@ -1266,31 +1320,39 @@ object DirectCallManager {
                 if (parsed != null) {
                     CallTokenOutcome.Success(parsed)
                 } else {
-                    val code = extractErrorCode(raw) ?: "daily_token_failed"
+                    val code = ErrorMapper.extractJsonErrorCode(raw)
                     com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
                         "RPC",
-                        "call-token failed (HTTP ${resp.code()}, error=$code)"
+                        ErrorMapper.formatEdgeFailureBreadcrumb("call-token", resp.code(), raw)
                     )
-                    CallTokenOutcome.Failure(mapCallErrorCode(code))
+                    CallTokenOutcome.Failure(mapCallErrorCode(code ?: "daily_token_failed"))
                 }
             } else {
                 val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
-                val code = extractErrorCode(errRaw)
-                    ?: if (resp.code() == 401) "unauthenticated" else "daily_token_failed"
                 com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
                     "RPC",
-                    "call-token failed (HTTP ${resp.code()}, error=$code)"
+                    ErrorMapper.formatEdgeFailureBreadcrumb("call-token", resp.code(), errRaw)
                 )
+                val code = ErrorMapper.extractJsonErrorCode(errRaw)
+                    ?: if (resp.code() == 401) "unauthenticated" else "daily_token_failed"
                 CallTokenOutcome.Failure(mapCallErrorCode(code))
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.w(TAG, "call-token failed: ${e.javaClass.simpleName}")
-            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
-                "RPC",
-                "call-token failed (${e.javaClass.simpleName})"
-            )
+            val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("call-token", throwable = e)
+            Log.w(TAG, crumb)
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
+            if (allowTimeoutRetry && ErrorMapper.isTimeoutException(e)) {
+                val active = fetchActiveCallFromServer(context)
+                if (active != null && active.callId == callId && (active.status == "ringing" || active.status == "accepted")) {
+                    com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                        "RPC",
+                        "call-token timed out; retrying once after get_active_call (status=${active.status})"
+                    )
+                    return fetchCallToken(context, callId, action, allowTimeoutRetry = false)
+                }
+            }
             CallTokenOutcome.Failure(mapCallErrorCode("daily_token_failed"))
         }
     }
@@ -1305,13 +1367,22 @@ object DirectCallManager {
                 bearer = SupabaseSessionManager.getAuthenticatedBearerToken(context) ?: return null
                 resp = SupabaseClient.api.getActiveCallRpc(auth = bearer)
             }
-            if (!resp.isSuccessful) return null
+            if (!resp.isSuccessful) {
+                val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "RPC",
+                    ErrorMapper.formatEdgeFailureBreadcrumb("get_active_call", resp.code(), errRaw)
+                )
+                return null
+            }
             val raw = resp.body()?.string().orEmpty()
             parseActiveCallPayload(raw)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.w(TAG, "get_active_call failed: ${e.javaClass.simpleName}")
+            val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("get_active_call", throwable = e)
+            Log.w(TAG, crumb)
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
             null
         }
     }
@@ -1327,15 +1398,20 @@ object DirectCallManager {
             }
             if (resp.isSuccessful) {
                 parseRpcStatus(resp.body()?.string().orEmpty())
-            } else if (resp.code() in setOf(404, 410)) {
-                "ended"
             } else {
-                null
+                val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "RPC",
+                    ErrorMapper.formatEdgeFailureBreadcrumb("call_heartbeat", resp.code(), errRaw)
+                )
+                if (resp.code() in setOf(404, 410)) "ended" else null
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.w(TAG, "call_heartbeat error: ${e.javaClass.simpleName}")
+            val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("call_heartbeat", throwable = e)
+            Log.w(TAG, crumb)
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
             null
         }
     }
@@ -1349,9 +1425,21 @@ object DirectCallManager {
                 val refreshed = SupabaseSessionManager.getAuthenticatedBearerToken(context) ?: return
                 resp = SupabaseClient.api.endCallRpc(auth = refreshed, body = CallIdRpcRequest(p_call_id = callId))
             }
-            Log.d(TAG, "end_call completed with HTTP ${resp.code()}")
+            if (!resp.isSuccessful) {
+                val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
+                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
+                    "RPC",
+                    ErrorMapper.formatEdgeFailureBreadcrumb("end_call", resp.code(), errRaw)
+                )
+            } else {
+                Log.d(TAG, "end_call completed with HTTP ${resp.code()}")
+            }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
-            Log.w(TAG, "end_call failed: ${e.javaClass.simpleName}")
+            val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("end_call", throwable = e)
+            Log.w(TAG, crumb)
+            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
         }
     }
 

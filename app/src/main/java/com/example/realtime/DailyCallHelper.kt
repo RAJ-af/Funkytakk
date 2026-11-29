@@ -8,8 +8,10 @@ import co.daily.model.MeetingToken
 import co.daily.model.RequestListener
 import co.daily.model.RequestListenerWithData
 import co.daily.settings.ClientSettingsUpdate
+import co.daily.settings.PublishingSettingsUpdate
 import co.daily.settings.subscription.MediaSubscriptionSettingsUpdate
 import co.daily.settings.subscription.SubscriptionProfile
+import com.example.util.ErrorMapper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -54,7 +56,7 @@ object DailyCallHelper {
         client: CallClient,
         roomUrl: String,
         token: String,
-        clientSettings: ClientSettingsUpdate,
+        clientSettings: ClientSettingsUpdate = ClientSettingsUpdate(),
         timeoutMs: Long = 15_000L
     ): Boolean {
         val joinDone = CompletableDeferred<Boolean>()
@@ -66,9 +68,7 @@ object DailyCallHelper {
                     clientSettings,
                     RequestListenerWithData { result ->
                         if (result.isError) {
-                            val safeReason = (result.error?.toString() ?: "unknown")
-                                .replace(Regex("https?://\\S+"), "[url]")
-                                .take(80)
+                            val safeReason = ErrorMapper.sanitizeBreadcrumbText(result.error?.toString(), 220)
                             Log.w(TAG, "Daily join failed: $safeReason")
                             com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
                                 "DAILY",
@@ -81,10 +81,14 @@ object DailyCallHelper {
                     }
                 )
             } catch (e: Exception) {
-                Log.w(TAG, "Daily join threw ${e.javaClass.simpleName}")
+                val safeReason = ErrorMapper.sanitizeBreadcrumbText(
+                    "${e.javaClass.simpleName}: ${e.message.orEmpty()}",
+                    220
+                )
+                Log.w(TAG, "Daily join threw $safeReason")
                 com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb(
                     "DAILY",
-                    "join failed (${e.javaClass.simpleName})"
+                    "join failed ($safeReason)"
                 )
                 joinDone.complete(false)
             }
@@ -98,6 +102,37 @@ object DailyCallHelper {
             return false
         }
         return joined
+    }
+
+    suspend fun updatePublishing(
+        client: CallClient,
+        publishingSettings: PublishingSettingsUpdate,
+        timeoutMs: Long = 6_000L
+    ): Result<Unit> {
+        val done = CompletableDeferred<Result<Unit>>()
+        withContext(Dispatchers.Main) {
+            try {
+                client.updatePublishing(
+                    publishingSettings,
+                    RequestListener { result ->
+                        if (result.isError) {
+                            val safeReason = ErrorMapper.sanitizeBreadcrumbText(result.error?.toString(), 220)
+                            done.complete(Result.failure(IllegalStateException(safeReason)))
+                        } else {
+                            done.complete(Result.success(Unit))
+                        }
+                    }
+                )
+            } catch (e: Exception) {
+                val safeReason = ErrorMapper.sanitizeBreadcrumbText(
+                    "${e.javaClass.simpleName}: ${e.message.orEmpty()}",
+                    220
+                )
+                done.complete(Result.failure(IllegalStateException(safeReason, e)))
+            }
+        }
+        return withTimeoutOrNull(timeoutMs) { done.await() }
+            ?: Result.failure(IllegalStateException("timeout"))
     }
 
     suspend fun leaveAndRelease(

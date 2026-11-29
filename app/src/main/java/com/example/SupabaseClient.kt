@@ -127,9 +127,9 @@ object SupabaseClient {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .addInterceptor(getIdempotentRetryInterceptor)
@@ -148,6 +148,15 @@ object SupabaseClient {
                 addInterceptor(loggingInterceptor)
             }
         }
+        .build()
+
+    // Dedicated Edge Function OkHttpClient sharing the main connection pool/interceptors
+    // with generous cold-start + Daily API round-trip timeouts.
+    private val edgeClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(28, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(35, TimeUnit.SECONDS)
         .build()
 
     /**
@@ -184,7 +193,19 @@ object SupabaseClient {
             .build()
     }
 
+    val edgeRetrofit: Retrofit by lazy {
+        Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(edgeClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+    }
+
     val api: SupabaseApi by lazy {
         retrofit.create(SupabaseApi::class.java)
+    }
+
+    val edgeApi: SupabaseApi by lazy {
+        edgeRetrofit.create(SupabaseApi::class.java)
     }
 }

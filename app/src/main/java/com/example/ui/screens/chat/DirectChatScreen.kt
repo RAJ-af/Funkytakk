@@ -506,7 +506,7 @@ fun DirectChatScreen(
         val timelineItems = remember(mergedMessages, rawReactions, currentUserId) {
             val sorted = mergedMessages.sortedBy { it.timestamp }
             val items = mutableListOf<DmTimelineItem>()
-            items.add(DmTimelineItem.SecurityHeader("Messages and calls are end-to-end encrypted. No one outside of this chat can read or listen to them."))
+            items.add(DmTimelineItem.SecurityHeader("Messages are end-to-end encrypted. No one outside of this chat can read them."))
 
             var prevDateLabel = ""
             var i = 0

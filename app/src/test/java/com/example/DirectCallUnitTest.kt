@@ -207,4 +207,38 @@ class DirectCallUnitTest {
         assertTrue(PushNotificationManager.isCallPushExpired(sentTimeMs = now - 31_000L, nowMs = now, ringSeconds = 30))
         assertFalse(PushNotificationManager.isCallPushExpired(sentTimeMs = now - 25_000L, nowMs = now, ringSeconds = 30))
     }
+
+    @Test
+    fun `resolveStartCallTimeoutFallback continues ringing calls, resumes accepted calls, and fails when null`() {
+        val ringing = com.example.call.ActiveCallPayload(
+            callId = "call-1",
+            status = "ringing",
+            isCaller = true,
+            createdAt = null,
+            answeredAt = null,
+            otherUserId = "peer-1",
+            otherName = "Aanya",
+            otherAvatarUrl = null,
+            otherCountryCode = null
+        )
+        val ringingRes = DirectCallManager.resolveStartCallTimeoutFallback("peer-1", ringing)
+        assertTrue(ringingRes is DirectCallManager.StartCallOutcome.Success)
+        assertEquals("call-1", (ringingRes as DirectCallManager.StartCallOutcome.Success).payload.callId)
+
+        val accepted = ringing.copy(callId = "call-2", status = "accepted")
+        val acceptedRes = DirectCallManager.resolveStartCallTimeoutFallback("peer-1", accepted)
+        assertTrue(acceptedRes is DirectCallManager.StartCallOutcome.AlreadyAccepted)
+        assertEquals("call-2", (acceptedRes as DirectCallManager.StartCallOutcome.AlreadyAccepted).active.callId)
+
+        val missingRes = DirectCallManager.resolveStartCallTimeoutFallback("peer-1", null)
+        assertTrue(missingRes is DirectCallManager.StartCallOutcome.Failure)
+
+        val wrongPeer = ringing.copy(callId = "call-3", otherUserId = "peer-other")
+        val wrongPeerRes = DirectCallManager.resolveStartCallTimeoutFallback("peer-1", wrongPeer)
+        assertTrue(wrongPeerRes is DirectCallManager.StartCallOutcome.Failure)
+        assertEquals(
+            "You're already in a call",
+            (wrongPeerRes as DirectCallManager.StartCallOutcome.Failure).error.userMessage
+        )
+    }
 }

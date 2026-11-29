@@ -3,9 +3,11 @@ package com.example.util
 import android.content.Context
 import com.example.SupabaseSessionManager
 import kotlinx.coroutines.CancellationException
+import retrofit2.HttpException
 import retrofit2.Response
 import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -27,6 +29,19 @@ object ErrorMapper {
     const val MSG_PAYLOAD_TOO_LARGE = "File is too large to upload (20 MB max)."
     const val MSG_GENERIC = "Something went wrong. Please try again."
 
+    private val URL_REGEX = Regex("https?://\\S+")
+    private val JWT_REGEX = Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
+    fun sanitizeBreadcrumbText(raw: String?, maxLen: Int = 220): String {
+        val cleaned = raw.orEmpty()
+            .replace(JWT_REGEX, "[token]")
+            .replace(URL_REGEX, "[url]")
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+        return if (cleaned.isBlank()) "unknown" else cleaned.take(maxLen)
+    }
+
     fun extractJsonErrorCode(rawBody: String?): String? {
         val trimmed = rawBody?.trim().orEmpty()
         if (trimmed.isBlank() || !trimmed.startsWith("{")) return null
@@ -35,10 +50,45 @@ object ErrorMapper {
             listOf("error", "code")
                 .asSequence()
                 .map { obj.optString(it, "").trim() }
-                .firstOrNull { it.isNotBlank() }
+                .firstOrNull { it.isNotBlank() && it != "null" }
+                ?.let { sanitizeBreadcrumbText(it, 64) }
         } catch (_: Exception) {
             null
         }
+    }
+
+    fun formatEdgeFailureBreadcrumb(
+        fnName: String,
+        httpCode: Int? = null,
+        rawBody: String? = null,
+        throwable: Throwable? = null
+    ): String {
+        val resolvedHttp = httpCode ?: (throwable as? HttpException)?.code()
+        if (resolvedHttp != null) {
+            val jsonCode = extractJsonErrorCode(rawBody)
+            return "$fnName failed (HTTP $resolvedHttp, error=${jsonCode ?: "none"})"
+        }
+        return when {
+            isTimeoutException(throwable) ->
+                "$fnName failed (timeout/${throwable?.javaClass?.simpleName ?: "Timeout"})"
+            isNetworkException(throwable) ->
+                "$fnName failed (offline/${throwable?.javaClass?.simpleName ?: "IOException"})"
+            throwable != null ->
+                "$fnName failed (${throwable.javaClass.simpleName})"
+            else -> "$fnName failed (unknown)"
+        }
+    }
+
+    fun isTimeoutException(throwable: Throwable?): Boolean {
+        var cur = throwable
+        while (cur != null) {
+            when (cur) {
+                is SocketTimeoutException,
+                is InterruptedIOException -> return true
+            }
+            cur = cur.cause
+        }
+        return false
     }
 
     fun mapMomentsError(throwable: Throwable?, isOnline: Boolean = true): String {
