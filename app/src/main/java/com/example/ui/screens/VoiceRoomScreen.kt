@@ -15,6 +15,7 @@ import com.example.BuildConfig
 import com.example.realtime.RoomScreenShareManager
 import com.example.realtime.ScreenShareNotice
 import com.example.realtime.ScreenShareRole
+import com.example.games.NumberGuessManager
 import com.example.games.RoomGameNotice
 import com.example.games.RoomGamePhase
 import com.example.games.RoomGameRegistry
@@ -22,12 +23,16 @@ import com.example.games.RoomGamesManager
 import com.example.ui.components.HostGamesHeaderButton
 import com.example.ui.components.HostScreenShareActiveBanner
 import com.example.ui.components.HostScreenShareHeaderButton
+import com.example.ui.components.NumberGuessGameOverlay
+import com.example.ui.components.NumberGuessResultSheet
+import com.example.ui.components.NumberGuessRoomBanner
 import com.example.ui.components.RoomGameInviteBanner
 import com.example.ui.components.RoomGameResultSheet
 import com.example.ui.components.RoomGameWaitingCard
 import com.example.ui.components.RoomGamesPickerSheet
 import com.example.ui.components.SafeShareCountdownDialog
 import com.example.ui.components.ViewerScreenShareBanner
+import com.example.ui.components.ViewerScreenShareFullscreenOverlay
 import com.example.ui.components.ViewerScreenShareStage
 import com.example.util.RoomShareHelper
 import com.example.UpdateVoiceRoomRequest
@@ -511,7 +516,21 @@ fun VoiceRoomScreen(
     val appFlags by AppFlagsRepository.flags.collectAsState()
     val screenShareState by RoomScreenShareManager.state.collectAsState()
     val roomGameState by RoomGamesManager.state.collectAsState()
+    val numberGuessState by NumberGuessManager.state.collectAsState()
     var showSafeShareDialog by remember { mutableStateOf(false) }
+    var isScreenShareFullscreen by remember(activeRoomId) { mutableStateOf(false) }
+
+    LaunchedEffect(screenShareState.role, screenShareState.isConnecting) {
+        if (screenShareState.role == ScreenShareRole.NONE && !screenShareState.isConnecting) {
+            isScreenShareFullscreen = false
+        }
+    }
+
+    LaunchedEffect(roomGameState.phase, numberGuessState.isOverlayOpen) {
+        if (roomGameState.phase == RoomGamePhase.PLAYING || numberGuessState.isOverlayOpen) {
+            isScreenShareFullscreen = false
+        }
+    }
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -564,6 +583,20 @@ fun VoiceRoomScreen(
 
     LaunchedEffect(Unit) {
         RoomGamesManager.notices.collect { notice ->
+            when (notice) {
+                is RoomGameNotice.ToastMessage -> {
+                    com.example.util.ToastDeduper.showOnce(context, notice.message)
+                }
+                is RoomGameNotice.ReauthRequired -> {
+                    com.example.util.ToastDeduper.showOnce(context, notice.message, Toast.LENGTH_LONG)
+                    SupabaseSessionManager.forceRefreshSession(context)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        NumberGuessManager.notices.collect { notice ->
             when (notice) {
                 is RoomGameNotice.ToastMessage -> {
                     com.example.util.ToastDeduper.showOnce(context, notice.message)
@@ -1529,6 +1562,12 @@ fun VoiceRoomScreen(
                 is RealtimeTableEvent.RoomGameSessionChanged -> {
                     RoomGamesManager.onRealtimeSessionEvent(context, event)
                 }
+                is RealtimeTableEvent.RoomNumberGameChanged -> {
+                    NumberGuessManager.onRealtimeGameChanged(context, event)
+                }
+                is RealtimeTableEvent.RoomNumberGuessInserted -> {
+                    NumberGuessManager.onRealtimeGuessInserted(event)
+                }
                 is RealtimeTableEvent.Reconnected -> {
                     RoomGamesManager.onRealtimeReconnected(context)
                 }
@@ -2356,7 +2395,7 @@ fun VoiceRoomScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (appFlags.roomGamesEnabled && isCurrentUserHost) {
                         HostGamesHeaderButton(
-                            hasLiveSession = roomGameState.activeSession != null,
+                            hasLiveSession = roomGameState.activeSession != null || numberGuessState.gameState != null,
                             cardBgColor = currentTheme.cardBgColor,
                             cardBorderColor = currentTheme.cardBorderColor,
                             primaryTextColor = currentTheme.primaryTextColor,
@@ -2875,15 +2914,19 @@ fun VoiceRoomScreen(
                         }
                     )
                 } else if (!isCurrentUserHost && (screenShareState.role == ScreenShareRole.WATCHING || screenShareState.isConnecting)) {
-                    ViewerScreenShareStage(
-                        hostName = hostSeat.name,
-                        isConnecting = screenShareState.isConnecting,
-                        remoteScreenTrack = screenShareState.remoteScreenTrack,
-                        isDarkMode = isRoomDarkMode,
-                        onStopWatching = {
-                            RoomScreenShareManager.stopSessionAsync(context, "viewer_stop_button")
-                        }
-                    )
+                    if (!isScreenShareFullscreen) {
+                        ViewerScreenShareStage(
+                            hostName = hostSeat.name,
+                            isConnecting = screenShareState.isConnecting,
+                            remoteScreenTrack = screenShareState.remoteScreenTrack,
+                            isDarkMode = isRoomDarkMode,
+                            onEnterFullscreen = { isScreenShareFullscreen = true },
+                            onStopWatching = {
+                                isScreenShareFullscreen = false
+                                RoomScreenShareManager.stopSessionAsync(context, "viewer_stop_button")
+                            }
+                        )
+                    }
                 } else if (!isCurrentUserHost && screenShareState.activeShareRow != null) {
                     ViewerScreenShareBanner(
                         hostName = hostSeat.name,
@@ -2891,6 +2934,7 @@ fun VoiceRoomScreen(
                         onWatchClick = {
                             val shareId = screenShareState.activeShareRow?.id.orEmpty()
                             if (shareId.isNotBlank() && activeRoomId.isNotBlank()) {
+                                isScreenShareFullscreen = true
                                 RoomScreenShareManager.startWatchingScreenShare(
                                     context = context,
                                     roomId = activeRoomId,
@@ -2902,7 +2946,7 @@ fun VoiceRoomScreen(
                 }
             }
 
-            // 1C. PARTY GAMES BANNER (strictly flag-gated; visible to everyone in the room)
+            // 1C. PARTY GAMES BANNERS (strictly flag-gated; visible to everyone in the room)
             if (appFlags.roomGamesEnabled && roomGameState.phase != RoomGamePhase.PLAYING) {
                 roomGameState.activeSession?.let { liveGameSession ->
                     RoomGameInviteBanner(
@@ -2916,6 +2960,23 @@ fun VoiceRoomScreen(
                             RoomGamesManager.joinGame(context, liveGameSession.id)
                         }
                     )
+                }
+                if (!numberGuessState.isOverlayOpen) {
+                    numberGuessState.gameState?.let { liveNumberGame ->
+                        NumberGuessRoomBanner(
+                            gameState = liveNumberGame,
+                            currentUserId = currentUserId,
+                            serverClockOffsetMs = numberGuessState.serverClockOffsetMs,
+                            isJoining = numberGuessState.isJoining,
+                            isDarkMode = isRoomDarkMode,
+                            onJoinClick = {
+                                NumberGuessManager.joinGame(context, liveNumberGame.gameId)
+                            },
+                            onOpenGameClick = {
+                                NumberGuessManager.openOverlay()
+                            }
+                        )
+                    }
                 }
             }
 
@@ -4353,7 +4414,7 @@ fun VoiceRoomScreen(
     // Entry Animation Overlay (Non-blocking touch overlay for room entrance animations & banner)
     EntryAnimationOverlay()
 
-    // Waiting for others overlay after submitting a party game score
+    // Waiting for others overlay after submitting a party game score / Emoji Song answers
     var isWaitingGameMinimized by remember(roomGameState.submittedSessionId) { mutableStateOf(false) }
     if (roomGameState.phase == RoomGamePhase.WAITING_RESULTS && !isWaitingGameMinimized) {
         Box(
@@ -4367,6 +4428,7 @@ fun VoiceRoomScreen(
                 gameTitle = roomGameState.activeSession?.title ?: "Party Game",
                 submittedScore = roomGameState.mySubmittedScore ?: 0,
                 rankSoFar = roomGameState.myRankSoFar,
+                emojiSongSummary = roomGameState.emojiSongSummary,
                 isSubmitting = roomGameState.isSubmittingScore,
                 isDarkMode = isRoomDarkMode,
                 onMinimize = { isWaitingGameMinimized = true }
@@ -4374,12 +4436,12 @@ fun VoiceRoomScreen(
         }
     }
 
-    // Host Party Games picker sheet
+    // Host Party Games picker sheet (shows enabled free & premium games with crown badge)
     if (appFlags.roomGamesEnabled && roomGameState.showGamesPickerSheet && isCurrentUserHost) {
         RoomGamesPickerSheet(
-            games = roomGameState.freeGames,
+            games = roomGameState.availableGames,
             isLoading = roomGameState.isLoadingGames,
-            isStarting = roomGameState.isStartingGame,
+            isStarting = roomGameState.isStartingGame || numberGuessState.isStarting,
             errorMessage = roomGameState.gamesLoadError,
             isDarkMode = isRoomDarkMode,
             onSelectGame = { selectedGame ->
@@ -4394,7 +4456,7 @@ fun VoiceRoomScreen(
         )
     }
 
-    // Party Game Final Result Sheet (winner + top 3 + top 10 + "You are #N")
+    // Score-based Party Game Final Result Sheet (Fruit Slice & Emoji Song Guess)
     roomGameState.resultSheetSession?.let { finishedSession ->
         RoomGameResultSheet(
             session = finishedSession,
@@ -4411,27 +4473,93 @@ fun VoiceRoomScreen(
         )
     }
 
-    // Full-screen active Party Game run (zero server calls while playing)
+    // Number Guess Result Sheet
+    numberGuessState.resultSheetState?.let { finishedNumberGame ->
+        NumberGuessResultSheet(
+            state = finishedNumberGame,
+            currentUserId = currentUserId,
+            isHost = isCurrentUserHost,
+            isDarkMode = isRoomDarkMode,
+            onPlayAgain = {
+                NumberGuessManager.dismissResultSheet()
+                RoomGamesManager.openGamesPicker(context)
+            },
+            onDismiss = {
+                NumberGuessManager.dismissResultSheet()
+            }
+        )
+    }
+
+    // Full-screen active Score / Graded Party Game run (Fruit Slice & Emoji Song Guess)
     if (roomGameState.phase == RoomGamePhase.PLAYING) {
         roomGameState.activeRun?.let { run ->
             val registered = RoomGameRegistry.get(run.gameType)
-            if (registered != null) {
-                registered.content(
-                    run.seed,
-                    run.durationSeconds,
-                    run.maxScore,
-                    run.alreadyElapsedMs,
-                    roomGameState.soundEnabled,
-                    { RoomGamesManager.toggleSoundEnabled(context) },
-                    { finalScore ->
-                        RoomGamesManager.submitScore(context, run.sessionId, finalScore)
-                    },
-                    {
-                        RoomGamesManager.cancelActiveRunWithoutSubmit()
-                    }
-                )
-            }
+            registered?.content?.invoke(
+                run,
+                roomGameState.soundEnabled,
+                { RoomGamesManager.toggleSoundEnabled(context) },
+                { finalScore ->
+                    RoomGamesManager.submitScore(context, run.sessionId, finalScore)
+                },
+                { emojiAnswers ->
+                    RoomGamesManager.submitEmojiSongAnswers(context, run.sessionId, emojiAnswers)
+                },
+                {
+                    RoomGamesManager.cancelActiveRunWithoutSubmit()
+                }
+            )
         }
+    }
+
+    // Full-screen active / spectating Number Guess overlay
+    if (appFlags.roomGamesEnabled && numberGuessState.isOverlayOpen) {
+        numberGuessState.gameState?.let { liveNumberGame ->
+            NumberGuessGameOverlay(
+                gameState = liveNumberGame,
+                allGuesses = numberGuessState.allGuesses,
+                currentUserId = currentUserId,
+                serverClockOffsetMs = numberGuessState.serverClockOffsetMs,
+                isSubmittingGuess = numberGuessState.isSubmittingGuess,
+                lastFeedbackResult = numberGuessState.lastFeedbackResult,
+                lastFeedbackTurnNo = numberGuessState.lastFeedbackTurnNo,
+                onSubmitGuess = { guess ->
+                    NumberGuessManager.submitGuess(context, liveNumberGame.gameId, guess)
+                },
+                onMinimize = {
+                    NumberGuessManager.minimizeOverlay()
+                }
+            )
+        }
+    }
+
+    // Discord-style Full-Screen Screen Share viewer overlay
+    if (
+        appFlags.screenShareEnabled &&
+        !isCurrentUserHost &&
+        isScreenShareFullscreen &&
+        (screenShareState.role == ScreenShareRole.WATCHING || screenShareState.isConnecting) &&
+        roomGameState.phase != RoomGamePhase.PLAYING &&
+        !numberGuessState.isOverlayOpen
+    ) {
+        ViewerScreenShareFullscreenOverlay(
+            hostName = hostSeat.name,
+            isConnecting = screenShareState.isConnecting,
+            remoteScreenTrack = screenShareState.remoteScreenTrack,
+            canUseMic = isSpeaker,
+            isMicOn = isMicOn,
+            onToggleMic = {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                } else {
+                    com.example.realtime.RoomMicController.toggleMic(context)
+                }
+            },
+            onMinimize = { isScreenShareFullscreen = false },
+            onStopWatching = {
+                isScreenShareFullscreen = false
+                RoomScreenShareManager.stopSessionAsync(context, "viewer_stop_button")
+            }
+        )
     }
 }
 

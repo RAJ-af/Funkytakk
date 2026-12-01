@@ -7,12 +7,20 @@ import com.example.games.RoomGameRegistry
 import com.example.games.computeAlreadyElapsedMs
 import com.example.games.extractRoomGameErrorCode
 import com.example.games.mapGameErrorCodeToOutcome
+import com.example.games.mapNumberGuessEndReason
+import com.example.games.mergeNumberGameRowIntoState
+import com.example.games.mergeNumberGuessEntries
+import com.example.games.parseEmojiSongQuestionsPayload
+import com.example.games.parseEmojiSongSubmitResult
 import com.example.games.parseFinalizeRoomGamePayload
 import com.example.games.parseJoinedRoomGamePayload
+import com.example.games.parseNumberGuessGameState
 import com.example.games.parseRoomGameSessionsArray
 import com.example.games.parseRoomGameTypesJson
 import com.example.games.parseStartRoomGamePayload
+import com.example.games.parseSubmitNumberGuessOutcome
 import com.example.games.parseSubmitScoreResult
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -154,18 +162,26 @@ class RoomGamesUnitTest {
     }
 
     @Test
-    fun parsers_filterFreeSupportedGames_andParseSessionsAndResults() {
+    fun parsers_filterFreeAndPremiumSupportedGames_andParseSessionsAndResults() {
         val typesRaw = """
             [
               {"key":"reflex_slice","title":"Fruit Slice","tier":"free","mode":"score","grading":"client","duration_seconds":15,"max_score":3000,"enabled":true,"sort_order":1},
               {"key":"number_guess","title":"Number Guess","tier":"free","mode":"turn","duration_seconds":15,"max_score":100,"enabled":true,"sort_order":2},
-              {"key":"emoji_song","title":"Emoji Song Guess","tier":"premium","mode":"score","grading":"server","duration_seconds":96,"max_score":1200,"enabled":true,"sort_order":3}
+              {"key":"emoji_song","title":"Emoji Song Guess","tier":"premium","mode":"score","grading":"server","duration_seconds":96,"max_score":1200,"enabled":true,"sort_order":3},
+              {"key":"disabled_game","title":"Hidden","tier":"free","mode":"score","duration_seconds":15,"max_score":100,"enabled":false,"sort_order":4},
+              {"key":"bad_tier","title":"Invalid","tier":"enterprise","mode":"score","duration_seconds":15,"max_score":100,"enabled":true,"sort_order":5}
             ]
         """.trimIndent()
         val parsedTypes = parseRoomGameTypesJson(typesRaw)
-        assertEquals(1, parsedTypes.size)
-        assertEquals("reflex_slice", parsedTypes.first().key)
-        assertTrue(RoomGameRegistry.isSupported(parsedTypes.first().key))
+        assertEquals(3, parsedTypes.size)
+        assertEquals(listOf("reflex_slice", "number_guess", "emoji_song"), parsedTypes.map { it.key })
+        assertTrue(parsedTypes.all { RoomGameRegistry.isSupported(it.key) })
+        assertEquals("free", parsedTypes[0].tier)
+        assertEquals("turn", parsedTypes[1].mode)
+        assertEquals("premium", parsedTypes[2].tier)
+        assertEquals("server", parsedTypes[2].grading)
+        assertTrue(RoomGameRegistry.isTurnBased("number_guess"))
+        assertFalse(RoomGameRegistry.isTurnBased("emoji_song"))
 
         val start = parseStartRoomGamePayload(
             """{"session_id":"s1","game_type":"reflex_slice","title":"Fruit Slice","duration_seconds":15,"join_until":"2026-11-28T12:00:20Z"}"""
@@ -179,6 +195,14 @@ class RoomGamesUnitTest {
         assertNotNull(joined)
         assertEquals(445566L, joined!!.seed)
         assertEquals(6_000L, computeAlreadyElapsedMs(joined.joinedAt, joined.serverNow))
+
+        // Emoji song join payload can omit seed or return null seed
+        val emojiJoined = parseJoinedRoomGamePayload(
+            """{"session_id":"s2","game_type":"emoji_song","seed":null,"duration_seconds":96,"joined_at":"2026-11-28T12:00:05Z","server_now":"2026-11-28T12:00:06Z"}"""
+        )
+        assertNotNull(emojiJoined)
+        assertEquals("emoji_song", emojiJoined!!.gameType)
+        assertEquals(0L, emojiJoined.seed)
 
         val submit = parseSubmitScoreResult("""{"accepted":true,"score":210,"rank_so_far":2}""")
         assertNotNull(submit)
@@ -210,7 +234,138 @@ class RoomGamesUnitTest {
     }
 
     @Test
-    fun errorExtraction_handlesPostgrestSqlState_andAll16Codes() {
+    fun emojiSongParsers_preserveExactOptionOrder_andParseSummaryResults() {
+        val rawQuestions = """
+            {
+              "session_id": "sess-emoji-1",
+              "seconds_per_question": 12,
+              "questions": [
+                {"n": 2, "q": 14, "clue": "🌧️☔❤️🎶", "options": ["Tum Hi Ho", "Barish", "Tip Tip", "Channa Mereya"]},
+                {"n": 1, "q": 42, "clue": "🚂💘🌾", "options": ["Chaiyya Chaiyya", "Tujhe Dekha", "Kesariya", "Kal Ho Naa Ho"]}
+              ]
+            }
+        """.trimIndent()
+        val payload = parseEmojiSongQuestionsPayload(rawQuestions)
+        assertNotNull(payload)
+        assertEquals("sess-emoji-1", payload!!.sessionId)
+        assertEquals(12, payload.secondsPerQuestion)
+        assertEquals(2, payload.questions.size)
+        // Sorted by server n=1,2 and exact server option indices preserved
+        assertEquals(42, payload.questions[0].q)
+        assertEquals(listOf("Chaiyya Chaiyya", "Tujhe Dekha", "Kesariya", "Kal Ho Naa Ho"), payload.questions[0].options)
+        assertEquals(14, payload.questions[1].q)
+        assertEquals(listOf("Tum Hi Ho", "Barish", "Tip Tip", "Channa Mereya"), payload.questions[1].options)
+
+        val submitRaw = """
+            {
+              "accepted": true,
+              "score": 840,
+              "correct_count": 6,
+              "results": [
+                {"q": 42, "correct": true},
+                {"q": 14, "correct": false}
+              ],
+              "rank_so_far": 1
+            }
+        """.trimIndent()
+        val summary = parseEmojiSongSubmitResult(submitRaw, questionOrderIds = listOf(42, 14, 9, 3, 7, 11, 21, 5))
+        assertNotNull(summary)
+        assertTrue(summary!!.accepted)
+        assertEquals(840, summary.score)
+        assertEquals(6, summary.correctCount)
+        assertEquals(8, summary.totalQuestions)
+        assertEquals(1, summary.rankSoFar)
+        assertTrue(summary.results.first { it.q == 42 }.correct)
+        assertFalse(summary.results.first { it.q == 14 }.correct)
+    }
+
+    @Test
+    fun numberGuessParsers_andRealtimeMergers_handleTurnStateGuessesAndEndReasons() {
+        val stateRaw = """
+            {
+              "game_id": "ng-1",
+              "room_id": "room-9",
+              "status": "playing",
+              "range_min": 1,
+              "range_max": 100,
+              "lo": 24,
+              "hi": 68,
+              "turn_seconds": 15,
+              "turn_no": 4,
+              "join_until": "2026-11-28T12:00:20Z",
+              "turn_deadline": "2026-11-28T12:01:05Z",
+              "server_now": "2026-11-28T12:00:52Z",
+              "current_player_id": "u2",
+              "players": [
+                {"user_id": "u1", "name": "Asha", "turns_taken": 2},
+                {"user_id": "u2", "name": "Ravi", "turns_taken": 1}
+              ],
+              "recent_guesses": [
+                {"turn_no": 2, "user_id": "u2", "guess": 68, "result": "lower"},
+                {"turn_no": 1, "user_id": "u1", "guess": 24, "result": "higher"}
+              ]
+            }
+        """.trimIndent()
+
+        val state = parseNumberGuessGameState(stateRaw)
+        assertNotNull(state)
+        assertEquals("ng-1", state!!.gameId)
+        assertEquals(24, state.lo)
+        assertEquals(68, state.hi)
+        assertEquals("Ravi", state.currentPlayerName)
+        assertEquals(listOf(1, 2), state.recentGuesses.map { it.turnNo })
+
+        // Realtime row updates only supply flat table columns without players/recent_guesses arrays;
+        // mergeNumberGameRowIntoState must retain players and resolve names smoothly.
+        val rowUpdate = JSONObject(
+            """
+            {
+              "id": "ng-1",
+              "room_id": "room-9",
+              "status": "finished",
+              "lo": 42,
+              "hi": 42,
+              "turn_no": 5,
+              "winner_id": "u2",
+              "revealed_secret": 42,
+              "end_reason": "guessed"
+            }
+            """.trimIndent()
+        )
+        val merged = mergeNumberGameRowIntoState(state, rowUpdate)
+        assertNotNull(merged)
+        assertEquals("finished", merged!!.status)
+        assertEquals("Ravi", merged.winnerName)
+        assertEquals(42, merged.revealedSecret)
+        assertEquals(2, merged.players.size)
+        assertEquals(2, merged.recentGuesses.size)
+
+        val submitOutcome = parseSubmitNumberGuessOutcome(
+            """{"result":"higher","state":{"game_id":"ng-1","room_id":"room-9","status":"playing","lo":35,"hi":68,"turn_no":5}}"""
+        )
+        assertNotNull(submitOutcome)
+        assertEquals("higher", submitOutcome!!.result)
+        assertEquals(35, submitOutcome.state.lo)
+
+        val mergedEntries = mergeNumberGuessEntries(
+            state.recentGuesses,
+            listOf(
+                com.example.games.NumberGuessEntry(turnNo = 3, userId = "u1", guess = 35, result = "higher"),
+                com.example.games.NumberGuessEntry(turnNo = 2, userId = "u2", guess = 68, result = "lower")
+            )
+        )
+        assertEquals(listOf(1, 2, 3), mergedEntries.map { it.turnNo })
+
+        assertEquals("Secret number was guessed!", mapNumberGuessEndReason("guessed"))
+        assertEquals("40 turns finished with no winner.", mapNumberGuessEndReason("max_turns"))
+        assertEquals("Not enough players joined this round.", mapNumberGuessEndReason("not_enough_players"))
+        assertEquals("Players left before the round could finish.", mapNumberGuessEndReason("players_left"))
+        assertEquals("Game timed out due to inactivity.", mapNumberGuessEndReason("abandoned"))
+        assertEquals("This room has ended.", mapNumberGuessEndReason("room_ended"))
+    }
+
+    @Test
+    fun errorExtraction_handlesPostgrestSqlState_andAll23Codes() {
         // PostgREST RPC RAISE EXCEPTION returns code=P0001 and message=<error_code>
         assertEquals(
             "already_played",
@@ -219,6 +374,10 @@ class RoomGamesUnitTest {
         assertEquals(
             "join_closed",
             extractRoomGameErrorCode("""{"error":"join_closed"}""")
+        )
+        assertEquals(
+            "number_taken",
+            extractRoomGameErrorCode("""{"code":"P0001","message":"number_taken"}""")
         )
 
         val allCodes = listOf(
@@ -235,9 +394,16 @@ class RoomGamesUnitTest {
             "already_played",
             "not_joined",
             "invalid_score",
+            "invalid_answers",
             "too_early",
             "too_late",
-            "unknown_game"
+            "bank_too_small",
+            "not_your_turn",
+            "turn_expired",
+            "invalid_guess",
+            "number_taken",
+            "unknown_game",
+            "use_graded_submit"
         )
         for (code in allCodes) {
             val extracted = extractRoomGameErrorCode("""{"code":"P0001","message":"$code"}""")
@@ -245,5 +411,10 @@ class RoomGamesUnitTest {
             val outcome = mapGameErrorCodeToOutcome(extracted)
             assertFalse("Missing friendly message for $code", outcome.userMessage.isNullOrBlank())
         }
+        assertEquals("VIP hosts only", mapGameErrorCodeToOutcome("vip_required").userMessage)
+        assertEquals("Your run took too long", mapGameErrorCodeToOutcome("too_late").userMessage)
+        assertEquals("Someone already said that number", mapGameErrorCodeToOutcome("number_taken").userMessage)
+        assertEquals("Too slow, turn skipped", mapGameErrorCodeToOutcome("turn_expired").userMessage)
     }
 }
+

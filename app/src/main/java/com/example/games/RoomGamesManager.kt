@@ -4,9 +4,11 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.example.AppFlagsRepository
+import com.example.EmojiSongAnswerItemRequest
 import com.example.FinalizeRoomGameRequest
 import com.example.JoinRoomGameRequest
 import com.example.StartRoomGameRequest
+import com.example.SubmitEmojiSongAnswersRequest
 import com.example.SubmitRoomGameScoreRequest
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
@@ -90,6 +92,7 @@ object RoomGamesManager {
         scope.launch {
             refreshOpenSessionForRoom(ctx, roomId)
         }
+        NumberGuessManager.onRoomEntered(ctx, roomId)
     }
 
     fun openGamesPicker(context: Context) {
@@ -98,9 +101,9 @@ object RoomGamesManager {
         if (!AppFlagsRepository.flags.value.roomGamesEnabled) return
         _state.update { it.copy(showGamesPickerSheet = true, gamesLoadError = null) }
         val now = System.currentTimeMillis()
-        if (_state.value.freeGames.isEmpty() || (now - lastLoadedTypesAtMs) > 60_000L) {
+        if (_state.value.availableGames.isEmpty() || (now - lastLoadedTypesAtMs) > 60_000L) {
             scope.launch {
-                loadFreeGamesInternal(ctx)
+                loadAvailableGamesInternal(ctx)
             }
         }
     }
@@ -129,6 +132,10 @@ object RoomGamesManager {
         if (roomId.isBlank() || !AppFlagsRepository.flags.value.roomGamesEnabled) return
         if (!RoomGameRegistry.isSupported(gameType)) {
             _notices.tryEmit(RoomGameNotice.ToastMessage("This game isn't available yet"))
+            return
+        }
+        if (RoomGameRegistry.isTurnBased(gameType)) {
+            NumberGuessManager.startGame(ctx, roomId)
             return
         }
 
@@ -180,7 +187,7 @@ object RoomGamesManager {
                     }
 
                     val myUid = SupabaseSessionManager.getUserId(ctx).orEmpty()
-                    val maxScore = _state.value.freeGames.firstOrNull { it.key == payload.gameType }?.maxScore ?: 3000
+                    val maxScore = _state.value.availableGames.firstOrNull { it.key == payload.gameType }?.maxScore ?: 3000
                     val optimisticSession = RoomGameSession(
                         id = payload.sessionId,
                         roomId = roomId,
@@ -199,6 +206,7 @@ object RoomGamesManager {
                             showGamesPickerSheet = false,
                             activeSession = optimisticSession,
                             resultSheetSession = null,
+                            emojiSongSummary = if (it.submittedSessionId == payload.sessionId) it.emojiSongSummary else null,
                             submittedSessionId = if (it.submittedSessionId == payload.sessionId) it.submittedSessionId else null,
                             mySubmittedScore = if (it.submittedSessionId == payload.sessionId) it.mySubmittedScore else null,
                             myRankSoFar = if (it.submittedSessionId == payload.sessionId) it.myRankSoFar else null
@@ -292,9 +300,42 @@ object RoomGamesManager {
                     val maxWindowMs = (joined.durationSeconds + 24) * 1000L
                     if (alreadyElapsed >= maxWindowMs) {
                         _state.update { it.copy(isJoiningGame = false) }
-                        _notices.tryEmit(RoomGameNotice.ToastMessage("Your run took too long and was not counted"))
+                        _notices.tryEmit(RoomGameNotice.ToastMessage("Your run took too long"))
                         refreshOpenSessionForRoom(ctx, currentRoomId)
                         return@withLock
+                    }
+
+                    // For server-graded Emoji Song Guess, fetch questions immediately (memory-only, no logging)
+                    var emojiQuestionsPayload: EmojiSongQuestionsPayload? = null
+                    if (joined.gameType == RoomGameRegistry.KEY_EMOJI_SONG) {
+                        val activeToken = SupabaseSessionManager.getAuthenticatedBearerToken(ctx) ?: token
+                        var qResp = SupabaseClient.api.getEmojiSongQuestionsRpc(
+                            auth = activeToken,
+                            body = JoinRoomGameRequest(p_session_id = joined.sessionId)
+                        )
+                        if (qResp.code() == 401 && !SupabaseSessionManager.forceRefreshSession(ctx).isNullOrBlank()) {
+                            val retryToken = SupabaseSessionManager.getAuthenticatedBearerToken(ctx)
+                            if (retryToken != null) {
+                                qResp = SupabaseClient.api.getEmojiSongQuestionsRpc(
+                                    auth = retryToken,
+                                    body = JoinRoomGameRequest(p_session_id = joined.sessionId)
+                                )
+                            }
+                        }
+                        if (!qResp.isSuccessful) {
+                            val errRaw = qResp.errorBody()?.string()
+                            ErrorMapper.formatEdgeFailureBreadcrumb("get_emoji_song_questions", qResp.code(), errRaw)
+                            handleErrorResponse(ctx, currentRoomId, qResp.code(), errRaw, joined.sessionId)
+                            _state.update { it.copy(isJoiningGame = false) }
+                            return@withLock
+                        }
+                        val qRaw = qResp.body()?.string().orEmpty()
+                        emojiQuestionsPayload = parseEmojiSongQuestionsPayload(qRaw)
+                        if (emojiQuestionsPayload == null || emojiQuestionsPayload.questions.isEmpty()) {
+                            _state.update { it.copy(isJoiningGame = false) }
+                            _notices.tryEmit(RoomGameNotice.ToastMessage("Couldn't load song clues. Try again"))
+                            return@withLock
+                        }
                     }
 
                     val activeRun = ActiveGameRun(
@@ -306,7 +347,8 @@ object RoomGamesManager {
                         durationSeconds = joined.durationSeconds,
                         maxScore = maxScore,
                         alreadyElapsedMs = alreadyElapsed,
-                        clientJoinedMonoMs = SystemClock.elapsedRealtime()
+                        clientJoinedMonoMs = SystemClock.elapsedRealtime(),
+                        emojiQuestions = emojiQuestionsPayload
                     )
 
                     _state.update {
@@ -314,6 +356,7 @@ object RoomGamesManager {
                             isJoiningGame = false,
                             phase = RoomGamePhase.PLAYING,
                             activeRun = activeRun,
+                            emojiSongSummary = null,
                             resultSheetSession = null
                         )
                     }
@@ -330,8 +373,8 @@ object RoomGamesManager {
     }
 
     /**
-     * Called immediately when the local 15-second game run finishes.
-     * Enforces room still active; if player left mid-run, skips submission.
+     * Called immediately when the local score-based game run finishes (client-scored, e.g. Fruit Slice).
+     * Refuses to call `submit_room_game_score` for server-graded games like `emoji_song`.
      */
     fun submitScore(context: Context, sessionId: String, finalScore: Int) {
         val ctx = context.applicationContext
@@ -340,6 +383,9 @@ object RoomGamesManager {
         val activeRun = currentState.activeRun
         val roomId = currentState.activeRoomId
         if (roomId.isNullOrBlank() || activeRun == null || activeRun.sessionId != sessionId) {
+            return
+        }
+        if (activeRun.gameType == RoomGameRegistry.KEY_EMOJI_SONG) {
             return
         }
 
@@ -451,6 +497,127 @@ object RoomGamesManager {
     }
 
     /**
+     * Submits chosen Emoji Song option indices once for server grading via `submit_emoji_song_answers`.
+     */
+    fun submitEmojiSongAnswers(context: Context, sessionId: String, answers: List<EmojiSongAnswerSubmit>) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        val currentState = _state.value
+        val activeRun = currentState.activeRun
+        val roomId = currentState.activeRoomId
+        if (roomId.isNullOrBlank() || activeRun == null || activeRun.sessionId != sessionId) {
+            return
+        }
+
+        val questionOrderIds = activeRun.emojiQuestions?.questions?.map { it.q }.orEmpty()
+        val dedupedAnswers = answers
+            .distinctBy { it.q }
+            .filter { it.a in 0..3 && (questionOrderIds.isEmpty() || questionOrderIds.contains(it.q)) }
+            .take(8)
+        val totalElapsedApproxMs = activeRun.alreadyElapsedMs +
+            (SystemClock.elapsedRealtime() - activeRun.clientJoinedMonoMs).coerceAtLeast(0L)
+
+        _state.update {
+            it.copy(
+                phase = RoomGamePhase.WAITING_RESULTS,
+                activeRun = null,
+                isSubmittingScore = true,
+                submittedSessionId = sessionId,
+                mySubmittedScore = 0,
+                emojiSongSummary = null
+            )
+        }
+
+        scope.launch {
+            actionMutex.withLock {
+                if (_state.value.activeRoomId != roomId) {
+                    _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
+                    return@withLock
+                }
+
+                try {
+                    val reqBody = SubmitEmojiSongAnswersRequest(
+                        p_session_id = sessionId,
+                        p_answers = dedupedAnswers.map {
+                            EmojiSongAnswerItemRequest(
+                                q = it.q,
+                                a = it.a,
+                                ms = it.ms.coerceAtLeast(1L)
+                            )
+                        }
+                    )
+
+                    val token = SupabaseSessionManager.getAuthenticatedBearerToken(ctx)
+                    if (token == null) {
+                        _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
+                        _notices.tryEmit(RoomGameNotice.ReauthRequired("Please sign in again."))
+                        return@withLock
+                    }
+
+                    var resp = SupabaseClient.api.submitEmojiSongAnswersRpc(auth = token, body = reqBody)
+                    if (resp.code() == 401 && !SupabaseSessionManager.forceRefreshSession(ctx).isNullOrBlank()) {
+                        val retryToken = SupabaseSessionManager.getAuthenticatedBearerToken(ctx)
+                        if (retryToken != null) {
+                            resp = SupabaseClient.api.submitEmojiSongAnswersRpc(auth = retryToken, body = reqBody)
+                        }
+                    }
+
+                    // If user finished 8 questions faster than the 8s minimum run window, wait remaining time once
+                    if (!resp.isSuccessful) {
+                        val firstErrRaw = resp.errorBody()?.string()
+                        val firstCode = extractRoomGameErrorCode(firstErrRaw)
+                        if (firstCode == "too_early" && _state.value.activeRoomId == roomId) {
+                            val waitMs = (8_600L - totalElapsedApproxMs).coerceIn(1_500L, 6_500L)
+                            delay(waitMs)
+                            if (_state.value.activeRoomId != roomId) {
+                                _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
+                                return@withLock
+                            }
+                            val retryAuth = SupabaseSessionManager.getAuthenticatedBearerToken(ctx) ?: token
+                            resp = SupabaseClient.api.submitEmojiSongAnswersRpc(auth = retryAuth, body = reqBody)
+                        } else if (!resp.isSuccessful) {
+                            ErrorMapper.formatEdgeFailureBreadcrumb("submit_emoji_song_answers", resp.code(), firstErrRaw)
+                            handleErrorResponse(ctx, roomId, resp.code(), firstErrRaw, sessionId)
+                            _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
+                            return@withLock
+                        }
+                    }
+
+                    if (!resp.isSuccessful) {
+                        val errRaw = resp.errorBody()?.string()
+                        ErrorMapper.formatEdgeFailureBreadcrumb("submit_emoji_song_answers", resp.code(), errRaw)
+                        handleErrorResponse(ctx, roomId, resp.code(), errRaw, sessionId)
+                        _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
+                        return@withLock
+                    }
+
+                    val parsed = parseEmojiSongSubmitResult(
+                        raw = resp.body()?.string().orEmpty(),
+                        questionOrderIds = questionOrderIds
+                    )
+                    _state.update {
+                        it.copy(
+                            isSubmittingScore = false,
+                            mySubmittedScore = parsed?.score ?: 0,
+                            myRankSoFar = parsed?.rankSoFar,
+                            emojiSongSummary = parsed
+                        )
+                    }
+
+                    _state.value.activeSession?.let { scheduleFinalizeFallback(ctx, it) }
+                    fetchSessionByIdAndApply(ctx, sessionId, roomId)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    ErrorMapper.formatEdgeFailureBreadcrumb("submit_emoji_song_answers", throwable = e)
+                    _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
+                    _notices.tryEmit(RoomGameNotice.ToastMessage("Couldn't submit answers. Check connection"))
+                }
+            }
+        }
+    }
+
+    /**
      * Player explicitly cancels / backs out mid-run: discards active run WITHOUT submitting.
      */
     fun cancelActiveRunWithoutSubmit() {
@@ -516,6 +683,7 @@ object RoomGamesManager {
             }
             refreshOpenSessionForRoom(ctx, roomId)
         }
+        NumberGuessManager.onRealtimeReconnected(ctx)
     }
 
     fun onRoomExited(context: Context, roomId: String?, reason: String) {
@@ -528,6 +696,7 @@ object RoomGamesManager {
         _state.update {
             RoomGameUiState(soundEnabled = it.soundEnabled)
         }
+        NumberGuessManager.onRoomExited(roomId)
     }
 
     fun stopForAppExit(reason: String) {
@@ -536,9 +705,10 @@ object RoomGamesManager {
         _state.update {
             RoomGameUiState(soundEnabled = it.soundEnabled)
         }
+        NumberGuessManager.stopForAppExit()
     }
 
-    private suspend fun loadFreeGamesInternal(context: Context) {
+    private suspend fun loadAvailableGamesInternal(context: Context) {
         _state.update { it.copy(isLoadingGames = true, gamesLoadError = null) }
         try {
             val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
@@ -564,12 +734,12 @@ object RoomGamesManager {
             }
 
             val raw = resp.body()?.string().orEmpty()
-            val allFree = parseRoomGameTypesJson(raw)
-            val supported = allFree.filter { RoomGameRegistry.isSupported(it.key) }
+            val allGames = parseRoomGameTypesJson(raw)
+            val supported = allGames.filter { RoomGameRegistry.isSupported(it.key) }
             lastLoadedTypesAtMs = System.currentTimeMillis()
             _state.update {
                 it.copy(
-                    freeGames = supported,
+                    availableGames = supported,
                     isLoadingGames = false,
                     gamesLoadError = null
                 )
@@ -792,7 +962,7 @@ object RoomGamesManager {
     }
 
     private fun resolveTitle(gameType: String): String {
-        return _state.value.freeGames.firstOrNull { it.key == gameType }?.title
+        return _state.value.availableGames.firstOrNull { it.key == gameType }?.title
             ?: RoomGameRegistry.titleFor(gameType)
     }
 }

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.games.EmojiSongSubmitResult
 import com.example.games.RoomGameRegistry
 import com.example.games.RoomGameResultEntry
 import com.example.games.RoomGameSession
@@ -244,14 +245,42 @@ fun RoomGamesPickerSheet(
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = game.title,
+                                            color = primaryText,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (game.tier == "premium") {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = Color(0xFFF59E0B).copy(alpha = 0.18f),
+                                                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f))
+                                            ) {
+                                                Text(
+                                                    text = "\uD83D\uDC51",
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                        .testTag("room_game_premium_crown_${game.key}")
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val descText = if (game.mode == "turn") {
+                                        meta?.subtitle ?: "Turn-based room game"
+                                    } else {
+                                        "${game.durationSeconds}s round • ${meta?.subtitle ?: "Highest score wins"}"
+                                    }
                                     Text(
-                                        text = game.title,
-                                        color = primaryText,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${game.durationSeconds}s round • ${meta?.subtitle ?: "Highest score wins"}",
+                                        text = descText,
                                         color = secondaryText,
                                         fontSize = 12.sp,
                                         maxLines = 1,
@@ -427,6 +456,7 @@ fun RoomGameWaitingCard(
     gameTitle: String,
     submittedScore: Int,
     rankSoFar: Int?,
+    emojiSongSummary: EmojiSongSubmitResult? = null,
     isSubmitting: Boolean,
     isDarkMode: Boolean,
     onMinimize: () -> Unit
@@ -462,19 +492,72 @@ fun RoomGameWaitingCard(
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = if (isSubmitting) "Submitting score..." else "Waiting for others...",
+                    text = if (isSubmitting) "Submitting..." else "Waiting for others...",
                     color = primaryText,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "$gameTitle • Your score: $submittedScore" +
-                        (rankSoFar?.let { " (Currently #$it)" } ?: ""),
-                    color = secondaryText,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                Spacer(modifier = Modifier.height(6.dp))
+                if (emojiSongSummary != null && !isSubmitting) {
+                    Text(
+                        text = "${emojiSongSummary.score} pts • ${emojiSongSummary.correctCount} of ${emojiSongSummary.totalQuestions} correct" +
+                            (rankSoFar?.let { " • #$it so far" } ?: ""),
+                        color = secondaryText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("emoji_song_summary_text")
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val resultsByQ = remember(emojiSongSummary.results) {
+                        emojiSongSummary.results.associateBy { it.q }
+                    }
+                    val markList = remember(emojiSongSummary) {
+                        val ids = emojiSongSummary.questionOrderIds
+                        if (ids.isNotEmpty()) {
+                            ids.take(8).map { qid -> resultsByQ[qid]?.correct == true }
+                        } else {
+                            emojiSongSummary.results.take(8).map { it.correct }
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.testTag("emoji_song_summary_marks")
+                    ) {
+                        markList.forEach { isCorrect ->
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isCorrect) Color(0xFF10B981).copy(alpha = 0.2f)
+                                        else Color(0xFFEF4444).copy(alpha = 0.18f)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isCorrect) Color(0xFF10B981) else Color(0xFFEF4444),
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isCorrect) "\u2713" else "\u2715",
+                                    color = if (isCorrect) Color(0xFF10B981) else Color(0xFFEF4444),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "$gameTitle • Your score: $submittedScore" +
+                            (rankSoFar?.let { " (Currently #$it)" } ?: ""),
+                        color = secondaryText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 TextButton(
                     onClick = onMinimize,
@@ -771,7 +854,7 @@ private fun ResultRowItem(
  * Low-cost pre-allocated Canvas confetti (16 particles, runs max 3.5s then rests).
  */
 @Composable
-private fun CheapResultConfettiOverlay(modifier: Modifier = Modifier) {
+internal fun CheapResultConfettiOverlay(modifier: Modifier = Modifier) {
     val count = 16
     val xs = remember { FloatArray(count) { ((it * 73) % 100) / 100f } }
     val ys = remember { FloatArray(count) { -(((it * 19) % 45) / 100f) } }

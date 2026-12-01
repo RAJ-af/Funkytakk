@@ -147,6 +147,22 @@ sealed class RealtimeTableEvent {
         val gameType: String? = null,
         val status: String? = null
     ) : RealtimeTableEvent()
+    data class RoomNumberGameChanged(
+        val eventType: String,
+        val record: JSONObject?,
+        val gameId: String? = null,
+        val roomId: String? = null,
+        val status: String? = null
+    ) : RealtimeTableEvent()
+    data class RoomNumberGuessInserted(
+        val eventType: String,
+        val record: JSONObject?,
+        val gameId: String? = null,
+        val turnNo: Int = 0,
+        val userId: String? = null,
+        val guess: Int? = null,
+        val result: String? = null
+    ) : RealtimeTableEvent()
     data class Reconnected(val timestamp: Long = System.currentTimeMillis()) : RealtimeTableEvent()
 }
 
@@ -183,6 +199,8 @@ object VoiceRoomRealtimeManager {
     private var subscribedDmRecipientId: String? = null
     @Volatile
     private var subscribedDmCallUserId: String? = null
+    @Volatile
+    private var subscribedNumberGameId: String? = null
     private var networkObserverJob: Job? = null
 
     private val userSnippets = java.util.concurrent.ConcurrentHashMap<String, UserSnippet>()
@@ -620,6 +638,12 @@ object VoiceRoomRealtimeManager {
             sendJoinRoomSpeakerRequestsChannel(ws, roomId)
             sendJoinRoomVoiceRoomChannel(ws, roomId)
             sendJoinRoomScreenSharesChannel(ws, roomId)
+            sendJoinRoomGameSessionsChannel(ws, roomId)
+            sendJoinRoomNumberGamesChannel(ws, roomId)
+        }
+
+        subscribedNumberGameId?.takeIf { it.isNotBlank() }?.let { gid ->
+            sendJoinRoomNumberGuessesChannel(ws, gid)
         }
     }
 
@@ -1010,6 +1034,44 @@ object VoiceRoomRealtimeManager {
                             roomId = gameRoomId,
                             gameType = gameType,
                             status = status
+                        )
+                    )
+                } else if (table == "room_number_games" || topic.contains("room_number_games")) {
+                    val gameId = record?.optString("id")?.ifBlank { record.optString("game_id").ifBlank { null } }
+                    val gameRoomId = record?.optString("room_id")?.ifBlank { null }
+                    val status = record?.optString("status")?.ifBlank { null }
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "[Realtime] Received room_number_games ($eventType): gameId=$gameId, roomId=$gameRoomId, status=$status")
+                    }
+                    _events.tryEmit(
+                        RealtimeTableEvent.RoomNumberGameChanged(
+                            eventType = eventType,
+                            record = record,
+                            gameId = gameId,
+                            roomId = gameRoomId,
+                            status = status
+                        )
+                    )
+                } else if (table == "room_number_guesses" || topic.contains("room_number_guesses")) {
+                    val gameId = record?.optString("game_id")?.ifBlank { null }
+                    val turnNo = record?.optInt("turn_no", 0) ?: 0
+                    val userId = record?.optString("user_id")?.ifBlank { null }
+                    val guess = if (record != null && record.has("guess") && !record.isNull("guess")) {
+                        record.optInt("guess")
+                    } else null
+                    val result = record?.optString("result")?.ifBlank { null }
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "[Realtime] Received room_number_guesses ($eventType): gameId=$gameId, turn=$turnNo, result=$result")
+                    }
+                    _events.tryEmit(
+                        RealtimeTableEvent.RoomNumberGuessInserted(
+                            eventType = eventType,
+                            record = record,
+                            gameId = gameId,
+                            turnNo = turnNo,
+                            userId = userId,
+                            guess = guess,
+                            result = result
                         )
                     )
                 }
@@ -1427,6 +1489,104 @@ object VoiceRoomRealtimeManager {
         }
     }
 
+    private fun sendJoinRoomNumberGamesChannel(ws: WebSocket, roomId: String) {
+        try {
+            val token = currentAuthToken
+            val joinMsg = JSONObject().apply {
+                put("topic", "realtime:public:room_number_games:room_id=eq.$roomId")
+                put("event", "phx_join")
+                put("payload", JSONObject().apply {
+                    if (!token.isNullOrBlank()) {
+                        put("access_token", token)
+                    }
+                    put("config", JSONObject().apply {
+                        put("postgres_changes", org.json.JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("event", "*")
+                                put("schema", "public")
+                                put("table", "room_number_games")
+                                put("filter", "room_id=eq.$roomId")
+                            })
+                        })
+                    })
+                })
+                put("ref", refCounter.getAndIncrement().toString())
+            }
+            ws.send(joinMsg.toString())
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "Subscribed to postgres_changes room_number_games for room:$roomId")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error sending join for room_number_games room channel $roomId: ${e.message}")
+        }
+    }
+
+    private fun sendJoinRoomNumberGuessesChannel(ws: WebSocket, gameId: String) {
+        val topic = "realtime:public:room_number_guesses:game_id=eq.$gameId"
+        if (!joinedTopicsForCurrentSocket.add(topic)) return
+        try {
+            val token = currentAuthToken
+            val joinMsg = JSONObject().apply {
+                put("topic", topic)
+                put("event", "phx_join")
+                put("payload", JSONObject().apply {
+                    if (!token.isNullOrBlank()) {
+                        put("access_token", token)
+                    }
+                    put("config", JSONObject().apply {
+                        put("postgres_changes", org.json.JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("event", "INSERT")
+                                put("schema", "public")
+                                put("table", "room_number_guesses")
+                                put("filter", "game_id=eq.$gameId")
+                            })
+                        })
+                    })
+                })
+                put("ref", refCounter.getAndIncrement().toString())
+            }
+            ws.send(joinMsg.toString())
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "Subscribed to postgres_changes room_number_guesses for game:$gameId")
+            }
+        } catch (e: Exception) {
+            joinedTopicsForCurrentSocket.remove(topic)
+            Log.w(TAG, "Error sending join for room_number_guesses game $gameId: ${e.message}")
+        }
+    }
+
+    fun subscribeNumberGameGuesses(gameId: String) {
+        if (gameId.isBlank()) return
+        val prev = subscribedNumberGameId
+        if (prev != null && prev != gameId) {
+            leaveNumberGameGuesses(prev)
+        }
+        subscribedNumberGameId = gameId
+        val ws = webSocket ?: return
+        sendJoinRoomNumberGuessesChannel(ws, gameId)
+    }
+
+    fun leaveNumberGameGuesses(gameId: String? = null) {
+        val target = gameId?.takeIf { it.isNotBlank() } ?: subscribedNumberGameId ?: return
+        if (subscribedNumberGameId == target) {
+            subscribedNumberGameId = null
+        }
+        val topic = "realtime:public:room_number_guesses:game_id=eq.$target"
+        joinedTopicsForCurrentSocket.remove(topic)
+        confirmedSubscribedTopics.remove(topic)
+        val ws = webSocket ?: return
+        try {
+            val leaveMsg = JSONObject().apply {
+                put("topic", topic)
+                put("event", "phx_leave")
+                put("payload", JSONObject())
+                put("ref", refCounter.getAndIncrement().toString())
+            }
+            ws.send(leaveMsg.toString())
+        } catch (_: Exception) {}
+    }
+
     fun subscribeRoomSpeakerRequests(roomId: String) {
         if (roomId.isBlank()) return
         val ws = webSocket ?: return
@@ -1442,11 +1602,13 @@ object VoiceRoomRealtimeManager {
         sendJoinRoomVoiceRoomChannel(ws, roomId)
         sendJoinRoomScreenSharesChannel(ws, roomId)
         sendJoinRoomGameSessionsChannel(ws, roomId)
+        sendJoinRoomNumberGamesChannel(ws, roomId)
     }
 
     fun leaveRoomChannel(roomId: String) {
         if (roomId.isBlank()) return
         subscribedRoomChannels.remove(roomId)
+        leaveNumberGameGuesses()
         val ws = webSocket ?: return
         try {
             val leaveMsg = JSONObject().apply {
@@ -1495,6 +1657,15 @@ object VoiceRoomRealtimeManager {
                 put("ref", refCounter.getAndIncrement().toString())
             }
             ws.send(leaveGameSessions.toString())
+        } catch (_: Exception) {}
+        try {
+            val leaveNumberGames = JSONObject().apply {
+                put("topic", "realtime:public:room_number_games:room_id=eq.$roomId")
+                put("event", "phx_leave")
+                put("payload", JSONObject())
+                put("ref", refCounter.getAndIncrement().toString())
+            }
+            ws.send(leaveNumberGames.toString())
         } catch (_: Exception) {}
     }
 

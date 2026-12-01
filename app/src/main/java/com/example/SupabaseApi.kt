@@ -2042,14 +2042,13 @@ interface SupabaseApi {
     ): Response<ResponseBody>
 
     // ----------------------------------------------------
-    // VOICE ROOM PARTY GAMES (Score-based SQL RPCs)
+    // VOICE ROOM PARTY GAMES (Score-based & Turn-based SQL RPCs)
     // ----------------------------------------------------
     @GET("rest/v1/room_game_types?select=*")
     suspend fun getRoomGameTypes(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String,
         @Query("enabled") enabledEq: String = "eq.true",
-        @Query("tier") tierEq: String = "eq.free",
         @Query("order") order: String = "sort_order.asc"
     ): Response<ResponseBody>
 
@@ -2096,6 +2095,75 @@ interface SupabaseApi {
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String,
         @Body body: FinalizeRoomGameRequest
+    ): Response<ResponseBody>
+
+    // Emoji Song Guess (server-graded)
+    @POST("rest/v1/rpc/get_emoji_song_questions")
+    suspend fun getEmojiSongQuestionsRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: JoinRoomGameRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/submit_emoji_song_answers")
+    suspend fun submitEmojiSongAnswersRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: SubmitEmojiSongAnswersRequest
+    ): Response<ResponseBody>
+
+    // Number Guess (turn-based, server secret)
+    @GET("rest/v1/room_number_games?select=*")
+    suspend fun getOpenNumberGames(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Query("room_id") roomIdEq: String,
+        @Query("status") statusIn: String = "in.(open,playing)",
+        @Query("order") order: String = "join_until.desc",
+        @Query("limit") limit: Int = 1
+    ): Response<ResponseBody>
+
+    @GET("rest/v1/room_number_guesses?select=turn_no,user_id,guess,result")
+    suspend fun getNumberGameGuesses(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Query("game_id") gameIdEq: String,
+        @Query("order") order: String = "turn_no.asc"
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/start_number_game")
+    suspend fun startNumberGameRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: StartNumberGameRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/join_number_game")
+    suspend fun joinNumberGameRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: NumberGameIdRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/number_game_tick")
+    suspend fun numberGameTickRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: NumberGameIdRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/submit_number_guess")
+    suspend fun submitNumberGuessRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: SubmitNumberGuessRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_number_game_state")
+    suspend fun getNumberGameStateRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: NumberGameIdRequest
     ): Response<ResponseBody>
 }
 
@@ -3390,4 +3458,33 @@ data class SubmitRoomGameScoreRequest(
 @JsonClass(generateAdapter = true)
 data class FinalizeRoomGameRequest(
     val p_session_id: String
+)
+
+@JsonClass(generateAdapter = true)
+data class EmojiSongAnswerItemRequest(
+    val q: Int,
+    val a: Int,
+    val ms: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class SubmitEmojiSongAnswersRequest(
+    val p_session_id: String,
+    val p_answers: List<EmojiSongAnswerItemRequest>
+)
+
+@JsonClass(generateAdapter = true)
+data class StartNumberGameRequest(
+    val p_room_id: String
+)
+
+@JsonClass(generateAdapter = true)
+data class NumberGameIdRequest(
+    val p_game_id: String
+)
+
+@JsonClass(generateAdapter = true)
+data class SubmitNumberGuessRequest(
+    val p_game_id: String,
+    val p_guess: Int
 )

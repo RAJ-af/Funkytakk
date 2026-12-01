@@ -86,12 +86,13 @@ data class ActiveGameRun(
     val durationSeconds: Int,
     val maxScore: Int,
     val alreadyElapsedMs: Long,
-    val clientJoinedMonoMs: Long
+    val clientJoinedMonoMs: Long,
+    val emojiQuestions: EmojiSongQuestionsPayload? = null
 )
 
 data class RoomGameUiState(
     val activeRoomId: String? = null,
-    val freeGames: List<RoomGameType> = emptyList(),
+    val availableGames: List<RoomGameType> = emptyList(),
     val isLoadingGames: Boolean = false,
     val gamesLoadError: String? = null,
     val isStartingGame: Boolean = false,
@@ -103,6 +104,7 @@ data class RoomGameUiState(
     val submittedSessionId: String? = null,
     val mySubmittedScore: Int? = null,
     val myRankSoFar: Int? = null,
+    val emojiSongSummary: EmojiSongSubmitResult? = null,
     val resultSheetSession: RoomGameSession? = null,
     val serverClockOffsetMs: Long = 0L,
     val showGamesPickerSheet: Boolean = false,
@@ -138,10 +140,16 @@ private val KNOWN_GAME_ERROR_CODES = listOf(
     "already_played",
     "not_joined",
     "invalid_score",
+    "invalid_answers",
     "too_early",
     "too_late",
+    "bank_too_small",
     "unknown_game",
-    "use_graded_submit"
+    "use_graded_submit",
+    "not_your_turn",
+    "turn_expired",
+    "invalid_guess",
+    "number_taken"
 )
 
 internal fun parseIsoTimestampMs(iso: String?): Long? {
@@ -186,9 +194,10 @@ internal fun parseRoomGameTypesJson(raw: String): List<RoomGameType> {
             val mode = obj.optString("mode").trim().takeIf { it.isNotBlank() && it != "null" }?.lowercase()
             val grading = obj.optString("grading").trim().takeIf { it.isNotBlank() && it != "null" }?.lowercase()
             val enabled = obj.optBoolean("enabled", true)
-            if (key.isBlank() || title.isBlank() || !enabled || tier != "free") continue
-            if (mode != null && mode != "score") continue
-            if (grading != null && grading != "client") continue
+            if (key.isBlank() || title.isBlank() || !enabled) continue
+            if (tier !in setOf("free", "premium")) continue
+            if (mode != null && mode !in setOf("score", "turn")) continue
+            if (grading != null && grading !in setOf("client", "server")) continue
             out.add(
                 RoomGameType(
                     key = key,
@@ -196,7 +205,7 @@ internal fun parseRoomGameTypesJson(raw: String): List<RoomGameType> {
                     tier = tier,
                     mode = mode,
                     grading = grading,
-                    durationSeconds = obj.optInt("duration_seconds", 15).coerceIn(5, 120),
+                    durationSeconds = obj.optInt("duration_seconds", 15).coerceIn(5, 600),
                     maxScore = obj.optInt("max_score", 3000).coerceAtLeast(1),
                     enabled = enabled,
                     sortOrder = obj.optInt("sort_order", i)
@@ -266,7 +275,7 @@ internal fun parseRoomGameSession(
         hostId = obj.optString("host_id").trim(),
         gameType = gameType,
         title = resolvedTitle,
-        durationSeconds = obj.optInt("duration_seconds", 15).coerceIn(5, 120),
+        durationSeconds = obj.optInt("duration_seconds", 15).coerceIn(5, 600),
         maxScore = obj.optInt("max_score", 3000).coerceAtLeast(1),
         status = obj.optString("status", "open").trim().lowercase(),
         joinUntil = obj.optString("join_until").trim(),
@@ -313,7 +322,7 @@ internal fun parseStartRoomGamePayload(raw: String): StartRoomGamePayload? {
             sessionId = sessionId,
             gameType = gameType,
             title = obj.optString("title").trim().ifBlank { RoomGameRegistry.titleFor(gameType) },
-            durationSeconds = obj.optInt("duration_seconds", 15).coerceIn(5, 120),
+            durationSeconds = obj.optInt("duration_seconds", 15).coerceIn(5, 600),
             joinUntil = obj.optString("join_until").trim()
         )
     } catch (_: Exception) {
@@ -328,17 +337,21 @@ internal fun parseJoinedRoomGamePayload(raw: String): JoinedRoomGamePayload? {
         val obj = JSONObject(trimmed)
         val sessionId = obj.optString("session_id").trim()
         val gameType = obj.optString("game_type").trim()
-        if (sessionId.isBlank() || gameType.isBlank() || !obj.has("seed")) return null
-        val seedLong = when (val rawSeed = obj.opt("seed")) {
-            is Number -> rawSeed.toLong()
-            is String -> rawSeed.trim().toLongOrNull() ?: rawSeed.hashCode().toLong()
-            else -> return null
+        if (sessionId.isBlank() || gameType.isBlank()) return null
+        val seedLong = if (!obj.has("seed") || obj.isNull("seed")) {
+            0L
+        } else {
+            when (val rawSeed = obj.opt("seed")) {
+                is Number -> rawSeed.toLong()
+                is String -> rawSeed.trim().toLongOrNull() ?: rawSeed.hashCode().toLong()
+                else -> 0L
+            }
         }
         JoinedRoomGamePayload(
             sessionId = sessionId,
             gameType = gameType,
             seed = seedLong,
-            durationSeconds = obj.optInt("duration_seconds", 15).coerceIn(5, 120),
+            durationSeconds = obj.optInt("duration_seconds", 15).coerceIn(5, 600),
             joinedAt = obj.optString("joined_at").trim(),
             serverNow = obj.optString("server_now").trim()
         )
@@ -478,7 +491,7 @@ internal fun mapGameErrorCodeToOutcome(
         )
         "vip_required" -> RoomGameErrorOutcome(
             code = normalized,
-            userMessage = "This game is for VIP members"
+            userMessage = "VIP hosts only"
         )
         "already_played" -> RoomGameErrorOutcome(
             code = normalized,
@@ -493,13 +506,38 @@ internal fun mapGameErrorCodeToOutcome(
             code = normalized,
             userMessage = "Score couldn't be verified"
         )
+        "invalid_answers" -> RoomGameErrorOutcome(
+            code = normalized,
+            userMessage = "Answers couldn't be verified"
+        )
         "too_early" -> RoomGameErrorOutcome(
             code = normalized,
             userMessage = "Round hasn't finished yet"
         )
         "too_late" -> RoomGameErrorOutcome(
             code = normalized,
-            userMessage = "Your run took too long and was not counted"
+            userMessage = "Your run took too long"
+        )
+        "bank_too_small" -> RoomGameErrorOutcome(
+            code = normalized,
+            userMessage = "Game is being updated"
+        )
+        "not_your_turn" -> RoomGameErrorOutcome(
+            code = normalized,
+            userMessage = "Wait for your turn"
+        )
+        "turn_expired" -> RoomGameErrorOutcome(
+            code = normalized,
+            userMessage = "Too slow, turn skipped",
+            refreshSession = true
+        )
+        "invalid_guess" -> RoomGameErrorOutcome(
+            code = normalized,
+            userMessage = "Pick a number between 1 and 100"
+        )
+        "number_taken" -> RoomGameErrorOutcome(
+            code = normalized,
+            userMessage = "Someone already said that number"
         )
         "unknown_game", "use_graded_submit" -> RoomGameErrorOutcome(
             code = normalized,
