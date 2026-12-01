@@ -139,6 +139,14 @@ sealed class RealtimeTableEvent {
         val status: String? = null,
         val endReason: String? = null
     ) : RealtimeTableEvent()
+    data class RoomGameSessionChanged(
+        val eventType: String,
+        val record: JSONObject?,
+        val sessionId: String? = null,
+        val roomId: String? = null,
+        val gameType: String? = null,
+        val status: String? = null
+    ) : RealtimeTableEvent()
     data class Reconnected(val timestamp: Long = System.currentTimeMillis()) : RealtimeTableEvent()
 }
 
@@ -986,6 +994,24 @@ object VoiceRoomRealtimeManager {
                             endReason = endReason
                         )
                     )
+                } else if (table == "room_game_sessions" || topic.contains("room_game_sessions")) {
+                    val sessionId = record?.optString("id")?.ifBlank { null }
+                    val gameRoomId = record?.optString("room_id")?.ifBlank { null }
+                    val gameType = record?.optString("game_type")?.ifBlank { null }
+                    val status = record?.optString("status")?.ifBlank { null }
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "[Realtime] Received room_game_sessions ($eventType): sessionId=$sessionId, roomId=$gameRoomId, status=$status")
+                    }
+                    _events.tryEmit(
+                        RealtimeTableEvent.RoomGameSessionChanged(
+                            eventType = eventType,
+                            record = record,
+                            sessionId = sessionId,
+                            roomId = gameRoomId,
+                            gameType = gameType,
+                            status = status
+                        )
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -1369,6 +1395,38 @@ object VoiceRoomRealtimeManager {
         }
     }
 
+    private fun sendJoinRoomGameSessionsChannel(ws: WebSocket, roomId: String) {
+        try {
+            val token = currentAuthToken
+            val joinMsg = JSONObject().apply {
+                put("topic", "realtime:public:room_game_sessions:room_id=eq.$roomId")
+                put("event", "phx_join")
+                put("payload", JSONObject().apply {
+                    if (!token.isNullOrBlank()) {
+                        put("access_token", token)
+                    }
+                    put("config", JSONObject().apply {
+                        put("postgres_changes", org.json.JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("event", "*")
+                                put("schema", "public")
+                                put("table", "room_game_sessions")
+                                put("filter", "room_id=eq.$roomId")
+                            })
+                        })
+                    })
+                })
+                put("ref", refCounter.getAndIncrement().toString())
+            }
+            ws.send(joinMsg.toString())
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "Subscribed to postgres_changes room_game_sessions for room:$roomId")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error sending join for room_game_sessions room channel $roomId: ${e.message}")
+        }
+    }
+
     fun subscribeRoomSpeakerRequests(roomId: String) {
         if (roomId.isBlank()) return
         val ws = webSocket ?: return
@@ -1383,6 +1441,7 @@ object VoiceRoomRealtimeManager {
         sendJoinRoomSpeakerRequestsChannel(ws, roomId)
         sendJoinRoomVoiceRoomChannel(ws, roomId)
         sendJoinRoomScreenSharesChannel(ws, roomId)
+        sendJoinRoomGameSessionsChannel(ws, roomId)
     }
 
     fun leaveRoomChannel(roomId: String) {
@@ -1427,6 +1486,15 @@ object VoiceRoomRealtimeManager {
                 put("ref", refCounter.getAndIncrement().toString())
             }
             ws.send(leaveScreenShares.toString())
+        } catch (_: Exception) {}
+        try {
+            val leaveGameSessions = JSONObject().apply {
+                put("topic", "realtime:public:room_game_sessions:room_id=eq.$roomId")
+                put("event", "phx_leave")
+                put("payload", JSONObject())
+                put("ref", refCounter.getAndIncrement().toString())
+            }
+            ws.send(leaveGameSessions.toString())
         } catch (_: Exception) {}
     }
 

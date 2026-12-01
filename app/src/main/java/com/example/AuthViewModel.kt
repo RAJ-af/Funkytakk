@@ -508,6 +508,7 @@ class AuthViewModel : ViewModel() {
                                 com.example.service.VoiceRoomOverlayManager.clear()
                                 FunkyTalkApplication.appContext?.let { ctx ->
                                     com.example.realtime.RoomScreenShareManager.onRoomExited(ctx, currentRoomId, "voice_room_changed_ended")
+                                    com.example.games.RoomGamesManager.onRoomExited(ctx, currentRoomId, "voice_room_changed_ended")
                                 }
                             }
                         }
@@ -542,6 +543,7 @@ class AuthViewModel : ViewModel() {
                                 com.example.service.VoiceRoomOverlayManager.clear()
                                 FunkyTalkApplication.appContext?.let { ctx ->
                                     com.example.realtime.RoomScreenShareManager.onRoomExited(ctx, currentRoomId, "room_lifecycle_ended")
+                                    com.example.games.RoomGamesManager.onRoomExited(ctx, currentRoomId, "room_lifecycle_ended")
                                 }
                             }
                         }
@@ -1383,6 +1385,7 @@ class AuthViewModel : ViewModel() {
 
         if (ctx != null) {
             com.example.realtime.RoomScreenShareManager.onRoomExited(ctx, roomId, trigger)
+            com.example.games.RoomGamesManager.onRoomExited(ctx, roomId, trigger)
             com.example.service.VoiceRoomOverlayManager.stopService(ctx)
         }
         com.example.service.VoiceRoomOverlayManager.clear()
@@ -1481,6 +1484,7 @@ class AuthViewModel : ViewModel() {
         com.example.realtime.RoomMicController.reset()
         if (ctx != null) {
             com.example.realtime.RoomScreenShareManager.onRoomExited(ctx, roomId, trigger)
+            com.example.games.RoomGamesManager.onRoomExited(ctx, roomId, trigger)
         }
 
         if (roomId != null && uid != null) {
@@ -1551,6 +1555,7 @@ class AuthViewModel : ViewModel() {
 
         if (ctx != null) {
             com.example.realtime.RoomScreenShareManager.onRoomExited(ctx, roomId, "host_ended_room")
+            com.example.games.RoomGamesManager.onRoomExited(ctx, roomId, "host_ended_room")
             com.example.service.VoiceRoomOverlayManager.stopService(ctx)
         }
         com.example.service.VoiceRoomOverlayManager.clear()
@@ -1649,6 +1654,7 @@ class AuthViewModel : ViewModel() {
                         _mySpeakerRequestStatus.value = null
                         _activeRoomSpeakers.value = emptyList()
                         com.example.realtime.RoomScreenShareManager.onRoomExited(context, roomId, "verify_room_ended")
+                        com.example.games.RoomGamesManager.onRoomExited(context, roomId, "verify_room_ended")
                         com.example.service.VoiceRoomOverlayManager.stopService(context)
                         com.example.service.VoiceRoomOverlayManager.clear()
                         onRoomEnded()

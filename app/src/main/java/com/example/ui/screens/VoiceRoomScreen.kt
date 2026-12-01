@@ -15,8 +15,17 @@ import com.example.BuildConfig
 import com.example.realtime.RoomScreenShareManager
 import com.example.realtime.ScreenShareNotice
 import com.example.realtime.ScreenShareRole
+import com.example.games.RoomGameNotice
+import com.example.games.RoomGamePhase
+import com.example.games.RoomGameRegistry
+import com.example.games.RoomGamesManager
+import com.example.ui.components.HostGamesHeaderButton
 import com.example.ui.components.HostScreenShareActiveBanner
 import com.example.ui.components.HostScreenShareHeaderButton
+import com.example.ui.components.RoomGameInviteBanner
+import com.example.ui.components.RoomGameResultSheet
+import com.example.ui.components.RoomGameWaitingCard
+import com.example.ui.components.RoomGamesPickerSheet
 import com.example.ui.components.SafeShareCountdownDialog
 import com.example.ui.components.ViewerScreenShareBanner
 import com.example.ui.components.ViewerScreenShareStage
@@ -501,6 +510,7 @@ fun VoiceRoomScreen(
 
     val appFlags by AppFlagsRepository.flags.collectAsState()
     val screenShareState by RoomScreenShareManager.state.collectAsState()
+    val roomGameState by RoomGamesManager.state.collectAsState()
     var showSafeShareDialog by remember { mutableStateOf(false) }
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
@@ -534,6 +544,7 @@ fun VoiceRoomScreen(
         if (activeRoomId.isNotBlank()) {
             AppFlagsRepository.refreshAsync(context)
             RoomScreenShareManager.onRoomEntered(context, activeRoomId)
+            RoomGamesManager.onRoomEntered(context, activeRoomId)
         }
     }
 
@@ -544,6 +555,20 @@ fun VoiceRoomScreen(
                     com.example.util.ToastDeduper.showOnce(context, notice.message)
                 }
                 is ScreenShareNotice.ReauthRequired -> {
+                    com.example.util.ToastDeduper.showOnce(context, notice.message, Toast.LENGTH_LONG)
+                    SupabaseSessionManager.forceRefreshSession(context)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        RoomGamesManager.notices.collect { notice ->
+            when (notice) {
+                is RoomGameNotice.ToastMessage -> {
+                    com.example.util.ToastDeduper.showOnce(context, notice.message)
+                }
+                is RoomGameNotice.ReauthRequired -> {
                     com.example.util.ToastDeduper.showOnce(context, notice.message, Toast.LENGTH_LONG)
                     SupabaseSessionManager.forceRefreshSession(context)
                 }
@@ -675,6 +700,7 @@ fun VoiceRoomScreen(
             Log.i("VoiceRoomExit", "Room exit: roomId=$effectiveRoomId, reason='$reason', trigger='$triggerDesc'")
 
             RoomScreenShareManager.onRoomExited(context, effectiveRoomId.ifBlank { null }, "room_ended")
+            RoomGamesManager.onRoomExited(context, effectiveRoomId.ifBlank { null }, "room_ended")
             com.example.realtime.AgoraVoiceManager.leaveChannel()
             com.example.realtime.AgoraVoiceManager.muteLocalAudioStream(true)
             viewModel?.setMicEnabled(false)
@@ -1500,6 +1526,12 @@ fun VoiceRoomScreen(
                 is RealtimeTableEvent.RoomScreenShareChanged -> {
                     RoomScreenShareManager.onRealtimeShareEvent(context, event)
                 }
+                is RealtimeTableEvent.RoomGameSessionChanged -> {
+                    RoomGamesManager.onRealtimeSessionEvent(context, event)
+                }
+                is RealtimeTableEvent.Reconnected -> {
+                    RoomGamesManager.onRealtimeReconnected(context)
+                }
                 else -> {}
             }
         }
@@ -1510,6 +1542,7 @@ fun VoiceRoomScreen(
             VoiceRoomRealtimeManager.leaveRoomChannel(activeRoomId)
             if (viewModel?.activeRoomId?.value != activeRoomId) {
                 RoomScreenShareManager.onRoomExited(context, activeRoomId, "room_screen_disposed")
+                RoomGamesManager.onRoomExited(context, activeRoomId, "room_screen_disposed")
             }
         }
     }
@@ -2231,13 +2264,15 @@ fun VoiceRoomScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Left Light/Dark Theme Pill Title (Interactive Edit Room Trigger)
                 Row(
                     modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp)
                         .shadow(2.dp, RoundedCornerShape(50.dp))
                         .background(
                             currentTheme.cardBgColor,
@@ -2255,7 +2290,7 @@ fun VoiceRoomScreen(
                                 Toast.makeText(context, "Only the Host can edit room settings!", Toast.LENGTH_SHORT).show()
                             }
                         }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -2282,13 +2317,13 @@ fun VoiceRoomScreen(
                         )
                     }
                     
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     
                     val displayShortCode = remember(activeRoomId, joinCodeState) {
                         RoomShareHelper.getDisplayRoomCode(activeRoomId, joinCodeState)
                     }
 
-                    Column(modifier = Modifier.widthIn(min = 60.dp, max = 150.dp)) {
+                    Column(modifier = Modifier.weight(1f, fill = false).widthIn(min = 48.dp, max = 140.dp)) {
                         Text(
                             text = roomTitle,
                             fontSize = 14.sp,
@@ -2309,7 +2344,7 @@ fun VoiceRoomScreen(
                         )
                     }
                     
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     
                     CustomBriefcaseOutlineIcon(
                         tint = currentTheme.primaryTextColor,
@@ -2317,8 +2352,20 @@ fun VoiceRoomScreen(
                     )
                 }
 
-                // Right action buttons (Host Screen Share when enabled, Invite Share, Action Overflow)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Right action buttons (Host Games & Screen Share when enabled, Invite Share, Action Overflow)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (appFlags.roomGamesEnabled && isCurrentUserHost) {
+                        HostGamesHeaderButton(
+                            hasLiveSession = roomGameState.activeSession != null,
+                            cardBgColor = currentTheme.cardBgColor,
+                            cardBorderColor = currentTheme.cardBorderColor,
+                            primaryTextColor = currentTheme.primaryTextColor,
+                            onClick = {
+                                RoomGamesManager.openGamesPicker(context)
+                            }
+                        )
+                    }
+
                     if (appFlags.screenShareEnabled && isCurrentUserHost) {
                         HostScreenShareHeaderButton(
                             role = screenShareState.role,
@@ -2850,6 +2897,23 @@ fun VoiceRoomScreen(
                                     shareId = shareId
                                 )
                             }
+                        }
+                    )
+                }
+            }
+
+            // 1C. PARTY GAMES BANNER (strictly flag-gated; visible to everyone in the room)
+            if (appFlags.roomGamesEnabled && roomGameState.phase != RoomGamePhase.PLAYING) {
+                roomGameState.activeSession?.let { liveGameSession ->
+                    RoomGameInviteBanner(
+                        session = liveGameSession,
+                        serverClockOffsetMs = roomGameState.serverClockOffsetMs,
+                        hasSubmittedThisSession = roomGameState.submittedSessionId == liveGameSession.id,
+                        mySubmittedScore = roomGameState.mySubmittedScore,
+                        isJoining = roomGameState.isJoiningGame,
+                        isDarkMode = isRoomDarkMode,
+                        onPlayClick = {
+                            RoomGamesManager.joinGame(context, liveGameSession.id)
                         }
                     )
                 }
@@ -4288,6 +4352,87 @@ fun VoiceRoomScreen(
 
     // Entry Animation Overlay (Non-blocking touch overlay for room entrance animations & banner)
     EntryAnimationOverlay()
+
+    // Waiting for others overlay after submitting a party game score
+    var isWaitingGameMinimized by remember(roomGameState.submittedSessionId) { mutableStateOf(false) }
+    if (roomGameState.phase == RoomGamePhase.WAITING_RESULTS && !isWaitingGameMinimized) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable(enabled = false) {},
+            contentAlignment = Alignment.Center
+        ) {
+            RoomGameWaitingCard(
+                gameTitle = roomGameState.activeSession?.title ?: "Party Game",
+                submittedScore = roomGameState.mySubmittedScore ?: 0,
+                rankSoFar = roomGameState.myRankSoFar,
+                isSubmitting = roomGameState.isSubmittingScore,
+                isDarkMode = isRoomDarkMode,
+                onMinimize = { isWaitingGameMinimized = true }
+            )
+        }
+    }
+
+    // Host Party Games picker sheet
+    if (appFlags.roomGamesEnabled && roomGameState.showGamesPickerSheet && isCurrentUserHost) {
+        RoomGamesPickerSheet(
+            games = roomGameState.freeGames,
+            isLoading = roomGameState.isLoadingGames,
+            isStarting = roomGameState.isStartingGame,
+            errorMessage = roomGameState.gamesLoadError,
+            isDarkMode = isRoomDarkMode,
+            onSelectGame = { selectedGame ->
+                RoomGamesManager.startGame(context, activeRoomId, selectedGame.key)
+            },
+            onRetryLoad = {
+                RoomGamesManager.openGamesPicker(context)
+            },
+            onDismiss = {
+                RoomGamesManager.dismissGamesPicker()
+            }
+        )
+    }
+
+    // Party Game Final Result Sheet (winner + top 3 + top 10 + "You are #N")
+    roomGameState.resultSheetSession?.let { finishedSession ->
+        RoomGameResultSheet(
+            session = finishedSession,
+            currentUserId = currentUserId,
+            isHost = isCurrentUserHost,
+            isDarkMode = isRoomDarkMode,
+            onPlayAgain = {
+                RoomGamesManager.dismissResultSheet()
+                RoomGamesManager.openGamesPicker(context)
+            },
+            onDismiss = {
+                RoomGamesManager.dismissResultSheet()
+            }
+        )
+    }
+
+    // Full-screen active Party Game run (zero server calls while playing)
+    if (roomGameState.phase == RoomGamePhase.PLAYING) {
+        roomGameState.activeRun?.let { run ->
+            val registered = RoomGameRegistry.get(run.gameType)
+            if (registered != null) {
+                registered.content(
+                    run.seed,
+                    run.durationSeconds,
+                    run.maxScore,
+                    run.alreadyElapsedMs,
+                    roomGameState.soundEnabled,
+                    { RoomGamesManager.toggleSoundEnabled(context) },
+                    { finalScore ->
+                        RoomGamesManager.submitScore(context, run.sessionId, finalScore)
+                    },
+                    {
+                        RoomGamesManager.cancelActiveRunWithoutSubmit()
+                    }
+                )
+            }
+        }
+    }
 }
 
 private fun triggerUserEntryAnimation(context: android.content.Context, userId: String, userName: String) {

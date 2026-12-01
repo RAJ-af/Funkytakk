@@ -2040,6 +2040,63 @@ interface SupabaseApi {
         @Header("Authorization") auth: String,
         @Body body: ReportCallRequest
     ): Response<ResponseBody>
+
+    // ----------------------------------------------------
+    // VOICE ROOM PARTY GAMES (Score-based SQL RPCs)
+    // ----------------------------------------------------
+    @GET("rest/v1/room_game_types?select=*")
+    suspend fun getRoomGameTypes(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Query("enabled") enabledEq: String = "eq.true",
+        @Query("tier") tierEq: String = "eq.free",
+        @Query("order") order: String = "sort_order.asc"
+    ): Response<ResponseBody>
+
+    @GET("rest/v1/room_game_sessions?select=id,room_id,host_id,game_type,duration_seconds,max_score,status,join_until,winner_id,winner_score,player_count,results")
+    suspend fun getOpenRoomGameSessions(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Query("room_id") roomIdEq: String,
+        @Query("status") statusEq: String = "eq.open",
+        @Query("limit") limit: Int = 1
+    ): Response<ResponseBody>
+
+    @GET("rest/v1/room_game_sessions?select=id,room_id,host_id,game_type,duration_seconds,max_score,status,join_until,winner_id,winner_score,player_count,results")
+    suspend fun getRoomGameSessionById(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Query("id") idEq: String,
+        @Query("limit") limit: Int = 1
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/start_room_game")
+    suspend fun startRoomGameRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: StartRoomGameRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/join_room_game")
+    suspend fun joinRoomGameRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: JoinRoomGameRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/submit_room_game_score")
+    suspend fun submitRoomGameScoreRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: SubmitRoomGameScoreRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/finalize_room_game")
+    suspend fun finalizeRoomGameRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: FinalizeRoomGameRequest
+    ): Response<ResponseBody>
 }
 
 @JsonClass(generateAdapter = true)
@@ -3311,4 +3368,26 @@ data class ReportCallRequest(
     val p_call_id: String,
     val p_category: String,
     val p_reason: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class StartRoomGameRequest(
+    val p_room_id: String,
+    val p_game_type: String
+)
+
+@JsonClass(generateAdapter = true)
+data class JoinRoomGameRequest(
+    val p_session_id: String
+)
+
+@JsonClass(generateAdapter = true)
+data class SubmitRoomGameScoreRequest(
+    val p_session_id: String,
+    val p_score: Int
+)
+
+@JsonClass(generateAdapter = true)
+data class FinalizeRoomGameRequest(
+    val p_session_id: String
 )

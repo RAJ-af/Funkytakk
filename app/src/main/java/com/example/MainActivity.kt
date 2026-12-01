@@ -1265,6 +1265,7 @@ class MainActivity : FragmentActivity() {
                 context = applicationContext,
                 reason = "activity_destroyed"
             )
+            com.example.games.RoomGamesManager.stopForAppExit("activity_destroyed")
             com.example.call.DirectCallManager.hangUp(
                 context = applicationContext,
                 reason = "activity_destroyed"
