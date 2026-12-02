@@ -17,7 +17,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.R
+import com.example.cloudbackup.CloudBackupEngine
 import com.example.crypto.DriveBackupEngine
+import com.example.util.BackupProvider
 import com.example.util.ChatBackupPreferencesManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,6 +81,7 @@ class ChatRestoreWorker(
         private const val TAG = "ChatRestoreWorker"
         const val UNIQUE_WORK_NAME = "funkytalk_chat_restore_work"
         const val KEY_VAULT_PASSWORD = "vault_password"
+        const val KEY_SOURCE_PROVIDER = "source_provider"
         const val KEY_PROGRESS_PERCENT = "progress_percent"
         const val KEY_PROGRESS_TEXT = "progress_text"
         const val KEY_ERROR = "error_message"
@@ -86,8 +89,15 @@ class ChatRestoreWorker(
         private const val NOTIFICATION_CHANNEL_ID = "chat_restore_channel"
         private const val NOTIFICATION_ID = 202611
 
-        fun enqueueRestore(context: Context, vaultPassword: String) {
-            val workData = workDataOf(KEY_VAULT_PASSWORD to vaultPassword)
+        fun enqueueRestore(
+            context: Context,
+            vaultPassword: String,
+            provider: BackupProvider = BackupProvider.CLOUD_B2
+        ) {
+            val workData = workDataOf(
+                KEY_VAULT_PASSWORD to vaultPassword,
+                KEY_SOURCE_PROVIDER to provider.id
+            )
             val request = OneTimeWorkRequestBuilder<ChatRestoreWorker>()
                 .setInputData(workData)
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -114,31 +124,45 @@ class ChatRestoreWorker(
         }
 
         return try {
+            val sourceProvider = BackupProvider.fromId(inputData.getString(KEY_SOURCE_PROVIDER))
+                ?: BackupProvider.GOOGLE_DRIVE
+
             // Start as Foreground Service type dataSync
             setForeground(createForegroundInfo(0))
-            RestoreProgressTracker.update(0, "Connecting to Google Drive...")
-
-            val success = DriveBackupEngine.performRestore(
-                context = appContext,
-                vaultPassword = vaultPassword,
-                onProgress = { percent, text ->
-                    RestoreProgressTracker.update(percent, text)
-                    setProgressAsync(
-                        workDataOf(
-                            KEY_PROGRESS_PERCENT to percent,
-                            KEY_PROGRESS_TEXT to text
-                        )
-                    )
-                    // Update notification with "Restoring chats $percent%"
-                    try {
-                        val notification = buildNotification(percent)
-                        val notificationManager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                        notificationManager.notify(NOTIFICATION_ID, notification)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Could not update notification", e)
-                    }
-                }
+            RestoreProgressTracker.update(
+                0,
+                if (sourceProvider == BackupProvider.CLOUD_B2) "Connecting to Cloud Backup..." else "Connecting to Google Drive..."
             )
+
+            val onProgressUpdate: (Int, String) -> Unit = { percent, text ->
+                RestoreProgressTracker.update(percent, text)
+                setProgressAsync(
+                    workDataOf(
+                        KEY_PROGRESS_PERCENT to percent,
+                        KEY_PROGRESS_TEXT to text
+                    )
+                )
+                try {
+                    val notification = buildNotification(percent)
+                    val notificationManager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    notificationManager.notify(NOTIFICATION_ID, notification)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not update notification", e)
+                }
+            }
+
+            val success = when (sourceProvider) {
+                BackupProvider.CLOUD_B2 -> CloudBackupEngine.performRestore(
+                    context = appContext,
+                    vaultPassword = vaultPassword,
+                    onProgress = onProgressUpdate
+                )
+                BackupProvider.GOOGLE_DRIVE -> DriveBackupEngine.performRestore(
+                    context = appContext,
+                    vaultPassword = vaultPassword,
+                    onProgress = onProgressUpdate
+                )
+            }
 
             if (success) {
                 RestoreProgressTracker.complete()

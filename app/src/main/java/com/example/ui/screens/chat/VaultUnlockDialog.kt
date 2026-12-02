@@ -953,7 +953,7 @@ fun VaultForgotPasswordDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Your chat vault is end-to-end encrypted on this device, so FunkyTalk servers never store your password and cannot recover it.\n\nIf you backed up your chats, restore them from Google Drive. Otherwise, resetting the vault starts fresh and erases old local messages.",
+                    text = "Your chat vault is encrypted on this device, so FunkyTalk servers never store your password and cannot recover it.\n\nIf you backed up your chats, restore them from Cloud Backup or Google Drive. Otherwise, resetting the vault starts fresh and erases old local messages.",
                     fontSize = 13.sp,
                     color = Color(0xFF4B5563),
                     textAlign = TextAlign.Center,
@@ -972,7 +972,7 @@ fun VaultForgotPasswordDialog(
                         .testTag("vault_forgot_restore_button")
                 ) {
                     Text(
-                        text = "Restore from my Google Drive backup",
+                        text = "Restore from backup",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.5.sp,

@@ -325,9 +325,17 @@ fun SettingsScreen(
                         onClick = onOpenLoggedInDevices
                     )
                     HorizontalDivider(color = funkyColors.line, modifier = Modifier.padding(horizontal = 16.dp))
+                    val activeBackupProvider = com.example.util.ChatBackupPreferencesManager.resolveActiveProvider(
+                        context,
+                        appFlags.cloudBackupEnabled
+                    )
                     SettingsRowItem(
-                        title = "Chat Backup & Recovery",
-                        subtitle = "Encrypted Google Drive chat backup",
+                        title = if (appFlags.cloudBackupEnabled) "Cloud Backup" else "Chat Backup & Recovery",
+                        subtitle = when {
+                            !appFlags.cloudBackupEnabled -> "Encrypted Google Drive chat backup"
+                            activeBackupProvider == com.example.util.BackupProvider.CLOUD_B2 -> "Cloud Backup (Primary) • Google Drive available"
+                            else -> "Google Drive active • Cloud Backup available"
+                        },
                         iconBg = Color(0xFFE0E7FF),
                         iconContent = {
                             Soft3DCloudIcon(size = 22.dp)
@@ -954,6 +962,18 @@ fun SettingsScreen(
                                     checked = appFlags.vipEnabled,
                                     onCheckedChange = { com.example.AppFlagsRepository.setDebugVipOverride(it) },
                                     modifier = Modifier.testTag("debug_flag_vip_switch")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Cloud Backup enabled", fontSize = 12.sp, color = funkyColors.ink)
+                                Switch(
+                                    checked = appFlags.cloudBackupEnabled,
+                                    onCheckedChange = { com.example.AppFlagsRepository.setDebugCloudBackupOverride(it) },
+                                    modifier = Modifier.testTag("debug_flag_cloud_backup_switch")
                                 )
                             }
                             Row(

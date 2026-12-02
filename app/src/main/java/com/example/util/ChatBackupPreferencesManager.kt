@@ -15,6 +15,23 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+enum class BackupProvider(val id: String) {
+    CLOUD_B2("cloud_b2"),
+    GOOGLE_DRIVE("google_drive");
+
+    companion object {
+        fun fromId(id: String?): BackupProvider? {
+            return entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) }
+        }
+    }
+}
+
+data class ChatBackupWatermark(
+    val lastMessageTimestamp: Long = 0L,
+    val lastIdsAtTimestamp: List<String> = emptyList(),
+    val lastReactionTimestamp: Long = 0L
+)
+
 object ChatBackupPreferencesManager {
     private const val TAG = "ChatBackupPrefs"
 
@@ -27,6 +44,21 @@ object ChatBackupPreferencesManager {
     private const val KEY_WIFI_ONLY = "wifi_only"
     private const val KEY_WRAPPED_VAULT_PASSWORD = "wrapped_vault_password"
     private const val KEY_HAS_SKIPPED_RESTORE = "has_skipped_restore"
+
+    // Dual-provider & FunkyTalk Cloud Backup (Backblaze B2) state
+    private const val KEY_SELECTED_PROVIDER = "selected_backup_provider"
+    private const val KEY_CLOUD_LAST_BACKUP_TIMESTAMP = "cloud_last_backup_timestamp"
+    private const val KEY_CLOUD_USED_BYTES = "cloud_used_bytes"
+    private const val KEY_CLOUD_QUOTA_BYTES = "cloud_quota_bytes"
+    private const val KEY_CLOUD_BANNER_STATE = "cloud_banner_state" // "", "storage_full", "backup_paused"
+    private const val KEY_CLOUD_PASSWORD_WARNING_SHOWN = "cloud_password_warning_shown"
+    private const val KEY_CLOUD_WATERMARKS_JSON = "cloud_chat_watermarks_json"
+    private const val KEY_CLOUD_MANIFEST_JSON = "cloud_manifest_json"
+    private const val KEY_CLOUD_UPLOADED_MEDIA_JSON = "cloud_uploaded_media_json"
+
+    const val BANNER_NONE = ""
+    const val BANNER_STORAGE_FULL = "storage_full"
+    const val BANNER_BACKUP_PAUSED = "backup_paused"
 
     private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_LENGTH = 128
@@ -64,6 +96,158 @@ object ChatBackupPreferencesManager {
 
         keyGenerator.init(builder.build())
         return keyGenerator.generateKey()
+    }
+
+    fun getSelectedProviderRaw(context: Context): String? {
+        return getPrefs(context)?.getString(KEY_SELECTED_PROVIDER, null)
+    }
+
+    fun setSelectedProvider(context: Context, provider: BackupProvider) {
+        getPrefs(context)?.edit()?.putString(KEY_SELECTED_PROVIDER, provider.id)?.apply()
+    }
+
+    fun resolveActiveProvider(context: Context, cloudBackupEnabled: Boolean): BackupProvider {
+        val explicitRaw = getSelectedProviderRaw(context)
+        val hasExistingDriveAuto = !getDriveAccountName(context).isNullOrBlank() &&
+            getAutoBackupFrequency(context) != "OFF" &&
+            getLastBackupTimestamp(context) > 0L
+        return resolveActiveProviderForState(cloudBackupEnabled, explicitRaw, hasExistingDriveAuto)
+    }
+
+    internal fun resolveActiveProviderForState(
+        cloudBackupEnabled: Boolean,
+        explicitRaw: String?,
+        hasExistingDriveAuto: Boolean
+    ): BackupProvider {
+        if (!cloudBackupEnabled) return BackupProvider.GOOGLE_DRIVE
+        val explicit = BackupProvider.fromId(explicitRaw)
+        if (explicit != null) return explicit
+
+        // Preserve existing configured Google Drive auto-backup users unless they switch,
+        // otherwise Cloud Backup (B2) is the primary default.
+        return if (hasExistingDriveAuto) BackupProvider.GOOGLE_DRIVE else BackupProvider.CLOUD_B2
+    }
+
+    fun getCloudLastBackupTimestamp(context: Context): Long {
+        return getPrefs(context)?.getLong(KEY_CLOUD_LAST_BACKUP_TIMESTAMP, 0L) ?: 0L
+    }
+
+    fun setCloudLastBackupTimestamp(context: Context, timestamp: Long) {
+        getPrefs(context)?.edit()?.putLong(KEY_CLOUD_LAST_BACKUP_TIMESTAMP, timestamp)?.apply()
+    }
+
+    fun getCloudUsedBytes(context: Context): Long {
+        return getPrefs(context)?.getLong(KEY_CLOUD_USED_BYTES, 0L) ?: 0L
+    }
+
+    fun setCloudUsedBytes(context: Context, bytes: Long) {
+        getPrefs(context)?.edit()?.putLong(KEY_CLOUD_USED_BYTES, bytes.coerceAtLeast(0L))?.apply()
+    }
+
+    fun getCloudQuotaBytes(context: Context): Long {
+        return getPrefs(context)?.getLong(KEY_CLOUD_QUOTA_BYTES, 500L * 1024L * 1024L)
+            ?: (500L * 1024L * 1024L)
+    }
+
+    fun setCloudQuotaBytes(context: Context, bytes: Long) {
+        if (bytes > 0L) {
+            getPrefs(context)?.edit()?.putLong(KEY_CLOUD_QUOTA_BYTES, bytes)?.apply()
+        }
+    }
+
+    fun getCloudBannerState(context: Context): String {
+        return getPrefs(context)?.getString(KEY_CLOUD_BANNER_STATE, BANNER_NONE) ?: BANNER_NONE
+    }
+
+    fun setCloudBannerState(context: Context, state: String) {
+        getPrefs(context)?.edit()?.putString(KEY_CLOUD_BANNER_STATE, state)?.apply()
+    }
+
+    fun hasShownCloudPasswordWarning(context: Context): Boolean {
+        return getPrefs(context)?.getBoolean(KEY_CLOUD_PASSWORD_WARNING_SHOWN, false) ?: false
+    }
+
+    fun setShownCloudPasswordWarning(context: Context, shown: Boolean) {
+        getPrefs(context)?.edit()?.putBoolean(KEY_CLOUD_PASSWORD_WARNING_SHOWN, shown)?.apply()
+    }
+
+    fun getChatWatermarks(context: Context): Map<String, ChatBackupWatermark> {
+        val raw = getPrefs(context)?.getString(KEY_CLOUD_WATERMARKS_JSON, null) ?: return emptyMap()
+        return parseWatermarksJson(raw)
+    }
+
+    fun saveChatWatermarks(context: Context, watermarks: Map<String, ChatBackupWatermark>) {
+        getPrefs(context)?.edit()?.putString(KEY_CLOUD_WATERMARKS_JSON, serializeWatermarksJson(watermarks))?.apply()
+    }
+
+    internal fun parseWatermarksJson(raw: String): Map<String, ChatBackupWatermark> {
+        if (raw.isBlank() || !raw.startsWith("{")) return emptyMap()
+        return try {
+            val root = org.json.JSONObject(raw)
+            val result = mutableMapOf<String, ChatBackupWatermark>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val chatId = keys.next()
+                val item = root.optJSONObject(chatId) ?: continue
+                val idsArr = item.optJSONArray("ids")
+                val ids = mutableListOf<String>()
+                if (idsArr != null) {
+                    for (i in 0 until idsArr.length()) {
+                        idsArr.optString(i).takeIf { it.isNotBlank() }?.let { ids.add(it) }
+                    }
+                }
+                result[chatId] = ChatBackupWatermark(
+                    lastMessageTimestamp = item.optLong("ts", 0L),
+                    lastIdsAtTimestamp = ids,
+                    lastReactionTimestamp = item.optLong("r_ts", 0L)
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    internal fun serializeWatermarksJson(watermarks: Map<String, ChatBackupWatermark>): String {
+        val root = org.json.JSONObject()
+        for ((chatId, wm) in watermarks) {
+            val obj = org.json.JSONObject().apply {
+                put("ts", wm.lastMessageTimestamp)
+                put("r_ts", wm.lastReactionTimestamp)
+                put("ids", org.json.JSONArray(wm.lastIdsAtTimestamp))
+            }
+            root.put(chatId, obj)
+        }
+        return root.toString()
+    }
+
+    fun getCloudManifestCacheJson(context: Context): String? {
+        return getPrefs(context)?.getString(KEY_CLOUD_MANIFEST_JSON, null)
+    }
+
+    fun setCloudManifestCacheJson(context: Context, json: String?) {
+        val editor = getPrefs(context)?.edit() ?: return
+        if (json.isNullOrBlank()) editor.remove(KEY_CLOUD_MANIFEST_JSON) else editor.putString(KEY_CLOUD_MANIFEST_JSON, json)
+        editor.apply()
+    }
+
+    fun getUploadedCloudMediaJson(context: Context): String? {
+        return getPrefs(context)?.getString(KEY_CLOUD_UPLOADED_MEDIA_JSON, null)
+    }
+
+    fun setUploadedCloudMediaJson(context: Context, json: String?) {
+        val editor = getPrefs(context)?.edit() ?: return
+        if (json.isNullOrBlank()) editor.remove(KEY_CLOUD_UPLOADED_MEDIA_JSON) else editor.putString(KEY_CLOUD_UPLOADED_MEDIA_JSON, json)
+        editor.apply()
+    }
+
+    fun clearCloudBackupCache(context: Context) {
+        getPrefs(context)?.edit()
+            ?.remove(KEY_CLOUD_WATERMARKS_JSON)
+            ?.remove(KEY_CLOUD_MANIFEST_JSON)
+            ?.remove(KEY_CLOUD_UPLOADED_MEDIA_JSON)
+            ?.remove(KEY_CLOUD_BANNER_STATE)
+            ?.apply()
     }
 
     fun getDriveAccountName(context: Context): String? {

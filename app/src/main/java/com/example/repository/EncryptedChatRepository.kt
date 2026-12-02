@@ -1034,6 +1034,43 @@ object EncryptedChatRepository {
             }
         }
 
+        if (rawPath.startsWith("b2://")) {
+            db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.DOWNLOADING, null)
+            return@withContext try {
+                val resolvedMime = mimeType?.takeIf { it.isNotBlank() } ?: when (msg.messageType) {
+                    "video" -> "video/mp4"
+                    "voice", "audio" -> "audio/mp4"
+                    else -> "image/jpeg"
+                }
+                val localFile = com.example.cloudbackup.CloudBackupEngine.downloadAndDecryptB2Media(
+                    context = context,
+                    storagePath = rawPath,
+                    mediaFileName = keyBase64.takeIf { it.isNotBlank() },
+                    sha256Hint = nonceBase64.takeIf { it.isNotBlank() },
+                    messageType = msg.messageType,
+                    mimeType = resolvedMime
+                )
+                val safeMeta = captionOrTitle?.replace("\n", " ")?.replace("|", " ")?.trim()?.takeIf { it.isNotBlank() }
+                val localText = when (msg.messageType) {
+                    "image" -> if (safeMeta != null) "[img]file://${localFile.absolutePath}|$safeMeta" else "[img]file://${localFile.absolutePath}"
+                    "video" -> if (safeMeta != null) "[vid]file://${localFile.absolutePath}|$durationSecs|$safeMeta" else "[vid]file://${localFile.absolutePath}|$durationSecs"
+                    "audio" -> "[audio]file://${localFile.absolutePath}|$durationSecs|${safeMeta ?: "Audio"}"
+                    else -> "[voice]file://${localFile.absolutePath}|$durationSecs"
+                }
+                db.messageDao().markMediaDownloadReady(
+                    id = messageId,
+                    text = localText,
+                    localMediaPath = localFile.absolutePath,
+                    mediaMimeType = resolvedMime
+                )
+                DmMediaDownloadOutcome.Ready(localFile.absolutePath)
+            } catch (e: Exception) {
+                val reason = if (e is java.io.IOException) "Network error" else (e.message ?: "Download failed")
+                db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.FAILED, reason)
+                DmMediaDownloadOutcome.Retry(reason)
+            }
+        }
+
         if (rawPath.isBlank() || keyBase64.isBlank() || nonceBase64.isBlank()) {
             db.messageDao().updateMediaDownloadState(
                 messageId,

@@ -333,7 +333,7 @@ fun GroupChatScreen(
         val timelineItems = remember(mergedMessages, rawReactions, currentUserId, groupMediaStates) {
             val sorted = mergedMessages.sortedBy { it.timestamp }
             val items = mutableListOf<GroupTimelineItem>()
-            items.add(GroupTimelineItem.SecurityHeader("Messages and media in this group are end-to-end encrypted."))
+            items.add(GroupTimelineItem.SecurityHeader("Messages in this group are end-to-end encrypted."))
 
             var prevDateLabel = ""
             var i = 0

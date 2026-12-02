@@ -5,27 +5,66 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ActiveUserManager
+import com.example.AppFlagsRepository
+import com.example.cloudbackup.CloudBackupEngine
+import com.example.cloudbackup.CloudBackupSummary
 import com.example.crypto.BackupCrypto
 import com.example.crypto.DriveBackupEngine
 import com.example.crypto.DriveBackupInfo
@@ -33,9 +72,12 @@ import com.example.crypto.VaultSecurityManager
 import com.example.service.ChatRestoreWorker
 import com.example.service.RestoreProgressTracker
 import com.example.ui.components.GroupLockIcon
+import com.example.ui.components.SecureWindow
 import com.example.ui.components.Soft3DCloudIcon
 import com.example.ui.components.Soft3DShieldIcon
+import com.example.ui.components.SoftEyeIcon
 import com.example.ui.theme.LocalFunkyColors
+import com.example.util.BackupProvider
 import com.example.util.ChatBackupPreferencesManager
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
@@ -44,25 +86,45 @@ import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private const val RESTORE_PASSWORD_WARNING =
+    "You need your backup password to restore. If you forget it, the backup cannot be opened by anyone, including us."
+
 @Composable
 fun RestoreChatBackupScreen(
     onRestoreSuccess: () -> Unit,
-    onSkipRestore: () -> Unit
+    onSkipRestore: () -> Unit,
+    initialProvider: BackupProvider? = null
 ) {
-    com.example.ui.components.SecureWindow(enabled = true)
+    SecureWindow(enabled = true)
     val context = LocalContext.current
     val funkyColors = LocalFunkyColors.current
     val coroutineScope = rememberCoroutineScope()
-    val firebaseUser = FirebaseAuth.getInstance().currentUser
+    val appFlags by AppFlagsRepository.flags.collectAsState()
+    val cloudEnabled = appFlags.cloudBackupEnabled
 
+    var selectedProvider by remember(cloudEnabled, initialProvider) {
+        mutableStateOf(
+            if (!cloudEnabled) BackupProvider.GOOGLE_DRIVE
+            else initialProvider ?: BackupProvider.CLOUD_B2
+        )
+    }
+
+    // Cloud Backup (B2) probe state
+    var isCheckingCloud by remember { mutableStateOf(false) }
+    var cloudSummary by remember { mutableStateOf<CloudBackupSummary?>(null) }
+    var noCloudBackupFound by remember { mutableStateOf(false) }
+
+    // Google Drive probe state
     var googleAccountName by remember {
         mutableStateOf(ChatBackupPreferencesManager.getDriveAccountName(context))
     }
     var isCheckingDrive by remember { mutableStateOf(false) }
     var driveBackupInfo by remember { mutableStateOf<DriveBackupInfo?>(null) }
-    var noBackupFound by remember { mutableStateOf(false) }
+    var noDriveBackupFound by remember { mutableStateOf(false) }
 
+    // Shared password verification & lockout state
     var vaultPasswordInput by remember { mutableStateOf("") }
+    var isPasswordVisible by remember { mutableStateOf(false) }
     var isVerifyingPassword by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -75,7 +137,6 @@ fun RestoreChatBackupScreen(
         onSkipRestore()
     }
 
-    // Countdown timer for lockout
     LaunchedEffect(lockoutSecondsRemaining) {
         if (lockoutSecondsRemaining > 0) {
             delay(1000L)
@@ -83,21 +144,44 @@ fun RestoreChatBackupScreen(
         }
     }
 
-    // Check Drive whenever googleAccountName is present
+    fun probeCloudBackup() {
+        if (!cloudEnabled) return
+        coroutineScope.launch {
+            isCheckingCloud = true
+            errorMessage = null
+            noCloudBackupFound = false
+            cloudSummary = null
+            try {
+                val summary = CloudBackupEngine.checkCloudBackup(context)
+                if (summary != null && summary.hasBackup && !summary.headerJson.isNullOrBlank()) {
+                    cloudSummary = summary
+                    noCloudBackupFound = false
+                } else {
+                    cloudSummary = null
+                    noCloudBackupFound = true
+                }
+            } catch (_: Exception) {
+                noCloudBackupFound = true
+            } finally {
+                isCheckingCloud = false
+            }
+        }
+    }
+
     fun checkDriveForBackup(accountEmail: String) {
         coroutineScope.launch {
             isCheckingDrive = true
             errorMessage = null
-            noBackupFound = false
+            noDriveBackupFound = false
             driveBackupInfo = null
             try {
                 val info = DriveBackupEngine.checkBackupOnDrive(context, accountEmail)
                 if (info != null && info.hasBackup) {
                     driveBackupInfo = info
-                    noBackupFound = false
+                    noDriveBackupFound = false
                 } else {
                     driveBackupInfo = null
-                    noBackupFound = true
+                    noDriveBackupFound = true
                 }
             } catch (e: Exception) {
                 errorMessage = "Could not check Google Drive: ${e.message}"
@@ -107,10 +191,17 @@ fun RestoreChatBackupScreen(
         }
     }
 
-    LaunchedEffect(googleAccountName) {
-        val email = googleAccountName
-        if (!email.isNullOrBlank() && driveBackupInfo == null && !noBackupFound && !restoreState.isRestoring) {
-            checkDriveForBackup(email)
+    LaunchedEffect(selectedProvider, cloudEnabled, googleAccountName) {
+        if (restoreState.isRestoring || restoreState.isComplete) return@LaunchedEffect
+        if (selectedProvider == BackupProvider.CLOUD_B2 && cloudEnabled) {
+            if (cloudSummary == null && !noCloudBackupFound && !isCheckingCloud) {
+                probeCloudBackup()
+            }
+        } else if (selectedProvider == BackupProvider.GOOGLE_DRIVE) {
+            val email = googleAccountName
+            if (!email.isNullOrBlank() && driveBackupInfo == null && !noDriveBackupFound && !isCheckingDrive) {
+                checkDriveForBackup(email)
+            }
         }
     }
 
@@ -142,20 +233,24 @@ fun RestoreChatBackupScreen(
         googleSignInLauncher.launch(client.signInIntent)
     }
 
-    fun startRestore() {
+    fun startRestore(provider: BackupProvider, headerJson: String?) {
         if (lockoutSecondsRemaining > 0) return
         if (vaultPasswordInput.isBlank()) {
-            errorMessage = "Please enter your vault password."
+            errorMessage = "Please enter your backup password."
             return
         }
-        val currentUid = firebaseUser?.uid
-        if (currentUid.isNullOrBlank()) {
+        val headerUid = if (provider == BackupProvider.CLOUD_B2) {
+            FirebaseAuth.getInstance().currentUser?.uid?.takeIf { it.isNotBlank() }
+                ?: ActiveUserManager.getActiveUid(context)
+        } else {
+            FirebaseAuth.getInstance().currentUser?.uid
+        }
+        if (headerUid.isNullOrBlank()) {
             errorMessage = "User not authenticated."
             return
         }
-        val headerJson = driveBackupInfo?.headerJson
         if (headerJson.isNullOrBlank()) {
-            errorMessage = "Backup header missing on Google Drive."
+            errorMessage = "Backup header is missing."
             return
         }
 
@@ -164,15 +259,14 @@ fun RestoreChatBackupScreen(
             errorMessage = null
 
             try {
-                // Verify account UID & unwrap master key BK
                 val masterKey = try {
-                    BackupCrypto.unwrapMasterKey(headerJson, vaultPasswordInput, currentUid)
+                    BackupCrypto.unwrapMasterKey(headerJson, vaultPasswordInput, headerUid)
                 } catch (e: IllegalArgumentException) {
                     if (e.message?.contains("another FunkyTalk account", ignoreCase = true) == true) {
                         throw IllegalArgumentException("This backup belongs to another FunkyTalk account")
                     }
                     throw IllegalArgumentException("Wrong password")
-                } catch (e: javax.crypto.AEADBadTagException) {
+                } catch (_: javax.crypto.AEADBadTagException) {
                     throw IllegalArgumentException("Wrong password")
                 } catch (e: Exception) {
                     val msg = e.message.orEmpty()
@@ -182,7 +276,6 @@ fun RestoreChatBackupScreen(
                     throw IllegalArgumentException("Wrong password")
                 }
 
-                // Password verified! Save master key and configure vault
                 BackupCrypto.saveMasterKeyToKeystore(context, masterKey)
                 if (!VaultSecurityManager.isVaultConfigured(context)) {
                     VaultSecurityManager.setupVaultWithPassword(context, vaultPasswordInput)
@@ -191,8 +284,7 @@ fun RestoreChatBackupScreen(
                 }
                 ChatBackupPreferencesManager.setCachedVaultPassword(context, vaultPasswordInput)
 
-                // Enqueue background restore worker via WorkManager (foreground service type dataSync)
-                ChatRestoreWorker.enqueueRestore(context, vaultPasswordInput)
+                ChatRestoreWorker.enqueueRestore(context, vaultPasswordInput, provider)
             } catch (e: IllegalArgumentException) {
                 if (e.message == "This backup belongs to another FunkyTalk account") {
                     errorMessage = "This backup belongs to another FunkyTalk account"
@@ -231,11 +323,10 @@ fun RestoreChatBackupScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Cloud Icon
             Box(
                 modifier = Modifier
                     .size(80.dp)
@@ -254,14 +345,14 @@ fun RestoreChatBackupScreen(
             )
 
             Text(
-                text = "Restore your encrypted messages, media attachments and group history safely from your Google Drive.",
+                text = "Backups are encrypted on your phone before they are uploaded.",
                 fontSize = 13.sp,
                 color = funkyColors.mute,
                 lineHeight = 18.sp,
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
 
-            // Warning Banner
+            // Exact Password Warning Banner
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = funkyColors.soft,
@@ -275,7 +366,7 @@ fun RestoreChatBackupScreen(
                 ) {
                     Soft3DShieldIcon(size = 28.dp)
                     Text(
-                        text = "If you forget your vault password, your backup cannot be recovered.",
+                        text = RESTORE_PASSWORD_WARNING,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = if (funkyColors.isDark) funkyColors.mango else Color(0xFFB45309),
@@ -284,7 +375,42 @@ fun RestoreChatBackupScreen(
                 }
             }
 
-            // Case 1: Active Restore in Progress
+            // Provider tabs when Cloud Backup is enabled and not currently restoring/finished
+            if (cloudEnabled && !restoreState.isRestoring && !restoreState.isComplete) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(funkyColors.surface)
+                        .border(1.dp, funkyColors.line, RoundedCornerShape(18.dp))
+                        .padding(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RestoreProviderTab(
+                        label = "Cloud Backup",
+                        selected = selectedProvider == BackupProvider.CLOUD_B2,
+                        enabled = !isVerifyingPassword,
+                        testTag = "restore_tab_cloud",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            selectedProvider = BackupProvider.CLOUD_B2
+                            errorMessage = null
+                        }
+                    )
+                    RestoreProviderTab(
+                        label = "Google Drive",
+                        selected = selectedProvider == BackupProvider.GOOGLE_DRIVE,
+                        enabled = !isVerifyingPassword,
+                        testTag = "restore_tab_drive",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            selectedProvider = BackupProvider.GOOGLE_DRIVE
+                            errorMessage = null
+                        }
+                    )
+                }
+            }
+
             if (restoreState.isRestoring) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -320,7 +446,7 @@ fun RestoreChatBackupScreen(
                             color = funkyColors.mute
                         )
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
                             text = "You can leave this screen and start using FunkyTalk while restoration finishes in the background.",
@@ -336,14 +462,15 @@ fun RestoreChatBackupScreen(
                                 containerColor = funkyColors.mango,
                                 contentColor = funkyColors.onMango
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
                             Text("Continue to FunkyTalk", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             } else if (restoreState.isComplete) {
-                // Restore Completed Successfully
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = funkyColors.surface,
@@ -369,14 +496,110 @@ fun RestoreChatBackupScreen(
                                 containerColor = funkyColors.mango,
                                 contentColor = funkyColors.onMango
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
                             Text("Open FunkyTalk", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
+            } else if (selectedProvider == BackupProvider.CLOUD_B2 && cloudEnabled) {
+                if (isCheckingCloud) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = funkyColors.surface,
+                        border = BorderStroke(1.dp, funkyColors.line),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(color = funkyColors.mango)
+                            Text("Checking Cloud Backup...", fontSize = 13.sp, color = funkyColors.mute)
+                        }
+                    }
+                } else if (cloudSummary != null) {
+                    RestorePasswordFormCard(
+                        headline = "Backup found: ${cloudSummary!!.dateString}, ${cloudSummary!!.sizeString}",
+                        subline = "FunkyTalk Cloud Backup",
+                        password = vaultPasswordInput,
+                        onPasswordChange = {
+                            vaultPasswordInput = it
+                            errorMessage = null
+                        },
+                        isPasswordVisible = isPasswordVisible,
+                        onTogglePasswordVisibility = { isPasswordVisible = !isPasswordVisible },
+                        isVerifying = isVerifyingPassword,
+                        lockoutSecondsRemaining = lockoutSecondsRemaining,
+                        errorMessage = errorMessage ?: restoreState.error,
+                        onRestoreClick = {
+                            startRestore(BackupProvider.CLOUD_B2, cloudSummary!!.headerJson)
+                        },
+                        onSkipClick = {
+                            ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+                            onSkipRestore()
+                        }
+                    )
+                } else {
+                    // No Cloud Backup found
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = funkyColors.surface,
+                        border = BorderStroke(1.dp, funkyColors.line),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "No cloud backup found",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = funkyColors.ink
+                            )
+                            Text(
+                                text = "We did not find an existing backup on Cloud Backup for this account.",
+                                fontSize = 12.sp,
+                                color = funkyColors.mute,
+                                lineHeight = 16.sp
+                            )
+
+                            OutlinedButton(
+                                onClick = { selectedProvider = BackupProvider.GOOGLE_DRIVE },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, funkyColors.line),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Check Google Drive instead", color = funkyColors.ink, fontWeight = FontWeight.SemiBold)
+                            }
+
+                            Button(
+                                onClick = {
+                                    ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+                                    onSkipRestore()
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = funkyColors.mango,
+                                    contentColor = funkyColors.onMango
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Continue", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             } else if (googleAccountName.isNullOrBlank()) {
-                // Step 1: Connect Google Drive
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = funkyColors.surface,
@@ -410,7 +633,6 @@ fun RestoreChatBackupScreen(
                     }
                 }
 
-                // Skip for now button
                 OutlinedButton(
                     onClick = {
                         ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
@@ -418,12 +640,13 @@ fun RestoreChatBackupScreen(
                     },
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, funkyColors.line),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
                     Text("Skip for now", color = funkyColors.mute)
                 }
             } else if (isCheckingDrive) {
-                // Checking Drive
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = funkyColors.surface,
@@ -439,8 +662,7 @@ fun RestoreChatBackupScreen(
                         Text("Searching for backups on Google Drive...", fontSize = 13.sp, color = funkyColors.mute)
                     }
                 }
-            } else if (noBackupFound) {
-                // No backup found
+            } else if (noDriveBackupFound) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = funkyColors.surface,
@@ -460,13 +682,11 @@ fun RestoreChatBackupScreen(
                         )
 
                         Text(
-                            text = "No encrypted chat backup was found in your Google Drive account ($googleAccountName).",
+                            text = "No chat backup was found in Google Drive ($googleAccountName).",
                             fontSize = 12.sp,
                             color = funkyColors.mute,
                             lineHeight = 16.sp
                         )
-
-                        Spacer(modifier = Modifier.height(4.dp))
 
                         Button(
                             onClick = {
@@ -478,7 +698,9 @@ fun RestoreChatBackupScreen(
                                 containerColor = funkyColors.mango,
                                 contentColor = funkyColors.onMango
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
                             Text("Continue", fontWeight = FontWeight.Bold)
                         }
@@ -489,118 +711,192 @@ fun RestoreChatBackupScreen(
                     }
                 }
             } else if (driveBackupInfo != null) {
-                // Backup found!
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = funkyColors.surface,
-                    border = BorderStroke(1.dp, funkyColors.line),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Backup found: ${driveBackupInfo!!.dateString}, ${driveBackupInfo!!.sizeString}",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = funkyColors.ink
-                                )
-                                Text(
-                                    text = "Account: $googleAccountName",
-                                    fontSize = 12.sp,
-                                    color = funkyColors.mute
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = funkyColors.line)
-
-                        OutlinedTextField(
-                            value = vaultPasswordInput,
-                            onValueChange = {
-                                vaultPasswordInput = it
-                                errorMessage = null
-                            },
-                            enabled = !isVerifyingPassword && lockoutSecondsRemaining == 0,
-                            label = { Text("Enter your vault password", color = funkyColors.mute) },
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            singleLine = true,
-                            leadingIcon = { GroupLockIcon(size = 20.dp, color = funkyColors.mute) },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = funkyColors.ink,
-                                unfocusedTextColor = funkyColors.ink,
-                                focusedBorderColor = funkyColors.mango,
-                                unfocusedBorderColor = funkyColors.line,
-                                cursorColor = funkyColors.mango
-                            ),
-                            isError = errorMessage != null
-                        )
-
-                        if (!errorMessage.isNullOrBlank()) {
-                            Text(
-                                text = errorMessage.orEmpty(),
-                                fontSize = 12.sp,
-                                color = funkyColors.danger,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-
-                        if (lockoutSecondsRemaining > 0) {
-                            Text(
-                                text = "Too many failed attempts. Try again in ${lockoutSecondsRemaining}s",
-                                fontSize = 12.sp,
-                                color = funkyColors.danger,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-
-                        if (isVerifyingPassword) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = funkyColors.mango)
-                                Text("Verifying password...", fontSize = 12.sp, color = funkyColors.mute)
-                            }
-                        }
-
-                        Button(
-                            onClick = { startRestore() },
-                            enabled = !isVerifyingPassword && lockoutSecondsRemaining == 0 && vaultPasswordInput.isNotBlank(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = funkyColors.mango,
-                                contentColor = funkyColors.onMango
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                        ) {
-                            Text("Restore", fontWeight = FontWeight.Bold)
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
-                                onSkipRestore()
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, funkyColors.line),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Skip for now", color = funkyColors.mute)
-                        }
+                RestorePasswordFormCard(
+                    headline = "Backup found: ${driveBackupInfo!!.dateString}, ${driveBackupInfo!!.sizeString}",
+                    subline = "Account: $googleAccountName",
+                    password = vaultPasswordInput,
+                    onPasswordChange = {
+                        vaultPasswordInput = it
+                        errorMessage = null
+                    },
+                    isPasswordVisible = isPasswordVisible,
+                    onTogglePasswordVisibility = { isPasswordVisible = !isPasswordVisible },
+                    isVerifying = isVerifyingPassword,
+                    lockoutSecondsRemaining = lockoutSecondsRemaining,
+                    errorMessage = errorMessage ?: restoreState.error,
+                    onRestoreClick = {
+                        startRestore(BackupProvider.GOOGLE_DRIVE, driveBackupInfo!!.headerJson)
+                    },
+                    onSkipClick = {
+                        ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+                        onSkipRestore()
                     }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RestoreProviderTab(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val funkyColors = LocalFunkyColors.current
+    val bg by animateColorAsState(
+        targetValue = if (selected) funkyColors.mango else Color.Transparent,
+        animationSpec = tween(200),
+        label = "restore_tab_bg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) funkyColors.onMango else funkyColors.ink,
+        animationSpec = tween(200),
+        label = "restore_tab_fg"
+    )
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(bg)
+            .clickable(enabled = enabled) { onClick() }
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = fg
+        )
+    }
+}
+
+@Composable
+private fun RestorePasswordFormCard(
+    headline: String,
+    subline: String,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    isPasswordVisible: Boolean,
+    onTogglePasswordVisibility: () -> Unit,
+    isVerifying: Boolean,
+    lockoutSecondsRemaining: Int,
+    errorMessage: String?,
+    onRestoreClick: () -> Unit,
+    onSkipClick: () -> Unit
+) {
+    val funkyColors = LocalFunkyColors.current
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = funkyColors.surface,
+        border = BorderStroke(1.dp, funkyColors.line),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column {
+                Text(
+                    text = headline,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = funkyColors.ink
+                )
+                Text(
+                    text = subline,
+                    fontSize = 12.sp,
+                    color = funkyColors.mute
+                )
+            }
+
+            HorizontalDivider(color = funkyColors.line)
+
+            OutlinedTextField(
+                value = password,
+                onValueChange = onPasswordChange,
+                enabled = !isVerifying && lockoutSecondsRemaining == 0,
+                label = { Text("Enter your backup password", color = funkyColors.mute) },
+                visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                singleLine = true,
+                leadingIcon = { GroupLockIcon(size = 20.dp, color = funkyColors.mute) },
+                trailingIcon = {
+                    IconButton(onClick = onTogglePasswordVisibility) {
+                        SoftEyeIcon(visible = isPasswordVisible, tint = funkyColors.mute, size = 20.dp)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("restore_password_input"),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = funkyColors.ink,
+                    unfocusedTextColor = funkyColors.ink,
+                    focusedBorderColor = funkyColors.mango,
+                    unfocusedBorderColor = funkyColors.line,
+                    cursorColor = funkyColors.mango
+                ),
+                isError = !errorMessage.isNullOrBlank()
+            )
+
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    fontSize = 12.sp,
+                    color = funkyColors.danger,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            if (lockoutSecondsRemaining > 0) {
+                Text(
+                    text = "Too many failed attempts. Try again in ${lockoutSecondsRemaining}s",
+                    fontSize = 12.sp,
+                    color = funkyColors.danger,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            if (isVerifying) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = funkyColors.mango)
+                    Text("Verifying password...", fontSize = 12.sp, color = funkyColors.mute)
                 }
+            }
+
+            Button(
+                onClick = onRestoreClick,
+                enabled = !isVerifying && lockoutSecondsRemaining == 0 && password.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = funkyColors.mango,
+                    contentColor = funkyColors.onMango
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("restore_start_button")
+            ) {
+                Text("Restore", fontWeight = FontWeight.Bold)
+            }
+
+            OutlinedButton(
+                onClick = onSkipClick,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, funkyColors.line),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("restore_skip_button")
+            ) {
+                Text("Skip for now", color = funkyColors.mute)
             }
         }
     }

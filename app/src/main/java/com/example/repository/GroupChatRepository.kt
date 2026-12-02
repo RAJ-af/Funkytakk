@@ -3000,10 +3000,30 @@ object GroupChatRepository {
             if (_groupMediaStates.value[message.id]?.first == DmMediaDownloadState.EXPIRED) {
                 return@withContext Result.failure(Exception("Media expired. Ask them to send it again."))
             }
-            val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                ?: return@withContext Result.failure(Exception("Not authenticated"))
             val storagePath = message.storagePath
                 ?: return@withContext Result.failure(Exception("Missing media storage path"))
+            if (storagePath.startsWith("b2://")) {
+                updateGroupMediaState(message.id, DmMediaDownloadState.DOWNLOADING, null)
+                return@withContext try {
+                    val file = com.example.cloudbackup.CloudBackupEngine.downloadAndDecryptB2Media(
+                        context = context,
+                        storagePath = storagePath,
+                        mediaFileName = message.mediaKey,
+                        sha256Hint = message.mediaNonce,
+                        messageType = message.messageType,
+                        mimeType = message.mimeType
+                    )
+                    database?.groupMessageDao()?.updateLocalMediaPath(message.id, file.absolutePath)
+                    updateGroupMediaState(message.id, DmMediaDownloadState.READY, null)
+                    Result.success(file.absolutePath)
+                } catch (e: Exception) {
+                    val reason = if (e is IOException) "Network error" else (e.message ?: "Download failed")
+                    updateGroupMediaState(message.id, DmMediaDownloadState.FAILED, reason)
+                    Result.failure(e)
+                }
+            }
+            val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                ?: return@withContext Result.failure(Exception("Not authenticated"))
             val keyB64 = message.mediaKey
                 ?: return@withContext Result.failure(Exception("Missing media encryption key"))
             val nonceB64 = message.mediaNonce

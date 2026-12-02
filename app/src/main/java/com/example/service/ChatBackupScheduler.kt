@@ -1,6 +1,7 @@
 package com.example.service
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -9,7 +10,10 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.example.ActiveUserManager
+import com.example.AppFlagsRepository
+import com.example.util.BackupProvider
 import com.example.util.ChatBackupPreferencesManager
 import java.util.concurrent.TimeUnit
 
@@ -19,12 +23,14 @@ object ChatBackupScheduler {
 
     fun updateBackupSchedule(context: Context) {
         if (ActiveUserManager.getActiveUid(context) == null) return
+        val workManager = WorkManager.getInstance(context)
+        val cloudEnabled = AppFlagsRepository.flags.value.cloudBackupEnabled
+        val activeProvider = ChatBackupPreferencesManager.resolveActiveProvider(context, cloudEnabled)
         val freq = ChatBackupPreferencesManager.getAutoBackupFrequency(context)
         val wifiOnly = ChatBackupPreferencesManager.getWifiOnly(context)
 
-        val workManager = WorkManager.getInstance(context)
-
-        if (freq == "OFF") {
+        // Never schedule B2 auto-backup when cloud_backup_enabled is false
+        if (freq == "OFF" || (activeProvider == BackupProvider.CLOUD_B2 && !cloudEnabled)) {
             workManager.cancelUniqueWork(PERIODIC_WORK_NAME)
             return
         }
@@ -42,6 +48,8 @@ object ChatBackupScheduler {
             flexIntervalHours, TimeUnit.HOURS
         )
             .setConstraints(constraints)
+            .setInputData(workDataOf(ChatBackupWorker.KEY_IS_MANUAL to false))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10L, TimeUnit.MINUTES)
             .build()
 
         workManager.enqueueUniquePeriodicWork(
@@ -61,6 +69,8 @@ object ChatBackupScheduler {
 
         val oneTimeRequest = OneTimeWorkRequestBuilder<ChatBackupWorker>()
             .setConstraints(constraints)
+            .setInputData(workDataOf(ChatBackupWorker.KEY_IS_MANUAL to true))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10L, TimeUnit.MINUTES)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
 

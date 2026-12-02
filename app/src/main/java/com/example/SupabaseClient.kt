@@ -71,7 +71,7 @@ object SupabaseClient {
      * session refresh via [SupabaseSessionManager]. Skips auth-minting endpoints and
      * anonymous-key calls to prevent recursion or deadlocks.
      */
-    private val authRetryInterceptor = Interceptor { chain ->
+    internal val authRetryInterceptor = Interceptor { chain ->
         val originalRequest = chain.request()
         val response = chain.proceed(originalRequest)
 
@@ -170,7 +170,7 @@ object SupabaseClient {
     }
 
     // Add https:// prefix if missing and trailing slash
-    private val baseUrl = BuildConfig.SUPABASE_URL.let {
+    internal val baseUrl = BuildConfig.SUPABASE_URL.let {
         var url = it
         if (!url.startsWith("http")) {
             url = "https://$url"

@@ -20,14 +20,15 @@ data class AppFlags(
     val minSupportedVersionCode: Int = 0,
     val screenShareEnabled: Boolean = false,
     val callsEnabled: Boolean = false,
-    val roomGamesEnabled: Boolean = false
+    val roomGamesEnabled: Boolean = false,
+    val cloudBackupEnabled: Boolean = false
 )
 
 /**
  * Reads remote feature/release flags from Supabase `get_app_flags` RPC (anon-readable, pre-login).
  *
  * Security & fail-closed guarantees:
- * - Defaults to `AppFlags(coinStoreEnabled = false, vipEnabled = false, minSupportedVersionCode = 0, screenShareEnabled = false, callsEnabled = false, roomGamesEnabled = false)`.
+ * - Defaults to `AppFlags(coinStoreEnabled = false, vipEnabled = false, minSupportedVersionCode = 0, screenShareEnabled = false, callsEnabled = false, roomGamesEnabled = false, cloudBackupEnabled = false)`.
  * - Fails closed on network failure, 3s timeout, unexpected payload, or missing/non-typed keys.
  * - Caches the last valid server payload in SharedPreferences (`app_flags_cache`) for immediate cold-start reads.
  * - Debug overrides are compiled/applied ONLY when `BuildConfig.DEBUG` is true and never exist in release UI.
@@ -42,6 +43,7 @@ object AppFlagsRepository {
     private const val KEY_SCREEN_SHARE = "screen_share_enabled"
     private const val KEY_CALLS = "calls_enabled"
     private const val KEY_ROOM_GAMES = "room_games_enabled"
+    private const val KEY_CLOUD_BACKUP = "cloud_backup_enabled"
     private const val STALE_AFTER_MS = 10L * 60L * 1000L
     private const val RPC_TIMEOUT_MS = 3000L
 
@@ -80,6 +82,9 @@ object AppFlagsRepository {
     @Volatile
     private var debugOverrideRoomGames: Boolean? = null
 
+    @Volatile
+    private var debugOverrideCloudBackup: Boolean? = null
+
     private val _flags = MutableStateFlow(AppFlags())
     val flags: StateFlow<AppFlags> = _flags.asStateFlow()
 
@@ -95,7 +100,8 @@ object AppFlagsRepository {
                     minSupportedVersionCode = prefs.getInt(KEY_MIN_VERSION, 0).coerceAtLeast(0),
                     screenShareEnabled = prefs.getBoolean(KEY_SCREEN_SHARE, false),
                     callsEnabled = prefs.getBoolean(KEY_CALLS, false),
-                    roomGamesEnabled = prefs.getBoolean(KEY_ROOM_GAMES, false)
+                    roomGamesEnabled = prefs.getBoolean(KEY_ROOM_GAMES, false),
+                    cloudBackupEnabled = prefs.getBoolean(KEY_CLOUD_BACKUP, false)
                 )
                 publishEffectiveFlags()
             } else {
@@ -165,6 +171,7 @@ object AppFlagsRepository {
                     .putBoolean(KEY_SCREEN_SHARE, fetched.screenShareEnabled)
                     .putBoolean(KEY_CALLS, fetched.callsEnabled)
                     .putBoolean(KEY_ROOM_GAMES, fetched.roomGamesEnabled)
+                    .putBoolean(KEY_CLOUD_BACKUP, fetched.cloudBackupEnabled)
                     .apply()
             } else {
                 // Fail closed when RPC fails, times out, or returns an unexpected payload.
@@ -203,13 +210,18 @@ object AppFlagsRepository {
                 is Boolean -> v
                 else -> false
             }
+            val cloudBackup = when (val v = obj.opt(KEY_CLOUD_BACKUP)) {
+                is Boolean -> v
+                else -> false
+            }
             AppFlags(
                 coinStoreEnabled = coinStore,
                 vipEnabled = vip,
                 minSupportedVersionCode = minVersion,
                 screenShareEnabled = screenShare,
                 callsEnabled = calls,
-                roomGamesEnabled = roomGames
+                roomGamesEnabled = roomGames,
+                cloudBackupEnabled = cloudBackup
             )
         } catch (_: Exception) {
             null
@@ -224,7 +236,8 @@ object AppFlagsRepository {
                 minSupportedVersionCode = debugOverrideMinVersion ?: serverFlags.minSupportedVersionCode,
                 screenShareEnabled = debugOverrideScreenShare ?: serverFlags.screenShareEnabled,
                 callsEnabled = debugOverrideCalls ?: serverFlags.callsEnabled,
-                roomGamesEnabled = debugOverrideRoomGames ?: serverFlags.roomGamesEnabled
+                roomGamesEnabled = debugOverrideRoomGames ?: serverFlags.roomGamesEnabled,
+                cloudBackupEnabled = debugOverrideCloudBackup ?: serverFlags.cloudBackupEnabled
             )
         } else {
             serverFlags
@@ -270,6 +283,12 @@ object AppFlagsRepository {
         publishEffectiveFlags()
     }
 
+    fun setDebugCloudBackupOverride(enabled: Boolean?) {
+        if (!BuildConfig.DEBUG) return
+        debugOverrideCloudBackup = enabled
+        publishEffectiveFlags()
+    }
+
     fun hasDebugOverrides(): Boolean {
         if (!BuildConfig.DEBUG) return false
         return debugOverrideCoinStore != null ||
@@ -277,7 +296,8 @@ object AppFlagsRepository {
             debugOverrideMinVersion != null ||
             debugOverrideScreenShare != null ||
             debugOverrideCalls != null ||
-            debugOverrideRoomGames != null
+            debugOverrideRoomGames != null ||
+            debugOverrideCloudBackup != null
     }
 
     fun clearDebugOverrides() {
@@ -288,6 +308,7 @@ object AppFlagsRepository {
         debugOverrideScreenShare = null
         debugOverrideCalls = null
         debugOverrideRoomGames = null
+        debugOverrideCloudBackup = null
         publishEffectiveFlags()
     }
 }
