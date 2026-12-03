@@ -712,6 +712,7 @@ fun HomeScreen(
                     }
                     "moments" -> {
                         MomentsTabContent(
+                            isTabActive = (activeTab == "moments"),
                             currentUserNativeLanguage = currentUserProfile.nativeLanguage.orEmpty(),
                             currentUserId = currentUserId,
                             currentUserName = currentUserProfile.displayName ?: currentUserProfile.username.orEmpty(),
@@ -881,7 +882,9 @@ fun HomeScreen(
             activeGroupChat != null ||
             activeChatWindowContact != null
 
-        BackHandler(enabled = hasHomeOverlayOpen || activeTab != "home") {
+        val isMomentsOverlayBlockingBack = activeTab == "moments" && hideBottomBarForMomentsOverlay
+
+        BackHandler(enabled = hasHomeOverlayOpen || (activeTab != "home" && !isMomentsOverlayBlockingBack)) {
             when {
                 selectedAmusementEvent != null -> selectedAmusementEvent = null
                 showAmusementEventsDialog -> showAmusementEventsDialog = false

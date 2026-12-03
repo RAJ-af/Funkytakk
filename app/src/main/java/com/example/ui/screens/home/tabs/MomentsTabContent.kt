@@ -15,7 +15,13 @@ import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +60,7 @@ private class MomentTabFeedState(val tabKey: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MomentsTabContent(
+    isTabActive: Boolean = true,
     currentUserNativeLanguage: String = "",
     currentUserId: String = "",
     currentUserName: String = "",
@@ -132,9 +139,35 @@ fun MomentsTabContent(
     var inspectedAuthor by remember { mutableStateOf<com.example.MomentAuthorDto?>(null) }
     var reportingMoment by remember { mutableStateOf<MomentDto?>(null) }
     var activeVideoUrl by remember { mutableStateOf<String?>(null) }
+    var isClearScreenMode by remember { mutableStateOf(false) }
+    var isVideoMuted by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(showCreatePostSheet, showSavedMomentsScreen, inspectedAuthor) {
-        onCreatePostVisibilityChange(showCreatePostSheet || showSavedMomentsScreen || inspectedAuthor != null)
+    LaunchedEffect(isTabActive) {
+        if (!isTabActive) {
+            isClearScreenMode = false
+        }
+    }
+    LaunchedEffect(showCreatePostSheet, showSavedMomentsScreen, inspectedAuthor, showCommentsSheet) {
+        if (showCreatePostSheet || showSavedMomentsScreen || inspectedAuthor != null || showCommentsSheet) {
+            isClearScreenMode = false
+        }
+    }
+    LaunchedEffect(showCreatePostSheet, showSavedMomentsScreen, inspectedAuthor, isClearScreenMode) {
+        onCreatePostVisibilityChange(
+            showCreatePostSheet || showSavedMomentsScreen || inspectedAuthor != null || isClearScreenMode
+        )
+    }
+    BackHandler(
+        enabled = isTabActive &&
+            isClearScreenMode &&
+            !showCreatePostSheet &&
+            !showSavedMomentsScreen &&
+            inspectedAuthor == null &&
+            !showCommentsSheet &&
+            reportingMoment == null &&
+            !showVaultGateDialog
+    ) {
+        isClearScreenMode = false
     }
     DisposableEffect(Unit) {
         onDispose { onCreatePostVisibilityChange(false) }
@@ -274,6 +307,7 @@ fun MomentsTabContent(
     }
 
     LaunchedEffect(selectedTab) {
+        isClearScreenMode = false
         val target = if (selectedTab == 0) trendingFeed else myLangFeed
         if (!target.hasLoadedOnce && !target.isInitialLoading) {
             loadFeedPage(target, reset = true)
@@ -283,7 +317,20 @@ fun MomentsTabContent(
     val visibleFeedItems = remember(activeFeed.items.toList(), blockedUserIds) {
         activeFeed.items.filterNot { blockedUserIds.contains(it.author.id) }
     }
+    LaunchedEffect(visibleFeedItems.isEmpty()) {
+        if (visibleFeedItems.isEmpty()) {
+            isClearScreenMode = false
+        }
+    }
     val verticalPagerState = rememberPagerState(pageCount = { visibleFeedItems.size })
+    val isFeedBlockedByOverlay = !isTabActive ||
+        showCommentsSheet ||
+        showCreatePostSheet ||
+        showSavedMomentsScreen ||
+        inspectedAuthor != null ||
+        reportingMoment != null ||
+        activeVideoUrl != null ||
+        showVaultGateDialog
 
     LaunchedEffect(verticalPagerState.currentPage, visibleFeedItems.size, selectedTab) {
         val count = visibleFeedItems.size
@@ -436,6 +483,12 @@ fun MomentsTabContent(
                             moment = moment,
                             isBookmarked = isBookmarked,
                             contentBottomPadding = 16.dp,
+                            isActiveSlide = (verticalPagerState.currentPage == pageIndex),
+                            isFeedPaused = isFeedBlockedByOverlay,
+                            isClearScreen = isClearScreenMode,
+                            onToggleClearScreen = { isClearScreenMode = it },
+                            isVideoMuted = isVideoMuted,
+                            onToggleVideoMute = { isVideoMuted = !isVideoMuted },
                             onAuthorClick = { author ->
                                 if (author.id.isNotBlank()) {
                                     inspectedAuthor = author
@@ -523,12 +576,17 @@ fun MomentsTabContent(
         }
 
         // Top Overlay: Title, Tabs, and Create/Menu actions
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(top = 8.dp)
+        AnimatedVisibility(
+            visible = !isClearScreenMode,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160))
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(top = 8.dp)
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -895,6 +953,7 @@ fun MomentsTabContent(
                         Spacer(modifier = Modifier.height(3.dp))
                     }
                 }
+            }
             }
         }
     }

@@ -46,6 +46,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,14 +68,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.UserProfile
 import com.example.leaderboard.LeaderboardBoard
 import com.example.leaderboard.LeaderboardBoardResult
 import com.example.leaderboard.LeaderboardEntry
 import com.example.leaderboard.LeaderboardRepository
+import com.example.store.CosmeticsConfigParser
+import com.example.store.CosmeticsManager
+import com.example.store.DecoratedUserName
 import com.example.ui.components.PresenceAvatar
 import com.example.ui.theme.LocalFunkyColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -208,6 +214,18 @@ fun LeaderboardScreen(
     val currentEntries = remember(selectedBoardId, entriesByBoardId) {
         val id = selectedBoardId ?: return@remember emptyList()
         entriesByBoardId[id].orEmpty()
+    }
+
+    LaunchedEffect(currentEntries) {
+        val uids = currentEntries.map { it.userId }.filter { it.isNotBlank() }.distinct()
+        if (uids.isNotEmpty()) {
+            try {
+                CosmeticsManager.batchFetchUserCosmetics(context, uids)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     val firstEntry = currentEntries.getOrNull(0)
@@ -687,6 +705,19 @@ private fun PodiumSlot(
     modifier: Modifier = Modifier
 ) {
     val funkyColors = LocalFunkyColors.current
+    val userCosmeticsMap by CosmeticsManager.userCosmeticsMap.collectAsState()
+    val hasCosmeticFrame = remember(entry.userId, userCosmeticsMap) {
+        val row = userCosmeticsMap[entry.userId] ?: CosmeticsManager.getCachedCosmetics(entry.userId)
+        val rawConfig = row?.avatar_frame?.config
+        if (rawConfig != null) {
+            runCatching { CosmeticsConfigParser.parseAvatarFrame(rawConfig) }.getOrNull() != null
+        } else {
+            false
+        }
+    }
+    val avatarSize = if (isChampion) 70.dp else 58.dp
+    val slotSize = if (isChampion) 78.dp else 66.dp
+
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -698,39 +729,46 @@ private fun PodiumSlot(
                 tint = funkyColors.mango,
                 modifier = Modifier
                     .size(26.dp)
-                    .offset(y = 4.dp)
+                    .offset(y = if (hasCosmeticFrame) (-4).dp else 2.dp)
             )
+            if (hasCosmeticFrame) {
+                Spacer(modifier = Modifier.height(4.dp))
+            }
         } else {
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
         }
 
         Box(
             modifier = Modifier
+                .size(slotSize)
                 .clickable(onClick = onClick)
                 .testTag("leaderboard_podium_rank_${entry.rank}"),
-            contentAlignment = Alignment.TopEnd
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(if (isChampion) 76.dp else 64.dp)
-                    .clip(CircleShape)
-                    .border(2.5.dp, ringColor, CircleShape)
-                    .padding(3.dp)
-            ) {
-                PresenceAvatar(
-                    avatarUrl = entry.avatarUrl.ifBlank { null },
-                    size = if (isChampion) 70.dp else 58.dp,
-                    userId = entry.userId,
-                    enableFrameAnimation = true,
-                    countryCode = entry.countryCode.takeIf { it.isNotBlank() },
-                    isOnline = entry.isOnline
+            if (!hasCosmeticFrame) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .border(2.5.dp, ringColor, CircleShape)
                 )
             }
+
+            PresenceAvatar(
+                avatarUrl = entry.avatarUrl.ifBlank { null },
+                size = avatarSize,
+                userId = entry.userId,
+                enableFrameAnimation = true,
+                reserveOuterSpace = false,
+                countryCode = entry.countryCode.takeIf { it.isNotBlank() },
+                isOnline = entry.isOnline
+            )
 
             // Circular rank badge (rank strictly from server)
             Box(
                 modifier = Modifier
+                    .align(Alignment.TopEnd)
                     .offset(x = 2.dp, y = (-2).dp)
+                    .zIndex(10f)
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(badgeColor)
@@ -746,16 +784,16 @@ private fun PodiumSlot(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(if (hasCosmeticFrame) 10.dp else 6.dp))
 
-        Text(
-            text = entry.displayName,
-            color = if (isChampion) funkyColors.mango else Color.White,
+        DecoratedUserName(
+            userId = entry.userId,
+            name = entry.displayName,
             fontSize = if (isChampion) 14.sp else 13.sp,
             fontWeight = FontWeight.ExtraBold,
+            defaultColor = if (isChampion) funkyColors.mango else Color.White,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+            overflow = TextOverflow.Ellipsis
         )
 
         if (entry.username.isNotBlank()) {
@@ -891,11 +929,12 @@ private fun LeaderboardListRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = entry.displayName,
-                            color = funkyColors.ink,
+                        DecoratedUserName(
+                            userId = entry.userId,
+                            name = entry.displayName,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
+                            defaultColor = funkyColors.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)

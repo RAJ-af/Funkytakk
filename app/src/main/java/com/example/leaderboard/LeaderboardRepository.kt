@@ -1,10 +1,13 @@
 package com.example.leaderboard
 
 import android.content.Context
+import com.example.BuildConfig
+import com.example.DiscoverableProfile
+import com.example.GetLeaderboardRequest
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
 import com.example.UserProfile
-import com.example.GetLeaderboardRequest
+import com.example.store.CosmeticsManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -159,15 +162,75 @@ object LeaderboardRepository {
             if (parsed is LeaderboardBoardResult.BoardNotFound) {
                 boardCache.remove(boardId)
                 boardsListCache = null
+                Result.success(parsed)
             } else if (parsed is LeaderboardBoardResult.Success) {
-                boardCache[boardId] = CachedBoardEntry(parsed, System.currentTimeMillis())
+                val uids = parsed.rows.map { it.userId }.filter { it.isNotBlank() }.distinct()
+                val enrichedRows = if (uids.isNotEmpty()) {
+                    val profileLookup = fetchDiscoverableProfilesLookup(token = token, userIds = uids)
+                    try {
+                        CosmeticsManager.batchFetchUserCosmetics(context, uids)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                    }
+                    parsed.rows.map { entry ->
+                        val dp = profileLookup[entry.userId]
+                        if (dp == null) {
+                            entry
+                        } else {
+                            entry.copy(
+                                coverUrl = entry.coverUrl.ifBlank { dp.cover_url.orEmpty() },
+                                countryCode = entry.countryCode.ifBlank { dp.country_code.orEmpty() },
+                                bio = entry.bio.ifBlank { dp.bio.orEmpty() },
+                                nativeLanguages = if (entry.nativeLanguages.isEmpty()) dp.native_languages.orEmpty() else entry.nativeLanguages,
+                                learningLanguages = if (entry.learningLanguages.isEmpty()) dp.learning_languages.orEmpty() else entry.learningLanguages,
+                                hobbies = if (entry.hobbies.isEmpty()) dp.hobbies.orEmpty() else entry.hobbies,
+                                isVerified = entry.isVerified || (dp.is_verified == true),
+                                isOnline = entry.isOnline || (dp.is_online == true)
+                            )
+                        }
+                    }
+                } else {
+                    parsed.rows
+                }
+                val enrichedResult = parsed.copy(rows = enrichedRows)
+                boardCache[boardId] = CachedBoardEntry(enrichedResult, System.currentTimeMillis())
+                Result.success(enrichedResult)
+            } else {
+                Result.success(parsed)
             }
-            Result.success(parsed)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private suspend fun fetchDiscoverableProfilesLookup(
+        token: String,
+        userIds: List<String>
+    ): Map<String, DiscoverableProfile> {
+        val out = mutableMapOf<String, DiscoverableProfile>()
+        for (chunk in userIds.chunked(25)) {
+            try {
+                val resp = SupabaseClient.api.getDiscoverableProfiles(
+                    apiKey = BuildConfig.SUPABASE_ANON_KEY,
+                    auth = token,
+                    options = mapOf("auth_user_id" to "in.(${chunk.joinToString(",")})")
+                )
+                if (resp.isSuccessful) {
+                    resp.body().orEmpty().forEach { dp ->
+                        if (dp.auth_user_id.isNotBlank()) {
+                            out[dp.auth_user_id] = dp
+                        }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+            }
+        }
+        return out
     }
 
     internal fun parseBoardsJson(raw: String): List<LeaderboardBoard> {

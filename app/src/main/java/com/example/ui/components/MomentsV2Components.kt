@@ -2,13 +2,16 @@ package com.example.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.view.Gravity
+import android.view.TextureView
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.annotation.OptIn as AndroidXOptIn
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -30,10 +33,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -56,8 +59,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -196,6 +207,191 @@ fun MomentActionIconButton(
     }
 }
 
+@AndroidXOptIn(UnstableApi::class)
+@Composable
+private fun MomentInlineVideoPlayer(
+    videoUrl: String,
+    thumbnailUrl: String,
+    contentDescription: String,
+    isSlideFocused: Boolean,
+    shouldPlay: Boolean,
+    isMuted: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var hasRenderedFirstFrame by remember(videoUrl, isSlideFocused) { mutableStateOf(false) }
+    var hasPlaybackError by remember(videoUrl, isSlideFocused) { mutableStateOf(false) }
+    var retryNonce by remember(videoUrl) { mutableIntStateOf(0) }
+    var videoAspectRatio by remember(videoUrl) { mutableFloatStateOf(0f) }
+    var isLandscapeVideo by remember(videoUrl) { mutableStateOf(false) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        if (isSlideFocused && videoUrl.isNotBlank() && !hasPlaybackError) {
+            val exoPlayer = remember(context, videoUrl, retryNonce) {
+                ExoPlayer.Builder(context).build().apply {
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    setMediaItem(MediaItem.fromUri(videoUrl))
+                    prepare()
+                }
+            }
+
+            var attachedTextureView by remember { mutableStateOf<TextureView?>(null) }
+
+            LaunchedEffect(exoPlayer, isMuted) {
+                exoPlayer.volume = if (isMuted) 0f else 1f
+            }
+
+            LaunchedEffect(exoPlayer, shouldPlay) {
+                exoPlayer.playWhenReady = shouldPlay
+            }
+
+            DisposableEffect(exoPlayer) {
+                val listener = object : Player.Listener {
+                    override fun onVideoSizeChanged(videoSize: VideoSize) {
+                        if (videoSize.width > 0 && videoSize.height > 0) {
+                            videoAspectRatio =
+                                (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                            isLandscapeVideo = videoSize.width > videoSize.height * 1.15f
+                        }
+                    }
+
+                    override fun onRenderedFirstFrame() {
+                        hasRenderedFirstFrame = true
+                    }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        hasPlaybackError = true
+                    }
+                }
+                exoPlayer.addListener(listener)
+                onDispose {
+                    exoPlayer.removeListener(listener)
+                    attachedTextureView?.let { tv ->
+                        runCatching { exoPlayer.clearVideoTextureView(tv) }
+                    }
+                    runCatching {
+                        exoPlayer.stop()
+                        exoPlayer.release()
+                    }
+                }
+            }
+
+            AndroidView(
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        val aspectLayout = AspectRatioFrameLayout(ctx).apply {
+                            resizeMode = if (isLandscapeVideo) {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            } else {
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            }
+                            if (videoAspectRatio > 0f) {
+                                setAspectRatio(videoAspectRatio)
+                            }
+                            val tv = TextureView(ctx)
+                            attachedTextureView = tv
+                            addView(
+                                tv,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                            exoPlayer.setVideoTextureView(tv)
+                        }
+                        addView(
+                            aspectLayout,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                Gravity.CENTER
+                            )
+                        )
+                    }
+                },
+                update = { container ->
+                    val aspectLayout = container.getChildAt(0) as? AspectRatioFrameLayout ?: return@AndroidView
+                    aspectLayout.resizeMode = if (isLandscapeVideo) {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    } else {
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    }
+                    if (videoAspectRatio > 0f) {
+                        aspectLayout.setAspectRatio(videoAspectRatio)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Keep thumbnail visible until first video frame renders so swipes never flash black
+        AnimatedVisibility(
+            visible = !isSlideFocused || !hasRenderedFirstFrame || hasPlaybackError,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(thumbnailUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (isSlideFocused && shouldPlay && !hasRenderedFirstFrame && !hasPlaybackError) {
+            CircularProgressIndicator(
+                color = Color.White.copy(alpha = 0.85f),
+                strokeWidth = 2.5.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(28.dp)
+            )
+        }
+
+        if (hasPlaybackError) {
+            Surface(
+                onClick = {
+                    hasPlaybackError = false
+                    hasRenderedFirstFrame = false
+                    retryNonce++
+                },
+                shape = RoundedCornerShape(99.dp),
+                color = Color.Black.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_refresh),
+                        contentDescription = "Retry video",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Tap to retry video",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun MomentV2Slide(
     moment: MomentDto,
@@ -210,13 +406,35 @@ fun MomentV2Slide(
     onShare: () -> Unit,
     onMediaImageClick: ((List<String>, Int) -> Unit)? = null,
     onAuthorClick: (MomentAuthorDto) -> Unit = {},
-    contentBottomPadding: Dp = 96.dp
+    contentBottomPadding: Dp = 96.dp,
+    isActiveSlide: Boolean = true,
+    isFeedPaused: Boolean = false,
+    isClearScreen: Boolean = false,
+    onToggleClearScreen: (Boolean) -> Unit = {},
+    isVideoMuted: Boolean = false,
+    onToggleVideoMute: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val mediaList = moment.media
     val subPagerState = rememberPagerState(pageCount = { mediaList.size.coerceAtLeast(1) })
     var showTranslation by remember(moment.id) { mutableStateOf(false) }
-    var showDoubleTapHeart by remember(moment.id) { mutableStateOf(false) }
+    var isUserPaused by remember(moment.id, subPagerState.currentPage, isActiveSlide) { mutableStateOf(false) }
+    var showPlayPauseBadge by remember(moment.id) { mutableStateOf(false) }
+
+    val currentMedia = mediaList.getOrNull(subPagerState.currentPage)
+    val isCurrentVideo = currentMedia?.type == "video"
 
     val isAppDark = com.example.ui.theme.LocalAppDarkTheme.current
     val funkyColors = com.example.ui.theme.LocalFunkyColors.current
@@ -227,37 +445,42 @@ fun MomentV2Slide(
     val overlaySubInk = if (useLightUiContrast) funkyColors.mute else Color.White.copy(alpha = 0.80f)
     val actionChipBg = if (useLightUiContrast) funkyColors.surface.copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.38f)
 
-    val heartScale by animateFloatAsState(
-        targetValue = if (showDoubleTapHeart) 1.25f else 0.7f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "double_tap_heart"
-    )
-
-    LaunchedEffect(showDoubleTapHeart) {
-        if (showDoubleTapHeart) {
-            delay(650)
-            showDoubleTapHeart = false
+    LaunchedEffect(showPlayPauseBadge, isUserPaused) {
+        if (showPlayPauseBadge) {
+            delay(600)
+            showPlayPauseBadge = false
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(moment.id, moment.liked_by_me) {
+            .pointerInput(moment.id, isClearScreen, isCurrentVideo, subPagerState.currentPage, mediaList) {
                 detectTapGestures(
-                    onDoubleTap = {
-                        showDoubleTapHeart = true
-                        if (!moment.liked_by_me) {
-                            onEnsureLikedOnDoubleTap()
+                    onTap = {
+                        if (isClearScreen) {
+                            onToggleClearScreen(false)
+                        } else if (isCurrentVideo) {
+                            isUserPaused = !isUserPaused
+                            showPlayPauseBadge = true
+                        } else if (mediaList.isNotEmpty() && onMediaImageClick != null) {
+                            val imageUrls = mediaList
+                                .filter { it.type != "video" }
+                                .map { it.url }
+                            val clickedUrl = currentMedia?.url
+                            val clickedIdx = if (clickedUrl != null) imageUrls.indexOf(clickedUrl).coerceAtLeast(0) else 0
+                            if (imageUrls.isNotEmpty()) {
+                                onMediaImageClick(imageUrls, clickedIdx)
+                            }
                         }
+                    },
+                    onDoubleTap = {
+                        onToggleClearScreen(!isClearScreen)
                     }
                 )
             }
     ) {
-        // 1. Background Content: Multi-photo/video pager or Color Gradient
+        // 1. Background Content: Multi-photo/video pager (auto-plays videos) or Color Gradient
         if (mediaList.isEmpty()) {
             val textCardInk = if (useLightUiContrast) Color(0xFF1B1608) else Color.White
             val textCardSubInk = if (useLightUiContrast) Color(0xFF3F3323) else Color.White.copy(alpha = 0.90f)
@@ -308,30 +531,36 @@ fun MomentV2Slide(
                         )
                     }
 
-                    if (!moment.translation.isNullOrBlank()) {
-                        Surface(
-                            onClick = { showTranslation = !showTranslation },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (useLightUiContrast) funkyColors.surface.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.16f),
-                            border = if (useLightUiContrast) BorderStroke(1.dp, funkyColors.line) else null
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    AnimatedVisibility(
+                        visible = !isClearScreen && !moment.translation.isNullOrBlank(),
+                        enter = fadeIn(tween(180)),
+                        exit = fadeOut(tween(150))
+                    ) {
+                        if (!moment.translation.isNullOrBlank()) {
+                            Surface(
+                                onClick = { showTranslation = !showTranslation },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (useLightUiContrast) funkyColors.surface.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.16f),
+                                border = if (useLightUiContrast) BorderStroke(1.dp, funkyColors.line) else null
                             ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_globe),
-                                    contentDescription = null,
-                                    tint = funkyColors.mango,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = if (showTranslation) "Translation: ${moment.translation}" else "View author translation",
-                                    fontSize = 12.5.sp,
-                                    color = textCardInk,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_globe),
+                                        contentDescription = null,
+                                        tint = funkyColors.mango,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (showTranslation) "Translation: ${moment.translation}" else "View author translation",
+                                        fontSize = 12.5.sp,
+                                        color = textCardInk,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     }
@@ -348,128 +577,183 @@ fun MomentV2Slide(
                 } else {
                     media.url
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (media.type != "video" && onMediaImageClick != null) {
-                                Modifier.clickable {
-                                    val imageUrls = mediaList
-                                        .filter { it.type != "video" }
-                                        .map { it.url }
-                                    val clickedIdx = imageUrls.indexOf(media.url).coerceAtLeast(0)
-                                    if (imageUrls.isNotEmpty()) {
-                                        onMediaImageClick(imageUrls, clickedIdx)
+                val isMediaPageFocused = isActiveSlide && (subPagerState.currentPage == subIndex)
+                val shouldAutoPlayVideo = isMediaPageFocused && isLifecycleResumed && !isFeedPaused && !isUserPaused
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (media.type == "video") {
+                        MomentInlineVideoPlayer(
+                            videoUrl = media.url,
+                            thumbnailUrl = previewModel,
+                            contentDescription = moment.title ?: "Moment video",
+                            isSlideFocused = isMediaPageFocused,
+                            shouldPlay = shouldAutoPlayVideo,
+                            isMuted = isVideoMuted
+                        )
+
+                        AnimatedVisibility(
+                            visible = !isClearScreen && media.duration_sec != null,
+                            enter = fadeIn(tween(180)),
+                            exit = fadeOut(tween(150)),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .statusBarsPadding()
+                                .padding(top = 104.dp, start = 16.dp)
+                        ) {
+                            media.duration_sec?.let { dur ->
+                                val mins = dur / 60
+                                val secs = dur % 60
+                                val formattedDur = String.format(java.util.Locale.US, "%d:%02d", mins, secs)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.Black.copy(alpha = 0.55f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_video),
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = formattedDur,
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
                                     }
                                 }
-                            } else {
-                                Modifier
                             }
-                        )
-                ) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(previewModel)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = moment.title ?: "Moment media",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    if (media.type == "video") {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(68.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape)
-                                .clickable { onPlayVideo(media.url) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_play_filled),
-                                contentDescription = "Play video",
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
-                            )
                         }
 
-                        media.duration_sec?.let { dur ->
-                            val mins = dur / 60
-                            val secs = dur % 60
-                            val formattedDur = String.format(java.util.Locale.US, "%d:%02d", mins, secs)
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color.Black.copy(alpha = 0.55f),
+                        AnimatedVisibility(
+                            visible = !isClearScreen,
+                            enter = fadeIn(tween(180)),
+                            exit = fadeOut(tween(150)),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .padding(top = 98.dp, end = 10.dp)
+                        ) {
+                            IconButton(
+                                onClick = onToggleVideoMute,
                                 modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .statusBarsPadding()
-                                    .padding(top = 104.dp, start = 16.dp)
+                                    .size(48.dp)
+                                    .testTag("moment_video_mute_button")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        painter = painterResource(id = R.drawable.ic_video),
-                                        contentDescription = null,
+                                        painter = painterResource(
+                                            id = if (isVideoMuted) R.drawable.ic_mute else R.drawable.ic_volume
+                                        ),
+                                        contentDescription = if (isVideoMuted) "Unmute video" else "Mute video",
                                         tint = Color.White,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = formattedDur,
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                         }
+                    } else {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(previewModel)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = moment.title ?: "Moment media",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
             }
         }
 
-        // Top and Bottom gradient scrims for contrast (skipped when rendering a light-canvas text card in Light Mode)
-        if (!useLightUiContrast) {
+        // Brief centered Play / Pause indicator when user taps video in normal mode
+        AnimatedVisibility(
+            visible = isCurrentVideo && !isClearScreen && (showPlayPauseBadge || isUserPaused),
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
-                        )
-                    )
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(380.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.45f),
-                                Color.Black.copy(alpha = 0.9f)
-                            )
-                        )
-                    )
-            )
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(
+                        id = if (isUserPaused) R.drawable.ic_play_filled else R.drawable.ic_pause
+                    ),
+                    contentDescription = if (isUserPaused) "Paused" else "Playing",
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
         }
 
-        // Photo pagination pill & dots indicator (if multiple photos)
-        if (mediaList.size > 1) {
+        // 2. Top & Bottom gradient scrims (hidden in Clear Screen mode)
+        AnimatedVisibility(
+            visible = !isClearScreen && !useLightUiContrast,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                            )
+                        )
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(380.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.45f),
+                                    Color.Black.copy(alpha = 0.9f)
+                                )
+                            )
+                        )
+                )
+            }
+        }
+
+        // 3. Photo pagination pill & dots indicator (hidden in Clear Screen mode)
+        AnimatedVisibility(
+            visible = !isClearScreen && mediaList.size > 1,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 104.dp, start = 16.dp, end = 16.dp)
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(top = 104.dp, start = 16.dp, end = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -518,286 +802,282 @@ fun MomentV2Slide(
             }
         }
 
-        // Double tap animated heart burst
+        // 4. Right Action Bar: Like, Comment, Fix, Bookmark, Share (hidden in Clear Screen mode)
         AnimatedVisibility(
-            visible = showDoubleTapHeart,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center)
-        ) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_heart_filled),
-                contentDescription = null,
-                tint = Color(0xFFFF3366),
-                modifier = Modifier
-                    .size(92.dp)
-                    .scale(heartScale)
-            )
-        }
-
-        // Right Action Bar: Like, Comment, Fix, Bookmark, Share
-        Column(
+            visible = !isClearScreen,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = contentBottomPadding),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(end = 14.dp, bottom = contentBottomPadding)
         ) {
-            MomentActionIconButton(
-                iconRes = if (moment.liked_by_me) R.drawable.ic_heart_filled else R.drawable.ic_heart,
-                tint = if (moment.liked_by_me) Color(0xFFFF3366) else overlayInk,
-                countText = formatMomentCount(moment.likes_count),
-                contentDescription = if (moment.liked_by_me) "Unlike moment" else "Like moment",
-                containerColor = actionChipBg,
-                countColor = overlayInk,
-                onClick = onToggleLike
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                MomentActionIconButton(
+                    iconRes = if (moment.liked_by_me) R.drawable.ic_heart_filled else R.drawable.ic_heart,
+                    tint = if (moment.liked_by_me) Color(0xFFFF3366) else overlayInk,
+                    countText = formatMomentCount(moment.likes_count),
+                    contentDescription = if (moment.liked_by_me) "Unlike moment" else "Like moment",
+                    containerColor = actionChipBg,
+                    countColor = overlayInk,
+                    onClick = onToggleLike
+                )
 
-            MomentActionIconButton(
-                iconRes = R.drawable.ic_comment,
-                tint = overlayInk,
-                countText = formatMomentCount(moment.comments_count),
-                contentDescription = "Comments",
-                containerColor = actionChipBg,
-                countColor = overlayInk,
-                onClick = onOpenComments
-            )
+                MomentActionIconButton(
+                    iconRes = R.drawable.ic_comment,
+                    tint = overlayInk,
+                    countText = formatMomentCount(moment.comments_count),
+                    contentDescription = "Comments",
+                    containerColor = actionChipBg,
+                    countColor = overlayInk,
+                    onClick = onOpenComments
+                )
 
-            MomentActionIconButton(
-                iconRes = R.drawable.ic_fix,
-                tint = Color(0xFFFFB627),
-                countText = if (moment.corrections_count > 0) formatMomentCount(moment.corrections_count) else "Fix",
-                contentDescription = "Native corrections",
-                onClick = onOpenCorrections,
-                containerColor = if (useLightUiContrast) Color(0xFF2B2118) else Color(0xFF2B2118).copy(alpha = 0.72f),
-                countColor = overlayInk
-            )
+                MomentActionIconButton(
+                    iconRes = R.drawable.ic_fix,
+                    tint = Color(0xFFFFB627),
+                    countText = if (moment.corrections_count > 0) formatMomentCount(moment.corrections_count) else "Fix",
+                    contentDescription = "Native corrections",
+                    onClick = onOpenCorrections,
+                    containerColor = if (useLightUiContrast) Color(0xFF2B2118) else Color(0xFF2B2118).copy(alpha = 0.72f),
+                    countColor = overlayInk
+                )
 
-            MomentActionIconButton(
-                iconRes = if (isBookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark,
-                tint = if (isBookmarked) Color(0xFFFFB627) else overlayInk,
-                countText = "",
-                contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark moment",
-                containerColor = actionChipBg,
-                countColor = overlayInk,
-                onClick = onToggleBookmark
-            )
+                MomentActionIconButton(
+                    iconRes = if (isBookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark,
+                    tint = if (isBookmarked) Color(0xFFFFB627) else overlayInk,
+                    countText = "",
+                    contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark moment",
+                    containerColor = actionChipBg,
+                    countColor = overlayInk,
+                    onClick = onToggleBookmark
+                )
 
-            MomentActionIconButton(
-                iconRes = R.drawable.ic_share,
-                tint = overlayInk,
-                countText = "",
-                contentDescription = "Share moment",
-                containerColor = actionChipBg,
-                countColor = overlayInk,
-                onClick = onShare
-            )
+                MomentActionIconButton(
+                    iconRes = R.drawable.ic_share,
+                    tint = overlayInk,
+                    countText = "",
+                    contentDescription = "Share moment",
+                    containerColor = actionChipBg,
+                    countColor = overlayInk,
+                    onClick = onShare
+                )
+            }
         }
 
-        // Bottom Left Content Overlay: User info, Badges, Tags (plus Title/Caption/Translation on media posts only)
-        Column(
+        // 5. Bottom Left Content Overlay (hidden in Clear Screen mode)
+        AnimatedVisibility(
+            visible = !isClearScreen,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 84.dp, bottom = contentBottomPadding),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(start = 16.dp, end = 84.dp, bottom = contentBottomPadding)
         ) {
-            if (mediaList.isNotEmpty()) {
-                if (!moment.title.isNullOrBlank()) {
-                    Text(
-                        text = moment.title,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = overlayInk,
-                        lineHeight = 24.sp
-                    )
-                }
-
-                if (!moment.content.isNullOrBlank()) {
-                    Text(
-                        text = moment.content,
-                        fontSize = 13.5.sp,
-                        color = if (useLightUiContrast) funkyColors.ink.copy(alpha = 0.85f) else Color(0xFFF1F5F9),
-                        lineHeight = 19.sp,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                if (!moment.translation.isNullOrBlank()) {
-                    Surface(
-                        onClick = { showTranslation = !showTranslation },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (useLightUiContrast) funkyColors.soft else Color.White.copy(alpha = 0.16f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_globe),
-                                contentDescription = null,
-                                tint = funkyColors.mango,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = if (showTranslation) "Translation: ${moment.translation}" else "View author translation",
-                                fontSize = 12.sp,
-                                color = if (useLightUiContrast) funkyColors.ink else Color(0xFFE2E8F0),
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-
-            val authorName = moment.author.name?.takeIf { it.isNotBlank() }
-                ?: moment.author.username?.takeIf { it.isNotBlank() }
-                ?: "Learner"
-            val displayLocation = moment.location?.takeIf { it.isNotBlank() }
-                ?: moment.author.city?.takeIf { it.isNotBlank() }
-                ?: ""
-            val timeAgo = formatMomentTimestamp(moment.created_at)
-            val subLocationLine = listOfNotNull(
-                displayLocation.takeIf { it.isNotBlank() },
-                timeAgo.takeIf { it.isNotBlank() }
-            ).joinToString(" · ")
-            val flagCode = moment.author.country_code?.takeIf { it.isNotBlank() }
-                ?: LanguageData.getFlagCodeForLanguage(moment.language)
-
-            // User Profile Row: Avatar with overlapping bottom-right Flag, Name, Verified badge, Location/Time, Follow button
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .heightIn(min = 48.dp)
-                        .clickable(enabled = moment.author.id.isNotBlank()) {
-                            onAuthorClick(moment.author)
-                        }
-                        .testTag("moment_author_profile_trigger")
-                ) {
-                    com.example.ui.components.PresenceAvatar(
-                        avatarUrl = moment.author.avatar_url,
-                        size = 40.dp,
-                        userId = moment.author.id,
-                        countryCode = flagCode.takeIf { it.isNotBlank() },
-                        showFlagBadge = flagCode.isNotBlank(),
-                        enableFrameAnimation = true
-                    )
+                if (mediaList.isNotEmpty()) {
+                    if (!moment.title.isNullOrBlank()) {
+                        Text(
+                            text = moment.title,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = overlayInk,
+                            lineHeight = 24.sp
+                        )
+                    }
 
-                    Column(modifier = Modifier.weight(1f, fill = false)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            com.example.store.DecoratedUserName(
-                                userId = moment.author.id,
-                                name = authorName,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                defaultColor = overlayInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (moment.author.is_verified) {
-                                Spacer(modifier = Modifier.width(4.dp))
+                    if (!moment.content.isNullOrBlank()) {
+                        Text(
+                            text = moment.content,
+                            fontSize = 13.5.sp,
+                            color = if (useLightUiContrast) funkyColors.ink.copy(alpha = 0.85f) else Color(0xFFF1F5F9),
+                            lineHeight = 19.sp,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (!moment.translation.isNullOrBlank()) {
+                        Surface(
+                            onClick = { showTranslation = !showTranslation },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (useLightUiContrast) funkyColors.soft else Color.White.copy(alpha = 0.16f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Icon(
-                                    painter = painterResource(id = R.drawable.ic_verified),
-                                    contentDescription = "Verified",
-                                    tint = Color(0xFF38BDF8),
-                                    modifier = Modifier.size(15.dp)
+                                    painter = painterResource(id = R.drawable.ic_globe),
+                                    contentDescription = null,
+                                    tint = funkyColors.mango,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (showTranslation) "Translation: ${moment.translation}" else "View author translation",
+                                    fontSize = 12.sp,
+                                    color = if (useLightUiContrast) funkyColors.ink else Color(0xFFE2E8F0),
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
+                    }
+                }
 
-                        if (subLocationLine.isNotBlank()) {
-                            Text(
-                                text = subLocationLine,
-                                fontSize = 11.sp,
-                                color = overlaySubInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                val authorName = moment.author.name?.takeIf { it.isNotBlank() }
+                    ?: moment.author.username?.takeIf { it.isNotBlank() }
+                    ?: "Learner"
+                val displayLocation = moment.location?.takeIf { it.isNotBlank() }
+                    ?: moment.author.city?.takeIf { it.isNotBlank() }
+                    ?: ""
+                val timeAgo = formatMomentTimestamp(moment.created_at)
+                val subLocationLine = listOfNotNull(
+                    displayLocation.takeIf { it.isNotBlank() },
+                    timeAgo.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                val flagCode = moment.author.country_code?.takeIf { it.isNotBlank() }
+                    ?: LanguageData.getFlagCodeForLanguage(moment.language)
+
+                // User Profile Row: Avatar with overlapping bottom-right Flag, Name, Verified badge, Location/Time, Follow button
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .heightIn(min = 48.dp)
+                            .clickable(enabled = moment.author.id.isNotBlank()) {
+                                onAuthorClick(moment.author)
+                            }
+                            .testTag("moment_author_profile_trigger")
+                    ) {
+                        com.example.ui.components.PresenceAvatar(
+                            avatarUrl = moment.author.avatar_url,
+                            size = 40.dp,
+                            userId = moment.author.id,
+                            countryCode = flagCode.takeIf { it.isNotBlank() },
+                            showFlagBadge = flagCode.isNotBlank(),
+                            enableFrameAnimation = true
+                        )
+
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                com.example.store.DecoratedUserName(
+                                    userId = moment.author.id,
+                                    name = authorName,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    defaultColor = overlayInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (moment.author.is_verified) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_verified),
+                                        contentDescription = "Verified",
+                                        tint = Color(0xFF38BDF8),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+
+                            if (subLocationLine.isNotBlank()) {
+                                Text(
+                                    text = subLocationLine,
+                                    fontSize = 11.sp,
+                                    color = overlaySubInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
-                }
 
-                if (!moment.author.is_me) {
-                    OutlinedButton(
-                        onClick = onToggleFollow,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.2.dp, Color(0xFFFFB627)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (moment.author.following) Color(0xFFFFB627) else Color.Transparent
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                        modifier = Modifier.height(30.dp)
-                    ) {
-                        Text(
-                            text = if (moment.author.following) "Following" else "Follow",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (moment.author.following) Color(0xFF2B2118) else Color(0xFFFFB627)
-                        )
-                    }
-                }
-            }
-
-            // Language Badge & Topics row
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                item {
-                    val isNative = moment.author.is_native
-                    val cleanMomentLang = MomentsRepository.stripLanguageLevel(moment.language).ifBlank { "English" }
-                    val nativeLang = MomentsRepository.stripLanguageLevel(moment.author.native_languages.firstOrNull())
-                    val langBadgeText = when {
-                        isNative -> "Native"
-                        nativeLang.isNotBlank() -> "$nativeLang → $cleanMomentLang"
-                        else -> cleanMomentLang
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (useLightUiContrast) Color(0xFFFFECB3) else Color(0xFFFFB627).copy(alpha = 0.28f),
-                        border = BorderStroke(1.dp, if (useLightUiContrast) Color(0xFFD97706) else Color(0xFFFFB627).copy(alpha = 0.7f))
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    if (!moment.author.is_me) {
+                        OutlinedButton(
+                            onClick = onToggleFollow,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.2.dp, Color(0xFFFFB627)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (moment.author.following) Color(0xFFFFB627) else Color.Transparent
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            modifier = Modifier.height(30.dp)
                         ) {
-                            CircleFlag(
-                                countryCode = LanguageData.getFlagCodeForLanguage(cleanMomentLang),
-                                modifier = Modifier.size(13.dp)
-                            )
                             Text(
-                                text = langBadgeText,
-                                color = if (useLightUiContrast) Color(0xFF78350F) else Color(0xFFFFE082),
+                                text = if (moment.author.following) "Following" else "Follow",
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = if (moment.author.following) Color(0xFF2B2118) else Color(0xFFFFB627)
                             )
                         }
                     }
                 }
 
-                items(moment.topics) { slug ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (useLightUiContrast) funkyColors.surface.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.18f),
-                        border = if (useLightUiContrast) BorderStroke(1.dp, funkyColors.line) else null
-                    ) {
-                        Text(
-                            text = MomentsRepository.resolveTopicChipText(slug),
-                            color = if (useLightUiContrast) funkyColors.ink else Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
+                // Language Badge & Topics row
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item {
+                        val isNative = moment.author.is_native
+                        val cleanMomentLang = MomentsRepository.stripLanguageLevel(moment.language).ifBlank { "English" }
+                        val nativeLang = MomentsRepository.stripLanguageLevel(moment.author.native_languages.firstOrNull())
+                        val langBadgeText = when {
+                            isNative -> "Native"
+                            nativeLang.isNotBlank() -> "$nativeLang → $cleanMomentLang"
+                            else -> cleanMomentLang
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (useLightUiContrast) Color(0xFFFFECB3) else Color(0xFFFFB627).copy(alpha = 0.28f),
+                            border = BorderStroke(1.dp, if (useLightUiContrast) Color(0xFFD97706) else Color(0xFFFFB627).copy(alpha = 0.7f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            ) {
+                                CircleFlag(
+                                    countryCode = LanguageData.getFlagCodeForLanguage(cleanMomentLang),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = langBadgeText,
+                                    color = if (useLightUiContrast) Color(0xFF78350F) else Color(0xFFFFE082),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    items(moment.topics) { slug ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (useLightUiContrast) funkyColors.surface.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.18f),
+                            border = if (useLightUiContrast) BorderStroke(1.dp, funkyColors.line) else null
+                        ) {
+                            Text(
+                                text = MomentsRepository.resolveTopicChipText(slug),
+                                color = if (useLightUiContrast) funkyColors.ink else Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -2299,7 +2579,15 @@ fun MomentsV2FeedViewerDialog(
     onBookmarkToggled: (String, Boolean) -> Unit = { _, _ -> },
     onAuthorClick: (MomentAuthorDto) -> Unit = {}
 ) {
-    BackHandler { onDismiss() }
+    var isClearScreenMode by remember { mutableStateOf(false) }
+    var isVideoMuted by rememberSaveable { mutableStateOf(false) }
+    BackHandler {
+        if (isClearScreenMode) {
+            isClearScreenMode = false
+        } else {
+            onDismiss()
+        }
+    }
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -2429,10 +2717,17 @@ fun MomentsV2FeedViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(funkyColors.bg)
-                .navigationBarsPadding()
+                .background(if (isClearScreenMode) Color.Black else funkyColors.bg)
+                .then(if (isClearScreenMode) Modifier else Modifier.navigationBarsPadding())
                 .testTag("profile_moments_v2_viewer")
         ) {
+            val isViewerOverlayBlocking = showCommentsSheet ||
+                activeVideoUrl != null ||
+                previewImagesState != null ||
+                reportingMoment != null ||
+                showVaultGateDialog ||
+                showTopMenu
+
             VerticalPager(
                 state = pagerState,
                 key = { idx -> visibleMoments.getOrNull(idx)?.id ?: idx },
@@ -2445,6 +2740,12 @@ fun MomentsV2FeedViewerDialog(
                     moment = moment,
                     isBookmarked = isBookmarked,
                     contentBottomPadding = 24.dp,
+                    isActiveSlide = (pagerState.currentPage == pageIndex),
+                    isFeedPaused = isViewerOverlayBlocking,
+                    isClearScreen = isClearScreenMode,
+                    onToggleClearScreen = { isClearScreenMode = it },
+                    isVideoMuted = isVideoMuted,
+                    onToggleVideoMute = { isVideoMuted = !isVideoMuted },
                     onAuthorClick = onAuthorClick,
                     onOpenComments = {
                         activeMomentIdForComments = moment.id
@@ -2568,14 +2869,20 @@ fun MomentsV2FeedViewerDialog(
             }
 
             // Top Floating Navigation Row (Back + Post indicator + More menu)
-            Row(
+            AnimatedVisibility(
+                visible = !isClearScreenMode,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(160)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -2754,6 +3061,7 @@ fun MomentsV2FeedViewerDialog(
                         }
                     }
                 }
+            }
             }
         }
     }
