@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.BuildConfig
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -110,13 +111,26 @@ object CloudBackupApi {
     }
 
     private suspend fun requireBearerToken(context: Context): String {
-        runCatching { SupabaseSessionManager.ensureActiveSession(context) }
-        val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-            ?: SupabaseSessionManager.getAccessToken(context)
-                ?.takeIf { it.isNotBlank() && it != BuildConfig.SUPABASE_ANON_KEY }
-                ?.let { "Bearer $it" }
+        try {
+            SupabaseSessionManager.ensureActiveSession(context)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(TAG, "ensureActiveSession failed: ${t.javaClass.simpleName}")
+        }
+
+        SupabaseSessionManager.getAuthenticatedBearerToken(context)?.let { return it }
+
+        try {
+            SupabaseSessionManager.forceRefreshSession(context)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(TAG, "forceRefreshSession failed: ${t.javaClass.simpleName}")
+        }
+
+        return SupabaseSessionManager.getAuthenticatedBearerToken(context)
             ?: throw CloudBackupError.Unauthenticated()
-        return token
     }
 
     suspend fun requestUploadUrl(
@@ -371,6 +385,8 @@ object CloudBackupApi {
                 }
                 return parser(rawBody)
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: CloudBackupError) {
             throw e
         } catch (e: IOException) {

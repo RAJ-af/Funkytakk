@@ -123,10 +123,16 @@ fun ChatsTabContent(
     val unreadOverrides by ChatPreferencesManager.unreadOverrideChats.collectAsState()
 
     LaunchedEffect(Unit) {
-        SupportChatManager.init(context)
-        EncryptedChatRepository.init(context)
-        ChatPreferencesManager.init(context)
-        com.example.repository.GroupChatRepository.init(context)
+        try {
+            SupportChatManager.init(context)
+            EncryptedChatRepository.init(context)
+            ChatPreferencesManager.init(context)
+            com.example.repository.GroupChatRepository.init(context)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            android.util.Log.w("ChatsTabContent", "Init failed: ${t.javaClass.simpleName}")
+        }
     }
 
     // Merge real encrypted conversations from Room DB, all groups (joined/invited/requested), and active partner chats
@@ -223,7 +229,12 @@ fun ChatsTabContent(
     LaunchedEffect(mergedConversations) {
         val partnerUids = mergedConversations.filter { !it.isNativeLanguage.startsWith("Group") }.map { it.id }.filter { it.isNotBlank() }
         if (partnerUids.isNotEmpty()) {
-            com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, partnerUids)
+            try {
+                com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, partnerUids)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -567,10 +578,15 @@ fun ChatsTabContent(
                                     showOptionsMenu = false
                                     SupportChatManager.markSupportConversationRead(context)
                                     scope.launch {
-                                        dbConversations.forEach { conv ->
-                                            EncryptedChatRepository.markConversationRead(conv.otherUserId)
+                                        try {
+                                            dbConversations.forEach { conv ->
+                                                EncryptedChatRepository.markConversationRead(conv.otherUserId)
+                                            }
+                                            Toast.makeText(context, "All conversations marked as read", Toast.LENGTH_SHORT).show()
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {
                                         }
-                                        Toast.makeText(context, "All conversations marked as read", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             )
@@ -1486,8 +1502,13 @@ fun ChatsTabContent(
                                     onClick = {
                                         showClearAllConfirmDialog = false
                                         scope.launch {
-                                            EncryptedChatRepository.clearAllChatsLocally()
-                                            Toast.makeText(context, "All chat history cleared", Toast.LENGTH_SHORT).show()
+                                            try {
+                                                EncryptedChatRepository.clearAllChatsLocally()
+                                                Toast.makeText(context, "All chat history cleared", Toast.LENGTH_SHORT).show()
+                                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                throw ce
+                                            } catch (_: Throwable) {
+                                            }
                                         }
                                     },
                                     modifier = Modifier
@@ -1651,20 +1672,27 @@ private fun ModernUnlockPasswordCard() {
         }
         isLoading = true
         scope.launch {
-            val res = VaultSecurityManager.unlockWithPassword(context, password)
-            isLoading = false
-            res.onSuccess {
-                cooldownSeconds = 0
-                com.example.util.ChatBackupPreferencesManager.setCachedVaultPassword(context, password)
-                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-            }
-            res.onFailure { ex ->
-                if (ex is VaultCooldownException) {
-                    cooldownSeconds = ex.remainingSeconds
-                } else {
-                    cooldownSeconds = VaultSecurityManager.getRemainingCooldownSeconds(context)
+            try {
+                val res = VaultSecurityManager.unlockWithPassword(context, password)
+                isLoading = false
+                res.onSuccess {
+                    cooldownSeconds = 0
+                    com.example.util.ChatBackupPreferencesManager.setCachedVaultPassword(context, password)
+                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                 }
-                errorMessage = ex.message ?: "Incorrect password. Please try again."
+                res.onFailure { ex ->
+                    if (ex is VaultCooldownException) {
+                        cooldownSeconds = ex.remainingSeconds
+                    } else {
+                        cooldownSeconds = VaultSecurityManager.getRemainingCooldownSeconds(context)
+                    }
+                    errorMessage = ex.message ?: "Incorrect password. Please try again."
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                isLoading = false
+                errorMessage = "Could not unlock vault. Please try again."
             }
         }
     }
@@ -2259,26 +2287,33 @@ private fun ModernSetupPasswordCard() {
                     }
                     isLoading = true
                     scope.launch {
-                        val setupResult = VaultSecurityManager.setupVaultWithPassword(context, password)
-                        setupResult.onSuccess {
-                            if (enableBiometrics && canAuthenticateBiometric && activity != null) {
-                                val cryptoResult = VaultSecurityManager.createBiometricEncryptCryptoObject()
-                                cryptoResult.onSuccess { cryptoObject ->
-                                    promptBiometricSetup(activity, cryptoObject) {
+                        try {
+                            val setupResult = VaultSecurityManager.setupVaultWithPassword(context, password)
+                            setupResult.onSuccess {
+                                if (enableBiometrics && canAuthenticateBiometric && activity != null) {
+                                    val cryptoResult = VaultSecurityManager.createBiometricEncryptCryptoObject()
+                                    cryptoResult.onSuccess { cryptoObject ->
+                                        promptBiometricSetup(activity, cryptoObject) {
+                                            isLoading = false
+                                            Toast.makeText(context, "Chat lock active! Chats unlocked.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }.onFailure {
                                         isLoading = false
                                         Toast.makeText(context, "Chat lock active! Chats unlocked.", Toast.LENGTH_SHORT).show()
                                     }
-                                }.onFailure {
+                                } else {
                                     isLoading = false
                                     Toast.makeText(context, "Chat lock active! Chats unlocked.", Toast.LENGTH_SHORT).show()
                                 }
-                            } else {
+                            }.onFailure { ex ->
                                 isLoading = false
-                                Toast.makeText(context, "Chat lock active! Chats unlocked.", Toast.LENGTH_SHORT).show()
+                                errorMessage = ex.message ?: "Failed to set up chat password"
                             }
-                        }.onFailure { ex ->
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
                             isLoading = false
-                            errorMessage = ex.message ?: "Failed to set up chat password"
+                            errorMessage = "Failed to set up chat password"
                         }
                     }
                 },

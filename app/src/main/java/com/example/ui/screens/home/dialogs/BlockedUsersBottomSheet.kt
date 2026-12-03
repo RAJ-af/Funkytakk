@@ -39,7 +39,12 @@ fun BlockedUsersBottomSheet(
     var unblockingUserId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        BlockRepository.refreshBlockedUsers(context)
+        try {
+            BlockRepository.refreshBlockedUsers(context)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        }
     }
 
     ModalBottomSheet(

@@ -266,7 +266,13 @@ fun UserProfileFeedScreen(
 
     LaunchedEffect(userId, blockedUserIds) {
         if (!isSelfProfile && userId.isNotBlank()) {
-            isBlockedWithPair = isBlockedLocally || BlockRepository.isBlockedWith(context, userId)
+            isBlockedWithPair = isBlockedLocally || try {
+                BlockRepository.isBlockedWith(context, userId)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                false
+            }
         } else {
             isBlockedWithPair = false
         }
@@ -277,7 +283,12 @@ fun UserProfileFeedScreen(
     // -------------------------------------------------------------------------
     LaunchedEffect(userId) {
         if (userId.isBlank()) return@LaunchedEffect
-        com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, listOf(userId))
+        try {
+            com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, listOf(userId))
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        }
 
         val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
             ?: SupabaseSessionManager.getBearerToken(context)
@@ -342,11 +353,15 @@ fun UserProfileFeedScreen(
                         if (!p.bio.isNullOrBlank()) currentBio = p.bio
                     }
                 }
-            } catch (e: Exception) {
-                Log.e("UserProfileFeed", "Error fetching direct profile for cover and city", e)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e("UserProfileFeed", "Error fetching direct profile for cover and city", t)
             }
-        } catch (e: Exception) {
-            Log.e("UserProfileFeed", "Error loading profile data", e)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.e("UserProfileFeed", "Error loading profile data", t)
         }
 
         // Fetch badges for this user
@@ -354,8 +369,10 @@ fun UserProfileFeedScreen(
             val badges = com.example.BadgeManager.getBadgesForUser(userId)
             userBadges.clear()
             userBadges.addAll(badges)
-        } catch (e: Exception) {
-            Log.e("UserProfileFeed", "Error loading user badges", e)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.e("UserProfileFeed", "Error loading user badges", t)
         }
 
         val selfUid = SupabaseSessionManager.getUserId(context)
@@ -397,8 +414,10 @@ fun UserProfileFeedScreen(
                         ?: followingCountResp.body()?.size ?: 0
                 }
             }
-        } catch (e: Exception) {
-            Log.e("UserProfileFeed", "Error loading stats counts", e)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.e("UserProfileFeed", "Error loading stats counts", t)
         }
 
         // C. Check initial follow status
@@ -415,8 +434,10 @@ fun UserProfileFeedScreen(
                 if (followResp.isSuccessful) {
                     isFollowing = !followResp.body().isNullOrEmpty()
                 }
-            } catch (e: Exception) {
-                Log.e("UserProfileFeed", "Error checking follow status", e)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e("UserProfileFeed", "Error checking follow status", t)
             }
         }
 
@@ -429,8 +450,10 @@ fun UserProfileFeedScreen(
             val fetchedGifts = GiftManager.fetchGiftsReceived(context, userId)
             giftsReceived.clear()
             giftsReceived.addAll(fetchedGifts)
-        } catch (e: Exception) {
-            Log.e("UserProfileFeed", "Error fetching gifts received", e)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.e("UserProfileFeed", "Error fetching gifts received", t)
         } finally {
             isGiftsLoading = false
         }
@@ -652,20 +675,35 @@ fun UserProfileFeedScreen(
                         .fillMaxWidth()
                         .height(headerBoxHeight)
                 ) {
-                    // Sunset / City Cover Image
+                    // Sunset / City Cover Image with smooth gradient blend into bg
                     val displayCover = currentCoverUrl.ifBlank { "https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?w=800" }
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(displayCover)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = "Cover Image",
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(coverHeight)
                             .align(Alignment.TopStart)
-                    )
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(displayCover)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "Cover Image",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(88.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, funkyColors.bg)
+                                    )
+                                )
+                        )
+                    }
 
                     // Circular Avatar with Frame & Bottom-End Photo-Anchored Flag
                     Box(
@@ -689,11 +727,11 @@ fun UserProfileFeedScreen(
                         )
                     }
 
-                    // Floating Round Buttons Row (Back, Share, Menu)
+                    // Floating Frosted Round Buttons Row (Back, Share, Menu)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = contentMargin, vertical = 10.dp)
+                            .padding(horizontal = contentMargin, vertical = 12.dp)
                             .align(Alignment.TopCenter),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -701,9 +739,11 @@ fun UserProfileFeedScreen(
                         // Floating Round Back Button (Top Left)
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .shadow(elevation = 2.dp, shape = CircleShape)
-                                .background(funkyColors.surface, CircleShape)
+                                .size(44.dp)
+                                .shadow(elevation = 6.dp, shape = CircleShape)
+                                .clip(CircleShape)
+                                .background(funkyColors.surface.copy(alpha = 0.88f), CircleShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                                 .clickable { onBack() },
                             contentAlignment = Alignment.Center
                         ) {
@@ -718,9 +758,11 @@ fun UserProfileFeedScreen(
                             // Share Button
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .shadow(elevation = 2.dp, shape = CircleShape)
-                                    .background(funkyColors.surface, CircleShape)
+                                    .size(44.dp)
+                                    .shadow(elevation = 6.dp, shape = CircleShape)
+                                    .clip(CircleShape)
+                                    .background(funkyColors.surface.copy(alpha = 0.88f), CircleShape)
+                                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                                     .clickable {
                                         Toast.makeText(context, "Shared profile link", Toast.LENGTH_SHORT).show()
                                     },
@@ -732,9 +774,11 @@ fun UserProfileFeedScreen(
                             // Three Dots Menu Button
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .shadow(elevation = 2.dp, shape = CircleShape)
-                                    .background(funkyColors.surface, CircleShape)
+                                    .size(44.dp)
+                                    .shadow(elevation = 6.dp, shape = CircleShape)
+                                    .clip(CircleShape)
+                                    .background(funkyColors.surface.copy(alpha = 0.88f), CircleShape)
+                                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                                     .clickable {
                                         showMoreOptionsMenu = true
                                     },
@@ -814,12 +858,18 @@ fun UserProfileFeedScreen(
                                                 showMoreOptionsMenu = false
                                                 if (isBlockedLocally) {
                                                     coroutineScope.launch {
-                                                        val res = BlockRepository.unblockUser(context, userId)
-                                                        res.onSuccess {
-                                                            isBlockedWithPair = false
-                                                            Toast.makeText(context, "$currentProfileName unblocked", Toast.LENGTH_SHORT).show()
-                                                        }.onFailure { err ->
-                                                            Toast.makeText(context, err.message ?: "Could not unblock user.", Toast.LENGTH_SHORT).show()
+                                                        try {
+                                                            val res = BlockRepository.unblockUser(context, userId)
+                                                            res.onSuccess {
+                                                                isBlockedWithPair = false
+                                                                Toast.makeText(context, "$currentProfileName unblocked", Toast.LENGTH_SHORT).show()
+                                                            }.onFailure { err ->
+                                                                Toast.makeText(context, err.message ?: "Could not unblock user.", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                            throw ce
+                                                        } catch (_: Throwable) {
+                                                            Toast.makeText(context, "Could not unblock user.", Toast.LENGTH_SHORT).show()
                                                         }
                                                     }
                                                 } else {
@@ -1049,45 +1099,53 @@ fun UserProfileFeedScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     // ---------------------------------------------------------
-                    // 3. STATS ROW (Posts | Followers | Following - Real DB Counts)
+                    // 3. ELEVATED STATS CARD (Posts | Followers | Following)
                     // ---------------------------------------------------------
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        color = funkyColors.surface,
+                        border = BorderStroke(1.dp, funkyColors.line),
+                        shadowElevation = 3.dp
                     ) {
-                        StatItemExact(count = formatStatsCount(postsCount), label = "Posts", modifier = Modifier.weight(1f))
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .width(1.dp)
-                                .height(28.dp)
-                                .background(funkyColors.line)
-                        )
-                        StatItemExact(
-                            count = formatStatsCount(followersCount),
-                            label = "Followers",
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                activeFollowerUserId = userId
-                                activeFollowersMode = true
-                            }
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(28.dp)
-                                .background(funkyColors.line)
-                        )
-                        StatItemExact(
-                            count = formatStatsCount(followingCount),
-                            label = "Following",
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                activeFollowerUserId = userId
-                                activeFollowersMode = false
-                            }
-                        )
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatItemExact(count = formatStatsCount(postsCount), label = "Posts", modifier = Modifier.weight(1f))
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(28.dp)
+                                    .background(funkyColors.line)
+                            )
+                            StatItemExact(
+                                count = formatStatsCount(followersCount),
+                                label = "Followers",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    activeFollowerUserId = userId
+                                    activeFollowersMode = true
+                                }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(28.dp)
+                                    .background(funkyColors.line)
+                            )
+                            StatItemExact(
+                                count = formatStatsCount(followingCount),
+                                label = "Following",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    activeFollowerUserId = userId
+                                    activeFollowersMode = false
+                                }
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -1122,12 +1180,18 @@ fun UserProfileFeedScreen(
                                         OutlinedButton(
                                             onClick = {
                                                 coroutineScope.launch {
-                                                    val res = BlockRepository.unblockUser(context, userId)
-                                                    res.onSuccess {
-                                                        isBlockedWithPair = false
-                                                        Toast.makeText(context, "$currentProfileName unblocked", Toast.LENGTH_SHORT).show()
-                                                    }.onFailure { err ->
-                                                        Toast.makeText(context, err.message ?: "Could not unblock user.", Toast.LENGTH_SHORT).show()
+                                                    try {
+                                                        val res = BlockRepository.unblockUser(context, userId)
+                                                        res.onSuccess {
+                                                            isBlockedWithPair = false
+                                                            Toast.makeText(context, "$currentProfileName unblocked", Toast.LENGTH_SHORT).show()
+                                                        }.onFailure { err ->
+                                                            Toast.makeText(context, err.message ?: "Could not unblock user.", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                        throw ce
+                                                    } catch (_: Throwable) {
+                                                        Toast.makeText(context, "Could not unblock user.", Toast.LENGTH_SHORT).show()
                                                     }
                                                 }
                                             },
@@ -1149,12 +1213,16 @@ fun UserProfileFeedScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                // Yellow Filled Button: Say Hi
+                                // Glossy Mango Gradient Button: Say Hi
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp)
-                                        .background(funkyColors.mango, RoundedCornerShape(100.dp))
+                                        .height(48.dp)
+                                        .shadow(4.dp, RoundedCornerShape(100.dp))
+                                        .clip(RoundedCornerShape(100.dp))
+                                        .background(
+                                            Brush.horizontalGradient(listOf(Color(0xFFFFD54F), funkyColors.mango))
+                                        )
                                         .clickable { showWaveDialog = true },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1686,8 +1754,8 @@ fun UserProfileFeedScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 2.dp, vertical = 1.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             for (i in 0 until 3) {
                                 if (i < rowPosts.size) {
@@ -1696,7 +1764,7 @@ fun UserProfileFeedScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(12.dp))
                                             .clickable { activeFullPost = post }
                                     ) {
                                         if (post.type == PostType.IMAGE && post.imageUrl != null) {
@@ -1976,9 +2044,14 @@ fun UserProfileFeedScreen(
                 onDismiss = { showSendGiftSheet = false },
                 onGiftSent = { remainingBalance ->
                     coroutineScope.launch {
-                        val updated = GiftManager.fetchGiftsReceived(context, userId)
-                        giftsReceived.clear()
-                        giftsReceived.addAll(updated)
+                        try {
+                            val updated = GiftManager.fetchGiftsReceived(context, userId)
+                            giftsReceived.clear()
+                            giftsReceived.addAll(updated)
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                        }
                     }
                 }
             )
@@ -2044,16 +2117,24 @@ fun UserProfileFeedScreen(
                 onConfirm = {
                     isBlockingUser = true
                     coroutineScope.launch {
-                        val res = BlockRepository.blockUser(context, userId)
-                        isBlockingUser = false
-                        showBlockConfirmDialog = false
-                        res.onSuccess {
-                            isFollowing = false
-                            isBlockedWithPair = true
-                            Toast.makeText(context, "$currentProfileName blocked", Toast.LENGTH_SHORT).show()
-                            onBack()
-                        }.onFailure { err ->
-                            Toast.makeText(context, err.message ?: "Could not block user.", Toast.LENGTH_SHORT).show()
+                        try {
+                            val res = BlockRepository.blockUser(context, userId)
+                            isBlockingUser = false
+                            showBlockConfirmDialog = false
+                            res.onSuccess {
+                                isFollowing = false
+                                isBlockedWithPair = true
+                                Toast.makeText(context, "$currentProfileName blocked", Toast.LENGTH_SHORT).show()
+                                onBack()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Could not block user.", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            isBlockingUser = false
+                            showBlockConfirmDialog = false
+                            Toast.makeText(context, "Could not block user.", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -2159,8 +2240,10 @@ fun ProfileCardContainer(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(funkyColors.surface, RoundedCornerShape(20.dp))
-            .border(1.dp, funkyColors.line, RoundedCornerShape(20.dp))
+            .shadow(3.dp, RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(22.dp))
+            .background(funkyColors.surface, RoundedCornerShape(22.dp))
+            .border(1.dp, funkyColors.line, RoundedCornerShape(22.dp))
             .padding(16.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -2170,9 +2253,12 @@ fun ProfileCardContainer(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(3.5.dp)
-                        .height(14.dp)
-                        .background(funkyColors.mango, RoundedCornerShape(2.dp))
+                        .width(4.dp)
+                        .height(15.dp)
+                        .background(
+                            Brush.verticalGradient(listOf(Color(0xFFFFD54F), funkyColors.mango)),
+                            RoundedCornerShape(2.dp)
+                        )
                 )
                 Text(
                     text = title,
@@ -2203,21 +2289,23 @@ fun StatItemExact(
     val funkyColors = com.example.ui.theme.LocalFunkyColors.current
     Column(
         modifier = modifier
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+            .clip(RoundedCornerShape(14.dp))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = count,
-            fontSize = 17.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.Black,
             color = funkyColors.ink
         )
-        Spacer(modifier = Modifier.height(1.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
             fontSize = 11.5.sp,
             color = funkyColors.mute,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.SemiBold
         )
     }
 }

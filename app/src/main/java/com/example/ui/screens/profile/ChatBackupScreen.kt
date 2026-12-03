@@ -1,6 +1,7 @@
 package com.example.ui.screens.profile
 
 import android.app.Activity
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -114,6 +115,7 @@ import com.example.util.StorageQuotaExceededException
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.Scope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -217,13 +219,20 @@ fun ChatBackupScreen(
             return@LaunchedEffect
         }
         isRefreshingStatus = true
-        val status = CloudBackupEngine.refreshStatus(context)
-        if (status != null) {
-            cloudUsedBytes = status.usedBytes
-            cloudQuotaBytes = status.quotaBytes
-            cloudLastBackupTimestamp = ChatBackupPreferencesManager.getCloudLastBackupTimestamp(context)
+        try {
+            val status = CloudBackupEngine.refreshStatus(context)
+            if (status != null) {
+                cloudUsedBytes = status.usedBytes
+                cloudQuotaBytes = status.quotaBytes
+                cloudLastBackupTimestamp = ChatBackupPreferencesManager.getCloudLastBackupTimestamp(context)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w("ChatBackupScreen", "Status refresh failed: ${t.javaClass.simpleName}")
+        } finally {
+            isRefreshingStatus = false
         }
-        isRefreshingStatus = false
     }
 
     fun refreshLocalCloudStats() {
@@ -272,6 +281,8 @@ fun ChatBackupScreen(
                 } else {
                     Toast.makeText(context, "Backup cancelled.", Toast.LENGTH_SHORT).show()
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: CloudBackupError.BackupDisabled) {
                 ChatBackupScheduler.cancelBackup(context)
                 userErrorMessage = "Cloud backup is currently unavailable."
@@ -281,8 +292,18 @@ fun ChatBackupScreen(
             } catch (_: CloudBackupError.StorageFull) {
                 ChatBackupPreferencesManager.setCloudBannerState(context, ChatBackupPreferencesManager.BANNER_STORAGE_FULL)
                 cloudBannerState = ChatBackupPreferencesManager.BANNER_STORAGE_FULL
-            } catch (e: Exception) {
-                val msg = e.message.orEmpty()
+            } catch (e: CloudBackupError.Unauthenticated) {
+                Log.w("ChatBackupScreen", "Cloud backup unauthenticated http=${e.httpCode}")
+                userErrorMessage = mapCloudBackupInitError(e)
+            } catch (e: CloudBackupError.ServiceUnavailable) {
+                Log.w("ChatBackupScreen", "Cloud backup service unavailable code=${e.code} http=${e.httpCode}")
+                userErrorMessage = mapCloudBackupInitError(e)
+            } catch (e: CloudBackupError.RateLimited) {
+                Log.w("ChatBackupScreen", "Cloud backup rate limited http=${e.httpCode}")
+                userErrorMessage = mapCloudBackupInitError(e)
+            } catch (t: Throwable) {
+                val msg = t.message.orEmpty()
+                Log.w("ChatBackupScreen", "Cloud backup failed err=${t.javaClass.simpleName}")
                 if (msg.contains("password", ignoreCase = true) || msg.contains("header", ignoreCase = true) || msg.contains("master key", ignoreCase = true)) {
                     passwordDialogProvider = BackupProvider.CLOUD_B2
                 } else {
@@ -309,9 +330,18 @@ fun ChatBackupScreen(
                 try {
                     CloudBackupEngine.initializeCloudBackupHeader(context, cachedPw)
                     triggerCloudBackupNow()
-                } catch (_: Exception) {
-                    pendingActionAfterPasswordSetup = { triggerCloudBackupNow() }
-                    passwordDialogProvider = BackupProvider.CLOUD_B2
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    val codeInfo = (t as? CloudBackupError)?.let { " code=${it.code} http=${it.httpCode}" }.orEmpty()
+                    Log.w("ChatBackupScreen", "Auto-init cloud header failed err=${t.javaClass.simpleName}$codeInfo")
+                    val msg = t.message.orEmpty()
+                    if (t is javax.crypto.AEADBadTagException || msg.contains("password", ignoreCase = true)) {
+                        pendingActionAfterPasswordSetup = { triggerCloudBackupNow() }
+                        passwordDialogProvider = BackupProvider.CLOUD_B2
+                    } else {
+                        userErrorMessage = mapCloudBackupInitError(t)
+                    }
                 }
             }
             return
@@ -390,12 +420,19 @@ fun ChatBackupScreen(
             return
         }
         coroutineScope.launch {
-            val hasHeader = DriveBackupEngine.hasBackupHeaderOnDrive(context, email)
-            if (!hasHeader) {
-                pendingActionAfterPasswordSetup = { triggerDriveBackupNow() }
-                passwordDialogProvider = BackupProvider.GOOGLE_DRIVE
-            } else {
-                triggerDriveBackupNow()
+            try {
+                val hasHeader = DriveBackupEngine.hasBackupHeaderOnDrive(context, email)
+                if (!hasHeader) {
+                    pendingActionAfterPasswordSetup = { triggerDriveBackupNow() }
+                    passwordDialogProvider = BackupProvider.GOOGLE_DRIVE
+                } else {
+                    triggerDriveBackupNow()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("ChatBackupScreen", "Drive header check failed: ${t.javaClass.simpleName}")
+                userErrorMessage = mapCloudBackupInitError(t)
             }
         }
     }
@@ -415,10 +452,16 @@ fun ChatBackupScreen(
                     Toast.makeText(context, "Connected: $emailStr", Toast.LENGTH_SHORT).show()
 
                     coroutineScope.launch {
-                        val hasLocalBk = BackupCrypto.loadMasterKeyFromKeystore(context) != null
-                        val hasHeader = DriveBackupEngine.hasBackupHeaderOnDrive(context, emailStr)
-                        if (!hasLocalBk || !hasHeader) {
-                            passwordDialogProvider = BackupProvider.GOOGLE_DRIVE
+                        try {
+                            val hasLocalBk = BackupCrypto.loadMasterKeyFromKeystore(context) != null
+                            val hasHeader = DriveBackupEngine.hasBackupHeaderOnDrive(context, emailStr)
+                            if (!hasLocalBk || !hasHeader) {
+                                passwordDialogProvider = BackupProvider.GOOGLE_DRIVE
+                            }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            Log.w("ChatBackupScreen", "Post-signin Drive header check failed: ${t.javaClass.simpleName}")
                         }
                     }
                 }
@@ -1228,7 +1271,14 @@ fun ChatBackupScreen(
                                 val cachedPw = ChatBackupPreferencesManager.getCachedVaultPassword(context)
                                 if (!cachedPw.isNullOrBlank()) {
                                     coroutineScope.launch {
-                                        runCatching { CloudBackupEngine.initializeCloudBackupHeader(context, cachedPw) }
+                                        try {
+                                            CloudBackupEngine.initializeCloudBackupHeader(context, cachedPw)
+                                        } catch (ce: CancellationException) {
+                                            throw ce
+                                        } catch (t: Throwable) {
+                                            Log.w("ChatBackupScreen", "Auto backup toggle init failed: ${t.javaClass.simpleName}")
+                                            userErrorMessage = mapCloudBackupInitError(t)
+                                        }
                                     }
                                 } else {
                                     passwordDialogProvider = BackupProvider.CLOUD_B2
@@ -1501,13 +1551,12 @@ fun ChatBackupScreen(
                             coroutineScope.launch {
                                 isVerifying = true
                                 dialogError = null
-                                val unlockResult = VaultSecurityManager.unlockWithPassword(context, enteredPassword)
-                                if (unlockResult.isFailure) {
-                                    isVerifying = false
-                                    dialogError = "Wrong password"
-                                    return@launch
-                                }
                                 try {
+                                    val unlockResult = VaultSecurityManager.unlockWithPassword(context, enteredPassword)
+                                    if (unlockResult.isFailure) {
+                                        dialogError = "Wrong password"
+                                        return@launch
+                                    }
                                     if (setupProvider == BackupProvider.CLOUD_B2) {
                                         CloudBackupEngine.initializeCloudBackupHeader(context, enteredPassword)
                                         ChatBackupPreferencesManager.setShownCloudPasswordWarning(context, true)
@@ -1524,13 +1573,12 @@ fun ChatBackupScreen(
                                     userErrorMessage = null
                                     pendingActionAfterPasswordSetup?.invoke()
                                     pendingActionAfterPasswordSetup = null
-                                } catch (e: Exception) {
-                                    val msg = e.message.orEmpty()
-                                    dialogError = if (msg.contains("password", ignoreCase = true)) {
-                                        "Wrong password"
-                                    } else {
-                                        "Could not initialize backup. Please check your internet connection."
-                                    }
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (t: Throwable) {
+                                    val errDetail = (t as? CloudBackupError)?.let { " code=${it.code} http=${it.httpCode}" }.orEmpty()
+                                    Log.w("ChatBackupScreen", "Backup protect init failed err=${t.javaClass.simpleName}$errDetail")
+                                    dialogError = mapCloudBackupInitError(t)
                                 } finally {
                                     isVerifying = false
                                 }
@@ -1699,15 +1747,15 @@ fun ChatBackupScreen(
                     }
                 },
                 confirmButton = {
-                    val canSubmit = newPassword.length >= 8 &&
+                    val canSubmit = newPassword.length >= 4 &&
                         newPassword == confirmPassword &&
                         understandChecked &&
                         !isSubmitting
 
                     Button(
                         onClick = {
-                            if (newPassword.length < 8) {
-                                dialogError = "Password must be at least 8 characters."
+                            if (newPassword.length < 4) {
+                                dialogError = "Password must be at least 4 characters."
                                 return@Button
                             }
                             if (newPassword != confirmPassword) {
@@ -1725,7 +1773,9 @@ fun ChatBackupScreen(
                                 try {
                                     val setupResult = VaultSecurityManager.setupVaultWithPassword(context, newPassword)
                                     if (setupResult.isFailure) {
-                                        dialogError = "Could not create backup password. Please try again."
+                                        val setupErr = setupResult.exceptionOrNull()
+                                        dialogError = setupErr?.let { mapCloudBackupInitError(it) }
+                                            ?: "Could not create backup password. Please try again."
                                         return@launch
                                     }
                                     if (setupProvider == BackupProvider.CLOUD_B2) {
@@ -1744,8 +1794,12 @@ fun ChatBackupScreen(
                                     userErrorMessage = null
                                     pendingActionAfterPasswordSetup?.invoke()
                                     pendingActionAfterPasswordSetup = null
-                                } catch (_: Exception) {
-                                    dialogError = "Could not set up backup. Please check your internet connection."
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (t: Throwable) {
+                                    val errDetail = (t as? CloudBackupError)?.let { " code=${it.code} http=${it.httpCode}" }.orEmpty()
+                                    Log.w("ChatBackupScreen", "Create backup password failed err=${t.javaClass.simpleName}$errDetail")
+                                    dialogError = mapCloudBackupInitError(t)
                                 } finally {
                                     isSubmitting = false
                                 }
@@ -1848,8 +1902,8 @@ fun ChatBackupScreen(
                             dialogError = "Both fields are required."
                             return@Button
                         }
-                        if (newPasswordInput.length < 8) {
-                            dialogError = "New password must be at least 8 characters."
+                        if (newPasswordInput.length < 4) {
+                            dialogError = "New password must be at least 4 characters."
                             return@Button
                         }
 
@@ -1872,8 +1926,12 @@ fun ChatBackupScreen(
                                 }
                                 Toast.makeText(context, "Backup password updated!", Toast.LENGTH_SHORT).show()
                                 showChangePasswordDialogFor = null
-                            } catch (e: Exception) {
-                                dialogError = "Could not update password: ${e.message}"
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                val errDetail = (t as? CloudBackupError)?.let { " code=${it.code} http=${it.httpCode}" }.orEmpty()
+                                Log.w("ChatBackupScreen", "Change backup password failed err=${t.javaClass.simpleName}$errDetail")
+                                dialogError = mapCloudBackupInitError(t)
                             } finally {
                                 isSubmitting = false
                             }
@@ -1925,8 +1983,10 @@ fun ChatBackupScreen(
                                 driveLastBackupSizeBytes = 0L
                                 Toast.makeText(context, "Backup deleted from Google Drive.", Toast.LENGTH_SHORT).show()
                                 showDeleteDriveConfirmDialog = false
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Failed to delete backup: ${e.message}", Toast.LENGTH_LONG).show()
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                Toast.makeText(context, "Failed to delete backup: ${t.message ?: "Please try again"}", Toast.LENGTH_LONG).show()
                             } finally {
                                 isDeleting = false
                             }
@@ -2210,21 +2270,69 @@ private fun formatSizeShort(bytes: Long): String {
     }
 }
 
-private fun calculatePasswordStrength(password: String): Pair<String, Color> {
-    if (password.length < 8) {
-        return Pair("Too short (min 8 chars)", Color(0xFFDC2626))
+internal fun calculatePasswordStrength(password: String): Pair<String, Color> {
+    if (password.length < 4) {
+        return Pair("Too short (min 4 chars)", Color(0xFFDC2626))
     }
     var score = 0
     if (password.any { it.isUpperCase() }) score++
     if (password.any { it.isLowerCase() }) score++
     if (password.any { it.isDigit() }) score++
     if (password.any { !it.isLetterOrDigit() }) score++
+    if (password.length >= 8) score++
     if (password.length >= 12) score++
 
     return when {
         score <= 2 -> Pair("Weak", Color(0xFFEF4444))
-        score == 3 -> Pair("Fair", Color(0xFFF59E0B))
-        score == 4 -> Pair("Good", Color(0xFF3B82F6))
+        score <= 4 -> Pair("Fair", Color(0xFFF59E0B))
+        score == 5 -> Pair("Good", Color(0xFF3B82F6))
         else -> Pair("Strong", Color(0xFF10B981))
+    }
+}
+
+internal fun mapCloudBackupInitError(t: Throwable): String {
+    val msg = t.message.orEmpty()
+    if (msg.contains("another FunkyTalk account", ignoreCase = true)) {
+        return "This backup belongs to another FunkyTalk account."
+    }
+    if (t is javax.crypto.AEADBadTagException ||
+        msg.contains("wrong password", ignoreCase = true) ||
+        (msg.contains("password", ignoreCase = true) && !msg.contains("at least", ignoreCase = true))
+    ) {
+        return if (msg.contains("at least 4", ignoreCase = true)) {
+            "Password must be at least 4 characters."
+        } else {
+            "Wrong password"
+        }
+    }
+    if (msg.contains("at least 4", ignoreCase = true)) {
+        return "Password must be at least 4 characters."
+    }
+    return when (t) {
+        is CloudBackupError.Unauthenticated -> "Session expired. Please sign in again."
+        is CloudBackupError.BackupDisabled -> "Cloud Backup is currently unavailable."
+        is CloudBackupError.ServiceUnavailable -> {
+            if (t.code == CloudBackupError.CODE_B2_NOT_CONFIGURED) {
+                "Cloud Backup storage is not configured on the server yet."
+            } else {
+                "Cloud Backup server is temporarily unavailable. Please try again."
+            }
+        }
+        is CloudBackupError.RateLimited -> "Too many requests. Please wait a moment and try again."
+        is CloudBackupError.QuotaExceeded,
+        is CloudBackupError.StorageFull -> "Your cloud storage is full."
+        is CloudBackupError.FileTooLarge -> "Backup file exceeds the maximum allowed size."
+        is CloudBackupError.InvalidRequest -> "Invalid backup request (${t.code}). Please try again."
+        is CloudBackupError.NetworkError,
+        is IOException -> "Network error while contacting Cloud Backup. Please check your connection and try again."
+        is CloudBackupError.Unknown -> "Could not initialize Cloud Backup${t.httpCode?.let { " (HTTP $it)" } ?: ""}. Please try again."
+        is IllegalStateException -> {
+            if (msg.contains("authenticated", ignoreCase = true) || msg.contains("sign in", ignoreCase = true)) {
+                "Session expired. Please sign in again."
+            } else {
+                "Could not initialize backup. Please try again."
+            }
+        }
+        else -> "Could not initialize backup. Please try again."
     }
 }

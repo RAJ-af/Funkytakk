@@ -15,8 +15,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -39,6 +41,7 @@ private data class GreetingConfig(
     val subtitle: String,
     val accentColor: Color,
     val containerBg: Color,
+    val sheenBg: Color,
     val borderColor: Color,
     val timeOfDay: TimeOfDay
 )
@@ -60,7 +63,8 @@ fun HomeGreetingCard(
                 subtitle = "Start your day with a fun conversation",
                 accentColor = if (isDark) funkyColors.mango else Color(0xFFF59E0B),
                 containerBg = if (isDark) funkyColors.surface else Color(0xFFFFFBEB),
-                borderColor = if (isDark) funkyColors.line else Color(0xFFFDE68A).copy(alpha = 0.7f),
+                sheenBg = if (isDark) Color(0xFF2B2212) else Color(0xFFFEF3C7),
+                borderColor = if (isDark) funkyColors.line else Color(0xFFFDE68A).copy(alpha = 0.8f),
                 timeOfDay = TimeOfDay.MORNING
             )
             hour in 12..16 -> GreetingConfig(
@@ -68,7 +72,8 @@ fun HomeGreetingCard(
                 subtitle = "Take a break and practice with friends",
                 accentColor = if (isDark) funkyColors.mango else Color(0xFFD97706),
                 containerBg = if (isDark) funkyColors.surface else Color(0xFFFFFDF5),
-                borderColor = if (isDark) funkyColors.line else Color(0xFFFCD34D).copy(alpha = 0.6f),
+                sheenBg = if (isDark) Color(0xFF292114) else Color(0xFFFEF9C3),
+                borderColor = if (isDark) funkyColors.line else Color(0xFFFCD34D).copy(alpha = 0.7f),
                 timeOfDay = TimeOfDay.AFTERNOON
             )
             hour in 17..20 -> GreetingConfig(
@@ -76,7 +81,8 @@ fun HomeGreetingCard(
                 subtitle = "Unwind and connect in lively voice circles",
                 accentColor = if (isDark) Color(0xFFFB923C) else Color(0xFFEA580C),
                 containerBg = if (isDark) funkyColors.surface else Color(0xFFFFF7ED),
-                borderColor = if (isDark) funkyColors.line else Color(0xFFFED7AA).copy(alpha = 0.7f),
+                sheenBg = if (isDark) Color(0xFF2C1D14) else Color(0xFFFFEDD5),
+                borderColor = if (isDark) funkyColors.line else Color(0xFFFED7AA).copy(alpha = 0.8f),
                 timeOfDay = TimeOfDay.EVENING
             )
             else -> GreetingConfig(
@@ -84,7 +90,8 @@ fun HomeGreetingCard(
                 subtitle = "Night owls are practicing speaking right now",
                 accentColor = if (isDark) Color(0xFFA5B4FC) else Color(0xFF6366F1),
                 containerBg = if (isDark) funkyColors.surface else Color(0xFFF6F6FD),
-                borderColor = if (isDark) funkyColors.line else Color(0xFFE0E7FF).copy(alpha = 0.8f),
+                sheenBg = if (isDark) Color(0xFF1D2136) else Color(0xFFE0E7FF),
+                borderColor = if (isDark) funkyColors.line else Color(0xFFC7D2FE).copy(alpha = 0.8f),
                 timeOfDay = TimeOfDay.NIGHT
             )
         }
@@ -103,23 +110,29 @@ fun HomeGreetingCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 6.dp),
-        colors = CardDefaults.cardColors(containerColor = config.containerBg),
+            .padding(horizontal = 18.dp, vertical = 6.dp)
+            .shadow(3.dp, RoundedCornerShape(24.dp)),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, config.borderColor)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(config.sheenBg.copy(alpha = 0.6f), config.containerBg)
+                    )
+                )
+                .padding(horizontal = 18.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Minimalist Time-of-day Icon Container
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(config.accentColor.copy(alpha = 0.14f)),
+                    .background(config.accentColor.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.size(28.dp)) {
@@ -229,13 +242,13 @@ fun HomeGreetingCard(
                 ) {
                     Text(
                         text = finalGreeting,
-                        fontSize = 19.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = funkyColors.ink
                     )
                     Text(
                         text = ", $displayGreetName",
-                        fontSize = 19.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = config.accentColor,
                         maxLines = 1,
@@ -248,8 +261,8 @@ fun HomeGreetingCard(
 
                 Text(
                     text = config.subtitle,
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     fontWeight = FontWeight.Medium,
                     color = funkyColors.mute
                 )
@@ -261,7 +274,7 @@ fun HomeGreetingCard(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(config.accentColor.copy(alpha = 0.12f)),
+                    .background(config.accentColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 FunkySendIcon(

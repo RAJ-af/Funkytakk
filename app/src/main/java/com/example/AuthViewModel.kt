@@ -2603,7 +2603,7 @@ class AuthViewModel : ViewModel() {
     }
 
     private fun logoutDueToSessionMismatch(context: Context, uid: String) {
-        viewModelScope.launch(Dispatchers.Main) {
+        viewModelScope.launch(safeMainExceptionHandler) {
             logout(context)
             Toast.makeText(context, "Security Alert: Signed out because your account was logged in from another device/browser.", Toast.LENGTH_LONG).show()
         }

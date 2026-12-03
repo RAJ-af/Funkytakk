@@ -238,7 +238,14 @@ fun rememberSafeLottieCompositionFromJson(
     var composition by remember(cacheKey, rawJson) { mutableStateOf<LottieComposition?>(null) }
 
     LaunchedEffect(cacheKey, rawJson) {
-        composition = LottieJsonSanitizer.loadAndValidateFromJson(rawJson, cacheKey)
+        try {
+            composition = LottieJsonSanitizer.loadAndValidateFromJson(rawJson, cacheKey)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w("SafeLottie", "SafeLottie JSON load error for $cacheKey: ${t.javaClass.simpleName}")
+            composition = null
+        }
     }
 
     return composition
@@ -252,10 +259,20 @@ fun rememberSafeLottieCompositionFromUrl(
     var composition by remember(url) { mutableStateOf<LottieComposition?>(null) }
 
     LaunchedEffect(url) {
-        val loaded = LottieJsonSanitizer.loadAndValidateFromUrl(url)
-        composition = loaded
-        if (loaded == null && url.isNotBlank()) {
-            onFailure()
+        try {
+            val loaded = LottieJsonSanitizer.loadAndValidateFromUrl(url)
+            composition = loaded
+            if (loaded == null && url.isNotBlank()) {
+                onFailure()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w("SafeLottie", "SafeLottie URL load error for $url: ${t.javaClass.simpleName}")
+            composition = null
+            if (url.isNotBlank()) {
+                onFailure()
+            }
         }
     }
 

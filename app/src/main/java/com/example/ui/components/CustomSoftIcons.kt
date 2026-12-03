@@ -2920,6 +2920,64 @@ fun SoftWheelSparkleArtwork(
 }
 
 @Composable
+fun SoftWheelHeartArtwork(
+    modifier: Modifier = Modifier,
+    size: Dp = 32.dp,
+    accentColor: Color = Color(0xFFFB7185)
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val heart = Path().apply {
+            moveTo(w * 0.50f, h * 0.86f)
+            cubicTo(w * 0.16f, h * 0.64f, w * 0.10f, h * 0.42f, w * 0.18f, h * 0.28f)
+            cubicTo(w * 0.25f, h * 0.16f, w * 0.42f, h * 0.18f, w * 0.50f, h * 0.31f)
+            cubicTo(w * 0.58f, h * 0.18f, w * 0.75f, h * 0.16f, w * 0.82f, h * 0.28f)
+            cubicTo(w * 0.90f, h * 0.42f, w * 0.84f, h * 0.64f, w * 0.50f, h * 0.86f)
+            close()
+        }
+        drawPath(
+            path = heart,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFFFFE4E6), accentColor, accentColor.copy(alpha = 0.82f))
+            )
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.60f),
+            radius = w * 0.08f,
+            center = Offset(w * 0.33f, h * 0.34f)
+        )
+    }
+}
+
+@Composable
+fun SoftWheelBoltArtwork(
+    modifier: Modifier = Modifier,
+    size: Dp = 32.dp,
+    accentColor: Color = Color(0xFFFACC15)
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val bolt = Path().apply {
+            moveTo(w * 0.58f, h * 0.10f)
+            lineTo(w * 0.24f, h * 0.54f)
+            lineTo(w * 0.48f, h * 0.54f)
+            lineTo(w * 0.40f, h * 0.90f)
+            lineTo(w * 0.76f, h * 0.44f)
+            lineTo(w * 0.52f, h * 0.44f)
+            close()
+        }
+        drawPath(
+            path = bolt,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFFFFFBEB), accentColor, Color(0xFFEA580C))
+            )
+        )
+    }
+}
+
+@Composable
 fun SoftScreenShareIcon(
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,

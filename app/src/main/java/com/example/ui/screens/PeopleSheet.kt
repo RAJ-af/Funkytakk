@@ -3,16 +3,21 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -21,7 +26,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.example.ui.components.CircleFlag
 
 @Composable
 fun PeopleBottomSheetContent(
@@ -59,93 +63,137 @@ fun PeopleBottomSheetContent(
     val speakingCount = 1 + visibleSpeakerSeats.size
     val listeningCount = visibleListeners.size
 
-    var selectedUserForAction by androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateOf<ModerationTargetUser?>(null)
+    var selectedUserForAction by remember {
+        mutableStateOf<ModerationTargetUser?>(null)
     }
+
+    val cardBg = if (isDark) Color(0xFF0F172A).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.88f)
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.95f)
+    val titleColor = if (isDark) Color.White else Color(0xFF0F172A)
+    val mutedColor = if (isDark) Color.White.copy(alpha = 0.62f) else Color(0xFF64748B)
+    val accentColor = if (isDark) currentTheme.themeColor else ChillGoldIcon
 
     Box(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.85f)
+                .fillMaxHeight(0.86f)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(currentTheme.startColor, currentTheme.endColor)
                     )
                 )
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 20.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            // Header Row: Total People / Close Button
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Frosted Glass Header Card
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 16.dp),
+                    .shadow(6.dp, RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(cardBg)
+                    .border(1.dp, cardBorder, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
-                            .background(if (isDark) currentTheme.themeColor else ChillGoldIcon, CircleShape),
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = if (isDark) {
+                                        listOf(currentTheme.themeColor, ChillPurpleAccent)
+                                    } else {
+                                        listOf(Color(0xFFFFD54F), ChillGoldIcon)
+                                    }
+                                )
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        CustomPeopleGroupIcon(tint = if (isDark) Color.White else Color.Black, modifier = Modifier.size(24.dp))
+                        CustomPeopleGroupIcon(
+                            tint = if (isDark) Color.White else Color(0xFF1E1B18),
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
                     Column {
                         Text(
-                            text = "$totalCount People",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDark) Color.White else Color.Black
+                            text = "$totalCount Online",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = titleColor
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "$speakingCount Speaking",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isDark) Color.White.copy(alpha = 0.6f) else Color.Gray
-                            )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .padding(horizontal = 6.dp)
-                                    .size(4.dp)
-                                    .background(if (isDark) currentTheme.themeColor else ChillGoldIcon, CircleShape)
-                            )
-                            Text(
-                                text = "$listeningCount Listening",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isDark) Color.White.copy(alpha = 0.6f) else Color.Gray
-                            )
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(accentColor.copy(alpha = 0.16f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "$speakingCount Speaking",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF1F5F9)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "$listeningCount Listening",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = mutedColor
+                                )
+                            }
                         }
                     }
                 }
-                
+
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .background(if (isDark) Color.White.copy(alpha = 0.15f) else Color(0xFFF3F4F6), CircleShape)
+                        .minimumInteractiveComponentSize()
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFF1F5F9))
+                        .border(1.dp, cardBorder, CircleShape)
                         .clickable { onDismiss() },
                     contentAlignment = Alignment.Center
                 ) {
-                    CustomCloseIcon(tint = if (isDark) Color.White else Color.Black, modifier = Modifier.size(16.dp))
+                    CustomCloseIcon(tint = titleColor, modifier = Modifier.size(15.dp))
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
+            // Speaker Requests (Host Only)
             if (isCurrentUserHost && pendingSpeakerRequests.isNotEmpty()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    modifier = Modifier.padding(bottom = 10.dp)
                 ) {
                     CustomRaisedHandIcon(
-                        tint = if (isDark) currentTheme.themeColor else ChillGoldIcon,
+                        tint = accentColor,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -153,28 +201,29 @@ fun PeopleBottomSheetContent(
                         text = "Speaker Requests (${pendingSpeakerRequests.size})",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isDark) Color.White.copy(alpha = 0.85f) else Color(0xFF1E293B)
+                        color = titleColor
                     )
                 }
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 20.dp),
+                        .padding(bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     pendingSpeakerRequests.forEach { req ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .shadow(3.dp, RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(18.dp))
                                 .background(
-                                    if (isDark) Color(0xFF1E293B).copy(alpha = 0.85f) else Color(0xFFFFFBEB),
-                                    RoundedCornerShape(16.dp)
+                                    if (isDark) Color(0xFF1E293B).copy(alpha = 0.88f) else Color(0xFFFFFBEB)
                                 )
                                 .border(
                                     width = 1.dp,
-                                    color = if (isDark) Color.White.copy(alpha = 0.1f) else Color(0xFFFDE68A),
-                                    shape = RoundedCornerShape(16.dp)
+                                    color = if (isDark) ChillGoldIcon.copy(alpha = 0.35f) else Color(0xFFFDE68A),
+                                    shape = RoundedCornerShape(18.dp)
                                 )
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -189,7 +238,8 @@ fun PeopleBottomSheetContent(
                                     contentDescription = req.requesterName,
                                     modifier = Modifier
                                         .size(42.dp)
-                                        .clip(CircleShape),
+                                        .clip(CircleShape)
+                                        .border(1.5.dp, ChillGoldIcon.copy(alpha = 0.6f), CircleShape),
                                     contentScale = ContentScale.Crop
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -198,27 +248,25 @@ fun PeopleBottomSheetContent(
                                         text = req.requesterName,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isDark) Color.White else Color(0xFF0F172A),
+                                        color = titleColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "Wants to speak",
+                                        text = "Wants to join mic",
                                         fontSize = 11.sp,
-                                        color = if (isDark) Color.White.copy(alpha = 0.5f) else Color(0xFF64748B)
+                                        color = mutedColor
                                     )
                                 }
                             }
 
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                // Decline Button
                                 Box(
                                     modifier = Modifier
-                                        .background(
-                                            if (isDark) Color.White.copy(alpha = 0.1f) else Color(0xFFF1F5F9),
-                                            RoundedCornerShape(10.dp)
-                                        )
+                                        .defaultMinSize(minHeight = 38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isDark) Color.White.copy(alpha = 0.1f) else Color(0xFFF1F5F9))
                                         .clickable { onRespondToSpeakerRequest(req.id, false) }
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center
@@ -227,16 +275,22 @@ fun PeopleBottomSheetContent(
                                         text = "Decline",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isDark) Color.White.copy(alpha = 0.8f) else Color(0xFF475569)
+                                        color = if (isDark) Color.White.copy(alpha = 0.85f) else Color(0xFF475569)
                                     )
                                 }
 
-                                // Accept Button
                                 Box(
                                     modifier = Modifier
+                                        .defaultMinSize(minHeight = 38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
                                         .background(
-                                            if (isDark) currentTheme.themeColor else ChillGoldIcon,
-                                            RoundedCornerShape(10.dp)
+                                            Brush.linearGradient(
+                                                colors = if (isDark) {
+                                                    listOf(currentTheme.themeColor, ChillPurpleAccent)
+                                                } else {
+                                                    listOf(Color(0xFFFFD54F), ChillGoldIcon)
+                                                }
+                                            )
                                         )
                                         .clickable { onRespondToSpeakerRequest(req.id, true) }
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -246,7 +300,7 @@ fun PeopleBottomSheetContent(
                                         text = "Accept",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.Black
+                                        color = if (isDark) Color.White else Color(0xFF1E1B18)
                                     )
                                 }
                             }
@@ -258,23 +312,26 @@ fun PeopleBottomSheetContent(
             // Speaking Now Section Title
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(bottom = 16.dp)
+                modifier = Modifier.padding(bottom = 12.dp)
             ) {
-                CustomMicIcon(tint = if (isDark) currentTheme.themeColor else ChillGoldIcon, modifier = Modifier.size(16.dp))
+                CustomMicIcon(tint = accentColor, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Speaking Now",
+                    text = "Speaking Now ($speakingCount)",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isDark) Color.White.copy(alpha = 0.5f) else Color.Gray
+                    color = mutedColor
                 )
             }
 
-            // Host & Speakers Row
+            // Host & Speakers Horizontal Frosted Stage Cards
             val allSpeakers = listOf(hostSeat) + visibleSpeakerSeats
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 22.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 allSpeakers.forEach { sp ->
                     PeopleSheetSpeakerItem(
@@ -307,7 +364,19 @@ fun PeopleBottomSheetContent(
                                     )
                                 )
                             } else {
-                                onUserClick(PrivateChatItem(sp.userId.ifBlank { sp.name.hashCode().toString() }, sp.name, sp.imageUrl, sp.flagCode, "", "Now", 0, true, false))
+                                onUserClick(
+                                    PrivateChatItem(
+                                        sp.userId.ifBlank { sp.name.hashCode().toString() },
+                                        sp.name,
+                                        sp.imageUrl,
+                                        sp.flagCode,
+                                        "",
+                                        "Now",
+                                        0,
+                                        true,
+                                        false
+                                    )
+                                )
                             }
                         }
                     )
@@ -317,15 +386,15 @@ fun PeopleBottomSheetContent(
             // Listening Section Title
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(vertical = 12.dp)
+                modifier = Modifier.padding(vertical = 8.dp)
             ) {
-                CustomHeadphoneIcon(tint = if (isDark) currentTheme.themeColor else ChillGoldIcon, modifier = Modifier.size(16.dp))
+                CustomHeadphoneIcon(tint = accentColor, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Listening ($listeningCount)",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isDark) Color.White.copy(alpha = 0.5f) else Color.Gray
+                    color = mutedColor
                 )
             }
 
@@ -333,19 +402,25 @@ fun PeopleBottomSheetContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 24.dp),
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(cardBg)
+                        .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
+                        .padding(vertical = 24.dp, horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "No listeners in the room yet. Invite friends!",
                         fontSize = 13.sp,
-                        color = if (isDark) Color.White.copy(alpha = 0.5f) else Color.Gray
+                        fontWeight = FontWeight.Medium,
+                        color = mutedColor
                     )
                 }
             } else if (isCurrentUserHost) {
                 val areSeatsFull = visibleSpeakerSeats.size >= 4
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     visibleListeners.forEach { (triple, targetUserId) ->
@@ -353,8 +428,9 @@ fun PeopleBottomSheetContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (isDark) Color.White.copy(alpha = 0.05f) else Color.White)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
                                 .clickable {
                                     if (targetUserId.isNotBlank() && targetUserId != currentUserId) {
                                         selectedUserForAction = ModerationTargetUser(
@@ -366,11 +442,14 @@ fun PeopleBottomSheetContent(
                                         )
                                     }
                                 }
-                                .padding(12.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 com.example.ui.components.PresenceAvatar(
                                     avatarUrl = imageUrl,
                                     size = 44.dp,
@@ -386,24 +465,30 @@ fun PeopleBottomSheetContent(
                                         name = name,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
-                                        defaultColor = if (isDark) Color.White else Color(0xFF0F172A),
+                                        defaultColor = titleColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Text(
                                         text = "Listener",
                                         fontSize = 11.sp,
-                                        color = if (isDark) Color.White.copy(alpha = 0.5f) else Color.Gray
+                                        color = mutedColor
                                     )
                                 }
                             }
 
                             if (targetUserId.isNotBlank() && targetUserId != currentUserId) {
-                                androidx.compose.material3.Button(
+                                Button(
                                     onClick = { onInviteToSpeakerSeat(targetUserId) },
                                     enabled = !areSeatsFull,
-                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                        containerColor = if (areSeatsFull) (if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFE2E8F0)) else (if (isDark) currentTheme.themeColor else ChillGoldIcon),
-                                        disabledContainerColor = if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFE2E8F0)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (areSeatsFull) {
+                                            if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE2E8F0)
+                                        } else {
+                                            accentColor
+                                        },
+                                        disabledContainerColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFE2E8F0)
                                     ),
                                     shape = RoundedCornerShape(100.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
@@ -412,7 +497,7 @@ fun PeopleBottomSheetContent(
                                         text = if (areSeatsFull) "Seats full" else "Invite to seat",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (areSeatsFull) Color.Gray else Color.Black
+                                        color = if (areSeatsFull) Color.Gray else (if (isDark) Color.White else Color(0xFF1E1B18))
                                     )
                                 }
                             }
@@ -423,8 +508,10 @@ fun PeopleBottomSheetContent(
                 val listenerRows = visibleListeners.chunked(4)
                 listenerRows.forEach { rowItems ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         rowItems.forEach { (triple, targetUserId) ->
                             val (name, imageUrl, flagCode) = triple
@@ -474,19 +561,26 @@ fun PeopleBottomSheetContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            // Large prominent "Invite Friend" CTA Button matching the image perfectly
+            // Prominent Glossy "Invite Friend" CTA Button
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(54.dp)
+                    .shadow(6.dp, RoundedCornerShape(27.dp))
+                    .clip(RoundedCornerShape(27.dp))
                     .background(
-                        if (isDark) currentTheme.themeColor else ChillGoldIcon,
-                        RoundedCornerShape(28.dp)
+                        Brush.horizontalGradient(
+                            colors = if (isDark) {
+                                listOf(currentTheme.themeColor, ChillPurpleAccent)
+                            } else {
+                                listOf(Color(0xFFFFD54F), ChillGoldIcon)
+                            }
+                        )
                     )
                     .clickable { onInviteClick() }
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = 20.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Row(
@@ -495,25 +589,31 @@ fun PeopleBottomSheetContent(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CustomPersonAddIcon(tint = if (isDark) Color.White else Color.Black, modifier = Modifier.size(24.dp))
+                        CustomPersonAddIcon(
+                            tint = if (isDark) Color.White else Color(0xFF1E1B18),
+                            modifier = Modifier.size(22.dp)
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
                             text = "Invite Friend",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isDark) Color.White else Color.Black
+                            color = if (isDark) Color.White else Color(0xFF1E1B18)
                         )
                     }
-                    
+
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .background(if (isDark) Color.Black.copy(alpha = 0.2f) else Color.White, CircleShape),
+                            .size(30.dp)
+                            .background(
+                                if (isDark) Color.Black.copy(alpha = 0.24f) else Color.White,
+                                CircleShape
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "+",
-                            fontSize = 20.sp,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (isDark) Color.White else ChillGoldIcon,
                             modifier = Modifier.offset(y = (-1).dp)
@@ -521,8 +621,8 @@ fun PeopleBottomSheetContent(
                     }
                 }
             }
-            
-            Spacer(modifier = Modifier.height(36.dp))
+
+            Spacer(modifier = Modifier.height(28.dp))
         }
 
         // Moderation Action Overlay Sheet
@@ -594,21 +694,32 @@ fun ModerationActionDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(if (isDark) Color(0xFF1E1F2E) else Color.White)
-                .padding(24.dp),
+                .shadow(16.dp, RoundedCornerShape(26.dp))
+                .clip(RoundedCornerShape(26.dp))
+                .background(if (isDark) Color(0xFF141824) else Color.White)
+                .border(
+                    1.dp,
+                    if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFE2E8F0),
+                    RoundedCornerShape(26.dp)
+                )
+                .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Target User Avatar & Info
             Box(
-                modifier = Modifier.size(72.dp),
+                modifier = Modifier
+                    .size(76.dp)
+                    .clip(CircleShape)
+                    .border(2.dp, ChillGoldIcon.copy(alpha = 0.7f), CircleShape)
+                    .padding(3.dp),
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
                     model = target.imageUrl,
                     contentDescription = target.name,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(72.dp).clip(CircleShape)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -616,38 +727,46 @@ fun ModerationActionDialog(
                 text = target.name,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (isDark) Color.White else Color.Black
+                color = if (isDark) Color.White else Color(0xFF0F172A)
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Role: ${target.role.replaceFirstChar { it.uppercase() }}",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (isDark) Color.White.copy(alpha = 0.6f) else Color.Gray
-            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF1F5F9))
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = target.role.replaceFirstChar { it.uppercase() },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF475569)
+                )
+            }
 
-            Spacer(modifier = Modifier.height(20.dp))
-            
-            // Actions List
-            // 1. Send Direct Message
+            Spacer(modifier = Modifier.height(18.dp))
+
             ModerationActionButton(
                 label = "Send Message",
                 iconText = "💬",
-                containerColor = if (isDark) Color(0xFF2A2B3D) else Color(0xFFF3F4F6),
-                textColor = if (isDark) Color.White else Color.Black,
+                containerColor = if (isDark) Color(0xFF1E293B) else Color(0xFFF8FAFC),
+                textColor = if (isDark) Color.White else Color(0xFF0F172A),
                 onClick = onMessage
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Speaker seat invite/demote options
             if (target.role == "listener") {
                 val areSeatsFull = speakerSeatsCount >= 4
                 ModerationActionButton(
                     label = if (areSeatsFull) "All seats are full (4/4)" else "Invite to Speaker Seat",
                     iconText = "🎙️",
-                    containerColor = if (areSeatsFull) (if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFE2E8F0)) else (if (isDark) Color(0xFF16382B) else Color(0xFFD1FAE5)),
-                    textColor = if (areSeatsFull) Color.Gray else Color(0xFF059669),
+                    containerColor = if (areSeatsFull) {
+                        if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFE2E8F0)
+                    } else {
+                        if (isDark) Color(0xFF143326) else Color(0xFFD1FAE5)
+                    },
+                    textColor = if (areSeatsFull) Color.Gray else Color(0xFF10B981),
                     enabled = !areSeatsFull,
                     onClick = onInviteToSeat
                 )
@@ -656,42 +775,36 @@ fun ModerationActionDialog(
                 ModerationActionButton(
                     label = "Move to Listeners",
                     iconText = "🎧",
-                    containerColor = if (isDark) Color(0xFF332A1E) else Color(0xFFFEF3C7),
-                    textColor = Color(0xFFD97706),
+                    containerColor = if (isDark) Color(0xFF332614) else Color(0xFFFEF3C7),
+                    textColor = Color(0xFFF59E0B),
                     onClick = onMoveToListeners
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            // Mute Microphone for Speaker
-            if (target.role == "speaker") {
                 ModerationActionButton(
                     label = "Mute Microphone",
                     iconText = "🔇",
-                    containerColor = if (isDark) Color(0xFF332A1E) else Color(0xFFFEF3C7),
-                    textColor = Color(0xFFD97706),
+                    containerColor = if (isDark) Color(0xFF332614) else Color(0xFFFEF3C7),
+                    textColor = Color(0xFFF59E0B),
                     onClick = onMute
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // Kick from Room
             ModerationActionButton(
                 label = "Kick from Room",
                 iconText = "🚪",
-                containerColor = if (isDark) Color(0xFF3A1F1F) else Color(0xFFFEE2E2),
-                textColor = Color(0xFFDC2626),
+                containerColor = if (isDark) Color(0xFF3A1D1D) else Color(0xFFFEE2E2),
+                textColor = Color(0xFFEF4444),
                 onClick = onKick
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Ban User
             ModerationActionButton(
                 label = "Ban User",
                 iconText = "🚫",
                 containerColor = if (isDark) Color(0xFF451A1A) else Color(0xFFFFE4E6),
-                textColor = Color(0xFFB91C1C),
+                textColor = Color(0xFFDC2626),
                 onClick = onBan
             )
 
@@ -701,24 +814,28 @@ fun ModerationActionDialog(
                     label = "Block User",
                     iconText = "⛔",
                     containerColor = if (isDark) Color(0xFF451A1A) else Color(0xFFFEE2E2),
-                    textColor = Color(0xFFDC2626),
+                    textColor = Color(0xFFEF4444),
                     onClick = onBlockUser
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Cancel Button
-            Text(
-                text = "Cancel",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isDark) Color.White.copy(alpha = 0.7f) else Color.Gray,
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .defaultMinSize(minWidth = 88.dp, minHeight = 42.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable { onDismiss() }
-                    .padding(horizontal = 24.dp, vertical = 8.dp)
-            )
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Cancel",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isDark) Color.White.copy(alpha = 0.72f) else Color(0xFF64748B)
+                )
+            }
         }
     }
 }
@@ -766,35 +883,52 @@ fun PeopleSheetSpeakerItem(
     userId: String? = null,
     onClick: () -> Unit = {}
 ) {
+    val cardBg = if (isDarkMode) Color(0xFF0F172A).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.88f)
+    val cardBorder = when {
+        isHost -> ChillGoldIcon.copy(alpha = 0.5f)
+        isDarkMode -> Color.White.copy(alpha = 0.14f)
+        else -> Color.White.copy(alpha = 0.95f)
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(96.dp)
+            .width(104.dp)
+            .shadow(4.dp, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(cardBg)
+            .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
             .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 12.dp)
     ) {
         com.example.ui.components.PresenceAvatar(
             avatarUrl = imageUrl,
-            size = 80.dp,
+            size = 64.dp,
             isSpeaking = false,
             isOnline = true,
             countryCode = mapFlagEmojiToCode(flagEmoji),
             userId = userId,
             enableFrameAnimation = true
         )
-        
-        Spacer(modifier = Modifier.height(10.dp))
+
+        Spacer(modifier = Modifier.height(8.dp))
         com.example.store.DecoratedUserName(
             userId = userId,
             name = name,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            defaultColor = if (isDarkMode) Color.White else Color.Black
+            defaultColor = if (isDarkMode) Color.White else Color(0xFF0F172A),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(5.dp))
         Box(
             modifier = Modifier
-                .background(if (isDarkMode) Color.White.copy(alpha = 0.12f) else badgeColor, RoundedCornerShape(6.dp))
-                .padding(horizontal = 10.dp, vertical = 2.dp)
+                .background(
+                    if (isDarkMode) Color.White.copy(alpha = 0.12f) else badgeColor,
+                    RoundedCornerShape(8.dp)
+                )
+                .padding(horizontal = 9.dp, vertical = 2.dp)
         ) {
             Text(
                 text = badgeText,
@@ -803,7 +937,7 @@ fun PeopleSheetSpeakerItem(
                 color = if (isHost) {
                     if (isDarkMode) ChillGoldIcon else Color(0xFFC2410C)
                 } else {
-                    if (isDarkMode) Color.White.copy(alpha = 0.7f) else Color.Gray
+                    if (isDarkMode) Color.White.copy(alpha = 0.78f) else Color(0xFF475569)
                 }
             )
         }
@@ -820,28 +954,36 @@ fun PeopleSheetListenerItem(
     userId: String? = null,
     onClick: () -> Unit = {}
 ) {
+    val tileBg = if (isDarkMode) Color(0xFF0F172A).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.72f)
+    val tileBorder = if (isDarkMode) Color.White.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.9f)
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(tileBg)
+            .border(0.8.dp, tileBorder, RoundedCornerShape(16.dp))
             .clickable { onClick() }
+            .padding(horizontal = 4.dp, vertical = 10.dp)
     ) {
         com.example.ui.components.PresenceAvatar(
             avatarUrl = imageUrl,
-            size = 64.dp,
+            size = 54.dp,
             isSpeaking = false,
             isOnline = true,
             countryCode = mapFlagEmojiToCode(flagEmoji),
             userId = userId,
             enableFrameAnimation = false
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         com.example.store.DecoratedUserName(
             userId = userId,
             name = name,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            defaultColor = if (isDarkMode) Color.White else Color.Black
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            defaultColor = if (isDarkMode) Color.White else Color(0xFF0F172A),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -889,4 +1031,3 @@ fun CustomPersonAddIcon(tint: Color, modifier: Modifier = Modifier) {
         drawLine(color = tint, start = androidx.compose.ui.geometry.Offset(w * 0.85f, h * 0.35f), end = androidx.compose.ui.geometry.Offset(w * 0.85f, h * 0.55f), strokeWidth = w * 0.08f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
     }
 }
-

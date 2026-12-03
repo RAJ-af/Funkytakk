@@ -227,9 +227,6 @@ fun HomeScreen(
     }
 
     val currentUserId = currentUserProfile.uid
-    LaunchedEffect(currentUserId) {
-        com.example.leaderboard.LeaderboardRepository.recordLocalAppLogin(context, currentUserId)
-    }
 
     LaunchedEffect(currentUserId, supabaseProfiles, retryTrigger) {
         VoiceRoomRealtimeManager.start()
@@ -414,8 +411,8 @@ fun HomeScreen(
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
-                    } catch (e: Exception) {
-                        android.util.Log.e("HomeScreen", "Error waving to user: ${e.javaClass.simpleName}", e)
+                    } catch (t: Throwable) {
+                        android.util.Log.e("HomeScreen", "Error waving to user: ${t.javaClass.simpleName}", t)
                     }
                 }
             }
@@ -444,8 +441,10 @@ fun HomeScreen(
             com.example.repository.GroupChatRepository.init(context)
             com.example.repository.EncryptedChatRepository.drainPendingDmMessages(context)
             com.example.repository.GroupChatRepository.drainPendingGroupMessages(context)
-        } catch (e: Exception) {
-            Log.w("HomeScreen", "Error draining inbox during push navigation: ${e.message}")
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w("HomeScreen", "Error draining inbox during push navigation: ${t.message}")
         }
 
         val isGroupTarget = target.kind.equals("group", ignoreCase = true) || !target.groupId.isNullOrBlank()
@@ -1100,8 +1099,8 @@ fun HomeScreen(
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
-                    } catch (e: Exception) {
-                        android.util.Log.e("JoinRoomByCode", "Error joining room by code", e)
+                    } catch (t: Throwable) {
+                        android.util.Log.e("JoinRoomByCode", "Error joining room by code", t)
                         withContext(Dispatchers.Main) {
                             joinCodeLoading = false
                             Toast.makeText(context, "Invalid or expired room passcode.", Toast.LENGTH_LONG).show()

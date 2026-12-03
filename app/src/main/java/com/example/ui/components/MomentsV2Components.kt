@@ -903,7 +903,12 @@ fun MomentCommentsBottomSheet(
             val commentAuthorIds = list.map { it.author.id }.filter { it.isNotBlank() }.distinct()
             if (commentAuthorIds.isNotEmpty()) {
                 coroutineScope.launch {
-                    com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, commentAuthorIds)
+                    try {
+                        com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, commentAuthorIds)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                    }
                 }
             }
             if (reset) {
@@ -929,7 +934,14 @@ fun MomentCommentsBottomSheet(
     }
 
     LaunchedEffect(moment.id, selectedSheetTab) {
-        loadComments(reset = true)
+        try {
+            loadComments(reset = true)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            isLoadingComments = false
+            isLoadingMoreComments = false
+        }
     }
 
     ModalBottomSheet(
@@ -1165,39 +1177,50 @@ fun MomentCommentsBottomSheet(
 
                                         applyCommentLike(nextLiked, nextCount)
                                         coroutineScope.launch {
-                                            MomentsRepository.toggleCommentLike(context, targetComment.id)
-                                                .onSuccess { res -> applyCommentLike(res.liked, res.likes_count) }
-                                                .onFailure { err ->
-                                                    if ((err as? MomentRpcException)?.isNotFound == true) {
-                                                        Toast.makeText(context, err.message, Toast.LENGTH_SHORT).show()
-                                                        onMomentRemoved()
-                                                    } else {
-                                                        applyCommentLike(prevLiked, prevCount)
+                                            try {
+                                                MomentsRepository.toggleCommentLike(context, targetComment.id)
+                                                    .onSuccess { res -> applyCommentLike(res.liked, res.likes_count) }
+                                                    .onFailure { err ->
+                                                        if ((err as? MomentRpcException)?.isNotFound == true) {
+                                                            Toast.makeText(context, err.message, Toast.LENGTH_SHORT).show()
+                                                            onMomentRemoved()
+                                                        } else {
+                                                            applyCommentLike(prevLiked, prevCount)
+                                                            Toast.makeText(
+                                                                context,
+                                                                err.message ?: "Something went wrong. Try again",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    }
+                                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                throw ce
+                                            } catch (_: Throwable) {
+                                                applyCommentLike(prevLiked, prevCount)
+                                            }
+                                        }
+                                    },
+                                    onAcceptCorrection = { targetComment ->
+                                        coroutineScope.launch {
+                                            try {
+                                                MomentsRepository.acceptCorrection(context, targetComment.id)
+                                                    .onSuccess { res ->
+                                                        val idx = commentsList.indexOfFirst { it.id == targetComment.id }
+                                                        if (idx != -1) {
+                                                            commentsList[idx] = commentsList[idx].copy(is_accepted = res.is_accepted)
+                                                        }
+                                                    }
+                                                    .onFailure { err ->
                                                         Toast.makeText(
                                                             context,
                                                             err.message ?: "Something went wrong. Try again",
                                                             Toast.LENGTH_SHORT
                                                         ).show()
                                                     }
-                                                }
-                                        }
-                                    },
-                                    onAcceptCorrection = { targetComment ->
-                                        coroutineScope.launch {
-                                            MomentsRepository.acceptCorrection(context, targetComment.id)
-                                                .onSuccess { res ->
-                                                    val idx = commentsList.indexOfFirst { it.id == targetComment.id }
-                                                    if (idx != -1) {
-                                                        commentsList[idx] = commentsList[idx].copy(is_accepted = res.is_accepted)
-                                                    }
-                                                }
-                                                .onFailure { err ->
-                                                    Toast.makeText(
-                                                        context,
-                                                        err.message ?: "Something went wrong. Try again",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                }
+                                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                throw ce
+                                            } catch (_: Throwable) {
+                                            }
                                         }
                                     },
                                     onLoadReplies = { rootComment ->
@@ -1206,27 +1229,38 @@ fun MomentCommentsBottomSheet(
                                         } else {
                                             loadingRepliesIds[rootComment.id] = true
                                             coroutineScope.launch {
-                                                MomentsRepository.getCommentReplies(
-                                                    context = context,
-                                                    commentId = rootComment.id,
-                                                    limit = 30,
-                                                    offset = 0
-                                                ).onSuccess { loaded ->
-                                                    expandedRepliesMap[rootComment.id] = loaded
-                                                    val replyAuthorIds = loaded.map { it.author.id }.filter { it.isNotBlank() }.distinct()
-                                                    if (replyAuthorIds.isNotEmpty()) {
-                                                        coroutineScope.launch {
-                                                            com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, replyAuthorIds)
+                                                try {
+                                                    MomentsRepository.getCommentReplies(
+                                                        context = context,
+                                                        commentId = rootComment.id,
+                                                        limit = 30,
+                                                        offset = 0
+                                                    ).onSuccess { loaded ->
+                                                        expandedRepliesMap[rootComment.id] = loaded
+                                                        val replyAuthorIds = loaded.map { it.author.id }.filter { it.isNotBlank() }.distinct()
+                                                        if (replyAuthorIds.isNotEmpty()) {
+                                                            coroutineScope.launch {
+                                                                try {
+                                                                    com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, replyAuthorIds)
+                                                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                                    throw ce
+                                                                } catch (_: Throwable) {
+                                                                }
+                                                            }
                                                         }
+                                                    }.onFailure { err ->
+                                                        Toast.makeText(
+                                                            context,
+                                                            err.message ?: "Something went wrong. Try again",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
                                                     }
-                                                }.onFailure { err ->
-                                                    Toast.makeText(
-                                                        context,
-                                                        err.message ?: "Something went wrong. Try again",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
+                                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                    throw ce
+                                                } catch (_: Throwable) {
+                                                } finally {
+                                                    loadingRepliesIds[rootComment.id] = false
                                                 }
-                                                loadingRepliesIds[rootComment.id] = false
                                             }
                                         }
                                     },
@@ -1286,20 +1320,26 @@ fun MomentCommentsBottomSheet(
                                         val targetLang = currentUserNativeLanguage.split(",")
                                             .firstOrNull()?.trim()?.ifBlank { "English" } ?: "English"
                                         coroutineScope.launch {
-                                            if (CloudAiManager.isCloudAiEnabled.value) {
-                                                val res = CloudAiManager.translateMessage(
-                                                    context = context,
-                                                    messageId = "moment_c_${target.id}",
-                                                    text = sourceText,
-                                                    targetLanguage = targetLang
-                                                )
-                                                res.onSuccess { ai ->
-                                                    translatedMap[target.id] = ai.text
-                                                }.onFailure {
-                                                    translatedMap[target.id] = sourceText
+                                            try {
+                                                if (CloudAiManager.isCloudAiEnabled.value) {
+                                                    val res = CloudAiManager.translateMessage(
+                                                        context = context,
+                                                        messageId = "moment_c_${target.id}",
+                                                        text = sourceText,
+                                                        targetLanguage = targetLang
+                                                    )
+                                                    res.onSuccess { ai ->
+                                                        translatedMap[target.id] = ai.text
+                                                    }.onFailure {
+                                                        translatedMap[target.id] = sourceText
+                                                    }
+                                                } else {
+                                                    translatedMap[target.id] = "Original ($targetLang preview unavailable without Cloud AI): $sourceText"
                                                 }
-                                            } else {
-                                                translatedMap[target.id] = "Original ($targetLang preview unavailable without Cloud AI): $sourceText"
+                                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                throw ce
+                                            } catch (_: Throwable) {
+                                                translatedMap[target.id] = sourceText
                                             }
                                         }
                                     }
@@ -1313,7 +1353,18 @@ fun MomentCommentsBottomSheet(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         TextButton(
-                                            onClick = { coroutineScope.launch { loadComments(reset = false) } },
+                                            onClick = {
+                                                coroutineScope.launch {
+                                                    try {
+                                                        loadComments(reset = false)
+                                                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                        throw ce
+                                                    } catch (_: Throwable) {
+                                                        isLoadingComments = false
+                                                        isLoadingMoreComments = false
+                                                    }
+                                                }
+                                            },
                                             enabled = !isLoadingMoreComments
                                         ) {
                                             Text(
@@ -2322,22 +2373,27 @@ fun MomentsV2FeedViewerDialog(
     // Refresh current visible moment from Supabase RPC on swipe/open
     LaunchedEffect(currentMoment?.id) {
         val targetId = currentMoment?.id ?: return@LaunchedEffect
-        MomentsRepository.getMoment(context, targetId)
-            .onSuccess { updated ->
-                val idx = localMoments.indexOfFirst { it.id == updated.id }
-                if (idx != -1) {
-                    localMoments[idx] = updated
+        try {
+            MomentsRepository.getMoment(context, targetId)
+                .onSuccess { updated ->
+                    val idx = localMoments.indexOfFirst { it.id == updated.id }
+                    if (idx != -1) {
+                        localMoments[idx] = updated
+                    }
+                    onMomentUpdated(updated)
                 }
-                onMomentUpdated(updated)
-            }
-            .onFailure { err ->
-                if ((err as? MomentRpcException)?.isNotFound == true) {
-                    Toast.makeText(context, err.message, Toast.LENGTH_SHORT).show()
-                    localMoments.removeAll { it.id == targetId }
-                    onMomentDeleted(targetId)
-                    if (localMoments.isEmpty()) onDismiss()
+                .onFailure { err ->
+                    if ((err as? MomentRpcException)?.isNotFound == true) {
+                        Toast.makeText(context, err.message, Toast.LENGTH_SHORT).show()
+                        localMoments.removeAll { it.id == targetId }
+                        onMomentDeleted(targetId)
+                        if (localMoments.isEmpty()) onDismiss()
+                    }
                 }
-            }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        }
     }
 
     fun updateLocalMoment(momentId: String, transform: (MomentDto) -> MomentDto) {
@@ -2603,7 +2659,12 @@ fun MomentsV2FeedViewerDialog(
                                         val targetId = currentMoment.id
                                         removeLocalMoment(targetId)
                                         coroutineScope.launch {
-                                            MomentsRepository.markMomentNotInterested(context, targetId)
+                                            try {
+                                                MomentsRepository.markMomentNotInterested(context, targetId)
+                                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                throw ce
+                                            } catch (_: Throwable) {
+                                            }
                                         }
                                     }
                                 )

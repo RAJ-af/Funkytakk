@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import com.example.ui.theme.LocalFunkyColors
 
 @Composable
 fun AnimatedRoomBanner(
@@ -24,6 +25,7 @@ fun AnimatedRoomBanner(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val funkyColors = LocalFunkyColors.current
     val modelToLoad = androidx.compose.runtime.remember(imageUrl, context) {
         if (imageUrl.startsWith("drawable://")) {
             val resName = imageUrl.removePrefix("drawable://")
@@ -50,8 +52,7 @@ fun AnimatedRoomBanner(
         }.ifEmpty { listOf(Color(0xFF6366F1), Color(0xFFEC4899)) }
 
         val infiniteTransition = rememberInfiniteTransition(label = "live_gradient_anim")
-        
-        // 1. Shimmer/Shine translation
+
         val shimmerOffset by infiniteTransition.animateFloat(
             initialValue = -1.5f,
             targetValue = 1.5f,
@@ -61,8 +62,7 @@ fun AnimatedRoomBanner(
             ),
             label = "gradient_shimmer"
         )
-        
-        // 2. Pulse of the secondary neon layer
+
         val pulseScale by infiniteTransition.animateFloat(
             initialValue = 0.4f,
             targetValue = 0.85f,
@@ -74,7 +74,6 @@ fun AnimatedRoomBanner(
         )
 
         Box(modifier = modifier) {
-            // Background Base Gradient
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -87,10 +86,8 @@ fun AnimatedRoomBanner(
                     )
             )
 
-            // Live glowing effects depending on Style Index
             when (styleIndex % 5) {
                 0 -> {
-                    // Style 0: Golden Sunburst Glow
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -103,7 +100,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 1 -> {
-                    // Style 1: Cyberpunk Slanted Ribbon Sweep (Glassmorphic Accent)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -126,7 +122,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 2 -> {
-                    // Style 2: Secondary Nebulae Float
                     val nebulaColor = colors.lastOrNull()?.copy(alpha = pulseScale * 0.45f) ?: Color.White.copy(alpha = 0.2f)
                     Box(
                         modifier = Modifier
@@ -141,7 +136,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 3 -> {
-                    // Style 3: Sparkling Twinkle Dust
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -167,7 +161,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 else -> {
-                    // Style 4: Minimalist Deep Vignette
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -181,19 +174,23 @@ fun AnimatedRoomBanner(
                 }
             }
 
-            // Standard overlays to guarantee text legibility & elegant bottom fade
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(overlayColor)
             )
+            // Theme-aware glassmorphic scrim for legible light & dark cards
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.95f)),
-                            startY = 100f
+                            colors = listOf(
+                                funkyColors.surface.copy(alpha = 0.08f),
+                                funkyColors.surface.copy(alpha = 0.70f),
+                                funkyColors.surface.copy(alpha = 0.96f)
+                            ),
+                            startY = 60f
                         )
                     )
             )
@@ -204,7 +201,6 @@ fun AnimatedRoomBanner(
 
             when (styleIndex % 10) {
                 0 -> {
-                    // Style 0: CINEMATIC ZOOM & DRIFT
                     val scale by infiniteTransition.animateFloat(
                         initialValue = 1.0f,
                         targetValue = 1.15f,
@@ -241,7 +237,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 1 -> {
-                    // Style 1: AMBIENT GOLDEN GLOW PULSE
                     val pulseOpacity by infiniteTransition.animateFloat(
                         initialValue = 0.2f,
                         targetValue = 0.55f,
@@ -264,7 +259,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 2 -> {
-                    // Style 2: SLIDING GLASSMORPHIC PREMIUM SHIMMER
                     val shimmerOffsetX by infiniteTransition.animateFloat(
                         initialValue = -1.2f,
                         targetValue = 1.2f,
@@ -303,10 +297,9 @@ fun AnimatedRoomBanner(
                     )
                 }
                 3 -> {
-                    // Style 3: COSMIC NEBULA DRIFT
                     val nebulaColor by infiniteTransition.animateColor(
-                        initialValue = Color(0xFF6D28D9), 
-                        targetValue = Color(0xFFBFDBFE), 
+                        initialValue = Color(0xFF6D28D9),
+                        targetValue = Color(0xFFBFDBFE),
                         animationSpec = infiniteRepeatable(
                             animation = tween(6000, easing = LinearEasing),
                             repeatMode = RepeatMode.Reverse
@@ -326,7 +319,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 4 -> {
-                    // Style 4: HALO ROTATION
                     val rotationAngle by infiniteTransition.animateFloat(
                         initialValue = 0f,
                         targetValue = 360f,
@@ -365,7 +357,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 5 -> {
-                    // Style 5: BREATHING LUXURY VIGNETTE
                     val vignetteBreathe by infiniteTransition.animateFloat(
                         initialValue = 0.45f,
                         targetValue = 0.75f,
@@ -393,7 +384,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 6 -> {
-                    // Style 6: AURORA GRADIENT SWEEP
                     val offsetTranslation by infiniteTransition.animateFloat(
                         initialValue = 0f,
                         targetValue = 1f,
@@ -430,7 +420,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 7 -> {
-                    // Style 7: GOLDEN DIAGONAL RIBBONS SLIDE
                     val ribbonTranslation by infiniteTransition.animateFloat(
                         initialValue = -250f,
                         targetValue = 250f,
@@ -464,7 +453,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 8 -> {
-                    // Style 8: CLASSIC SPARKLING STARS
                     val sparkleBreathe by infiniteTransition.animateFloat(
                         initialValue = 0.1f,
                         targetValue = 0.9f,
@@ -505,7 +493,6 @@ fun AnimatedRoomBanner(
                     )
                 }
                 else -> {
-                    // Style 9: SMOOTH DRIFT VELVET BLOBS
                     val blobOffset by infiniteTransition.animateFloat(
                         initialValue = -25f,
                         targetValue = 25f,
@@ -547,13 +534,18 @@ fun AnimatedRoomBanner(
                     .fillMaxSize()
                     .background(overlayColor)
             )
+            // Theme-aware glassmorphic scrim for legible light & dark cards
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.95f)),
-                            startY = 100f
+                            colors = listOf(
+                                funkyColors.surface.copy(alpha = 0.14f),
+                                funkyColors.surface.copy(alpha = 0.74f),
+                                funkyColors.surface.copy(alpha = 0.96f)
+                            ),
+                            startY = 60f
                         )
                     )
             )

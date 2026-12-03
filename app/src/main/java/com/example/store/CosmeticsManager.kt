@@ -361,7 +361,9 @@ object CosmeticsManager {
                             auth = token,
                             body = GetUserCosmeticsRequest(p_user_ids = chunk)
                         )
-                    } catch (_: Exception) {
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
                         SupabaseClient.api.getUserCosmetics(
                             apiKey = BuildConfig.SUPABASE_ANON_KEY,
                             auth = token,
@@ -387,8 +389,10 @@ object CosmeticsManager {
                 if (result.isNotEmpty()) {
                     _userCosmeticsMap.value = _userCosmeticsMap.value + result
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error fetching user cosmetics", e)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "Error fetching user cosmetics", t)
             }
         }
 
@@ -564,8 +568,10 @@ object CosmeticsManager {
                 }
                 return@withContext isVerified
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error verifying owned item", e)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error verifying owned item", t)
         }
 
         return@withContext false

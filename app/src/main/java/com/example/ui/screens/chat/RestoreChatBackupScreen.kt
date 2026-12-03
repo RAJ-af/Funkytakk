@@ -160,7 +160,9 @@ fun RestoreChatBackupScreen(
                     cloudSummary = null
                     noCloudBackupFound = true
                 }
-            } catch (_: Exception) {
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
                 noCloudBackupFound = true
             } finally {
                 isCheckingCloud = false
@@ -183,8 +185,10 @@ fun RestoreChatBackupScreen(
                     driveBackupInfo = null
                     noDriveBackupFound = true
                 }
-            } catch (e: Exception) {
-                errorMessage = "Could not check Google Drive: ${e.message}"
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                errorMessage = "Could not check Google Drive: ${t.message ?: "Please try again"}"
             } finally {
                 isCheckingDrive = false
             }

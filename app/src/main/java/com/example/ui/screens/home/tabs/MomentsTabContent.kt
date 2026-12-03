@@ -230,7 +230,12 @@ fun MomentsTabContent(
             val authorIds = page.map { it.author.id }.filter { it.isNotBlank() }.distinct()
             if (authorIds.isNotEmpty()) {
                 coroutineScope.launch {
-                    com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, authorIds)
+                    try {
+                        com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, authorIds)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                    }
                 }
             }
             if (reset) {

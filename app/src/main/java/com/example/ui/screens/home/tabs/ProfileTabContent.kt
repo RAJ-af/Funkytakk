@@ -373,8 +373,8 @@ fun ProfileTabContent(
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Exception) {
-            android.util.Log.e("ProfileTabContent", "Error loading moments", e)
+        } catch (t: Throwable) {
+            android.util.Log.e("ProfileTabContent", "Error loading moments", t)
         } finally {
             isMomentsLoading = false
         }
@@ -387,17 +387,23 @@ fun ProfileTabContent(
     }
 
     val refreshProfileData: suspend () -> Unit = {
-        SelfProfileLoader.fetchParallel(
-            context = context,
-            userId = userId,
-            fallbackProfile = currentUserProfile,
-            existingPayload = existingPayload
-        ).onSuccess { res ->
-            applyFetchResult(res)
-        }.onFailure { err ->
-            if (!hasProfileContent) {
-                profileError = ErrorMapper.map(err)
+        try {
+            SelfProfileLoader.fetchParallel(
+                context = context,
+                userId = userId,
+                fallbackProfile = currentUserProfile,
+                existingPayload = existingPayload
+            ).onSuccess { res ->
+                applyFetchResult(res)
+            }.onFailure { err ->
+                if (!hasProfileContent) {
+                    profileError = ErrorMapper.map(err)
+                }
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            android.util.Log.w("ProfileTabContent", "Profile refresh failed: ${t.javaClass.simpleName}")
         }
     }
 
@@ -569,19 +575,34 @@ fun ProfileTabContent(
                         .fillMaxWidth()
                         .height(headerBoxHeight)
                 ) {
-                    // Sunset / City Cover Image
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(profileCover)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = "Cover Image",
-                        contentScale = ContentScale.Crop,
+                    // Sunset / City Cover Image with smooth gradient blend into bg
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(coverHeight)
                             .align(Alignment.TopStart)
-                    )
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(profileCover)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "Cover Image",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(88.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, funkyColors.bg)
+                                    )
+                                )
+                        )
+                    }
 
                     // Circular Avatar with Frame & Bottom-End Photo-Anchored Country Flag
                     Box(
@@ -605,7 +626,7 @@ fun ProfileTabContent(
                         )
                     }
 
-                    // Floating Round Actions (Share & Settings Menu) (Top Right)
+                    // Floating Frosted Round Actions (Share & Settings Menu) (Top Right)
                     Row(
                         modifier = Modifier
                             .padding(end = contentMargin, top = 16.dp)
@@ -617,8 +638,10 @@ fun ProfileTabContent(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .shadow(elevation = 3.dp, shape = CircleShape)
-                                .background(funkyColors.surface, CircleShape)
+                                .shadow(elevation = 6.dp, shape = CircleShape)
+                                .clip(CircleShape)
+                                .background(funkyColors.surface.copy(alpha = 0.88f), CircleShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                                 .clickable {
                                     Toast.makeText(context, "Profile link copied to clipboard!", Toast.LENGTH_SHORT).show()
                                 },
@@ -631,8 +654,10 @@ fun ProfileTabContent(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .shadow(elevation = 3.dp, shape = CircleShape)
-                                .background(funkyColors.surface, CircleShape)
+                                .shadow(elevation = 6.dp, shape = CircleShape)
+                                .clip(CircleShape)
+                                .background(funkyColors.surface.copy(alpha = 0.88f), CircleShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                                 .clickable { showSettingsScreen = true }
                                 .testTag("profile_more_options_button"),
                             contentAlignment = Alignment.Center
@@ -761,45 +786,53 @@ fun ProfileTabContent(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     // ---------------------------------------------------------
-                    // 3. STATS ROW (Posts | Followers | Following)
+                    // 3. ELEVATED STATS CARD (Posts | Followers | Following)
                     // ---------------------------------------------------------
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        color = funkyColors.surface,
+                        border = BorderStroke(1.dp, funkyColors.line),
+                        shadowElevation = 3.dp
                     ) {
-                        StatItemExact(count = postsCount.toString(), label = "Posts", modifier = Modifier.weight(1f))
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .width(1.dp)
-                                .height(28.dp)
-                                .background(funkyColors.line)
-                        )
-                        StatItemExact(
-                            count = followersCount.toString(),
-                            label = "Followers",
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                activeFollowerUserId = userId
-                                activeFollowersMode = true
-                            }
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(28.dp)
-                                .background(funkyColors.line)
-                        )
-                        StatItemExact(
-                            count = followingCount.toString(),
-                            label = "Following",
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                activeFollowerUserId = userId
-                                activeFollowersMode = false
-                            }
-                        )
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatItemExact(count = postsCount.toString(), label = "Posts", modifier = Modifier.weight(1f))
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(28.dp)
+                                    .background(funkyColors.line)
+                            )
+                            StatItemExact(
+                                count = followersCount.toString(),
+                                label = "Followers",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    activeFollowerUserId = userId
+                                    activeFollowersMode = true
+                                }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(28.dp)
+                                    .background(funkyColors.line)
+                            )
+                            StatItemExact(
+                                count = followingCount.toString(),
+                                label = "Following",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    activeFollowerUserId = userId
+                                    activeFollowersMode = false
+                                }
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -811,14 +844,19 @@ fun ProfileTabContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Yellow Filled Button: Say Hi
+                        // Glossy Mango Gradient Button: Say Hi
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .shadow(if (isNetworkOnline) 4.dp else 0.dp, RoundedCornerShape(100.dp))
+                                .clip(RoundedCornerShape(100.dp))
                                 .background(
-                                    if (isNetworkOnline) funkyColors.mango else funkyColors.soft,
-                                    RoundedCornerShape(100.dp)
+                                    if (isNetworkOnline) {
+                                        Brush.horizontalGradient(listOf(Color(0xFFFFD54F), funkyColors.mango))
+                                    } else {
+                                        Brush.horizontalGradient(listOf(funkyColors.soft, funkyColors.soft))
+                                    }
                                 )
                                 .clickable {
                                     if (!isNetworkOnline) {
@@ -856,6 +894,7 @@ fun ProfileTabContent(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .clip(RoundedCornerShape(100.dp))
                                 .background(funkyColors.surface, RoundedCornerShape(100.dp))
                                 .border(
                                     width = 1.dp,
@@ -1544,8 +1583,8 @@ fun ProfileTabContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 2.dp, vertical = 1.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         for (i in 0 until 3) {
                             if (i < rowPosts.size) {
@@ -1554,7 +1593,7 @@ fun ProfileTabContent(
                                     modifier = Modifier
                                         .weight(1f)
                                         .aspectRatio(1f)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable { activeFullPost = post }
                                 ) {
                                     if (post.type == PostType.IMAGE && post.imageUrl != null) {
@@ -1905,7 +1944,12 @@ fun ProfileTabContent(
                 } catch (_: Exception) {}
 
                 coroutineScope.launch {
-                    refreshProfileData()
+                    try {
+                        refreshProfileData()
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                    }
                 }
 
                 val supaUid = com.example.SupabaseSessionManager.getUserId(context) ?: userId
@@ -2042,7 +2086,12 @@ fun ProfileTabContent(
                 val effectiveCosmeticsUid = com.example.SupabaseSessionManager.getUserId(context)
                     ?.takeIf { it.isNotBlank() } ?: userId
                 coroutineScope.launch {
-                    com.example.store.CosmeticsManager.refreshMyCosmetics(context, effectiveCosmeticsUid)
+                    try {
+                        com.example.store.CosmeticsManager.refreshMyCosmetics(context, effectiveCosmeticsUid)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                    }
                 }
             },
             currentUserAvatar = currentAvatarUrl,

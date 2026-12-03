@@ -53,7 +53,12 @@ fun ActiveFriendsRow(
     LaunchedEffect(activeFriendsList) {
         val uids = activeFriendsList.map { it.id }.filter { it.isNotBlank() }
         if (uids.isNotEmpty()) {
-            com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, uids)
+            try {
+                com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, uids)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+            }
         }
     }
 

@@ -128,24 +128,30 @@ class MainActivity : FragmentActivity() {
                     LaunchedEffect(pendingNavigateTo) {
                         pendingNavigateTo?.let { target ->
                             pendingNavigateTo = null
-                            when (target) {
-                                "voice_room" -> {
-                                    authViewModel.verifyAndNavigateToRoom(
-                                        context = applicationContext,
-                                        onRoomActive = {
-                                            currentScreen = "voice_room"
-                                        },
-                                        onRoomEnded = {
-                                            android.widget.Toast.makeText(applicationContext, "This room has ended.", android.widget.Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
+                            try {
+                                when (target) {
+                                    "voice_room" -> {
+                                        authViewModel.verifyAndNavigateToRoom(
+                                            context = applicationContext,
+                                            onRoomActive = {
+                                                currentScreen = "voice_room"
+                                            },
+                                            onRoomEnded = {
+                                                android.widget.Toast.makeText(applicationContext, "This room has ended.", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                    "direct_chat" -> {
+                                        currentScreen = "home"
+                                    }
+                                    else -> {
+                                        currentScreen = target
+                                    }
                                 }
-                                "direct_chat" -> {
-                                    currentScreen = "home"
-                                }
-                                else -> {
-                                    currentScreen = target
-                                }
+                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                android.util.Log.w("MainActivity", "Navigation target failed: ${t.javaClass.simpleName}")
                             }
                         }
                     }
@@ -785,10 +791,16 @@ class MainActivity : FragmentActivity() {
                             "onboarding_chat_vault" -> OnboardingChatVaultScreen(
                                 onComplete = {
                                     lifecycleScope.launch {
-                                        com.example.data.StartupPrefsStore.markOnboardingDone(
-                                            applicationContext,
-                                            SupabaseSessionManager.getUserId(applicationContext)
-                                        )
+                                        try {
+                                            com.example.data.StartupPrefsStore.markOnboardingDone(
+                                                applicationContext,
+                                                SupabaseSessionManager.getUserId(applicationContext)
+                                            )
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (t: Throwable) {
+                                            android.util.Log.w("MainActivity", "markOnboardingDone failed: ${t.javaClass.simpleName}")
+                                        }
                                     }
                                     currentScreen = "home"
                                 },
@@ -997,16 +1009,28 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     LaunchedEffect(Unit) {
-                        com.example.call.DirectCallManager.notices.collect { notice ->
-                            when (notice) {
-                                is com.example.call.DirectCallNotice.ToastMessage -> {
-                                    android.widget.Toast.makeText(applicationContext, notice.message, android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                                is com.example.call.DirectCallNotice.ReauthRequired -> {
-                                    android.widget.Toast.makeText(applicationContext, notice.message, android.widget.Toast.LENGTH_LONG).show()
-                                    SupabaseSessionManager.forceRefreshSession(applicationContext)
+                        try {
+                            com.example.call.DirectCallManager.notices.collect { notice ->
+                                when (notice) {
+                                    is com.example.call.DirectCallNotice.ToastMessage -> {
+                                        android.widget.Toast.makeText(applicationContext, notice.message, android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                    is com.example.call.DirectCallNotice.ReauthRequired -> {
+                                        android.widget.Toast.makeText(applicationContext, notice.message, android.widget.Toast.LENGTH_LONG).show()
+                                        try {
+                                            SupabaseSessionManager.forceRefreshSession(applicationContext)
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (t: Throwable) {
+                                            android.util.Log.w("MainActivity", "DirectCall reauth refresh failed: ${t.javaClass.simpleName}")
+                                        }
+                                    }
                                 }
                             }
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            android.util.Log.w("MainActivity", "DirectCall notices collector failed: ${t.javaClass.simpleName}")
                         }
                     }
 

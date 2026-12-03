@@ -65,7 +65,8 @@ fun RoomChatPanel(
     onSpeakerRequestPendingChange: (Boolean) -> Unit,
     activeRoomId: String,
     scope: CoroutineScope,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isOverLiveVideo: Boolean = false
 ) {
     val context = LocalContext.current
     val blockedUserIds by com.example.repository.BlockRepository.blockedUserIds.collectAsState()
@@ -299,7 +300,23 @@ fun RoomChatPanel(
                     }
                 } else {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (isOverLiveVideo) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF090D16).copy(alpha = 0.56f))
+                                        .border(
+                                            1.dp,
+                                            Color.White.copy(alpha = 0.10f),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                } else {
+                                    Modifier
+                                }
+                            ),
                         verticalAlignment = Alignment.Top
                     ) {
                         com.example.ui.components.PresenceAvatar(

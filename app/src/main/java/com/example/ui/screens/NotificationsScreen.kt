@@ -46,8 +46,13 @@ fun NotificationsScreen(
     var activeJoinRequestNotif by remember { mutableStateOf<SupabaseNotification?>(null) }
 
     LaunchedEffect(Unit) {
-        NotificationsManager.init(context)
-        NotificationsManager.fetchNotifications(context)
+        try {
+            NotificationsManager.init(context)
+            NotificationsManager.fetchNotifications(context)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        }
     }
 
     BackHandler {
@@ -57,7 +62,12 @@ fun NotificationsScreen(
     var isUserAdmin by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        isUserAdmin = com.example.ModerationManager.checkIsAdmin(context)
+        try {
+            isUserAdmin = com.example.ModerationManager.checkIsAdmin(context)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        }
     }
 
     val displayNotifications = remember(notificationsState, selectedFilter) {

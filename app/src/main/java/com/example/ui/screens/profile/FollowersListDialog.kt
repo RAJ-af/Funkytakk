@@ -209,7 +209,12 @@ fun FollowersListBottomSheet(
                 LaunchedEffect(visibleUsers) {
                     val uids = visibleUsers.map { it.auth_user_id }.filter { it.isNotBlank() }
                     if (uids.isNotEmpty()) {
-                        com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, uids)
+                        try {
+                            com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, uids)
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                        }
                     }
                 }
                 LazyColumn(

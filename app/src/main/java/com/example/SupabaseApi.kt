@@ -783,6 +783,34 @@ interface SupabaseApi {
         @Body body: Map<String, String> = emptyMap()
     ): Response<ResponseBody>
 
+    @POST("rest/v1/rpc/get_leaderboard_boards")
+    suspend fun getLeaderboardBoardsRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: Map<String, String> = emptyMap()
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_leaderboard")
+    suspend fun getLeaderboardRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: GetLeaderboardRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_spin_wheel")
+    suspend fun getSpinWheelRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: Map<String, String>
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/spin_wheel")
+    suspend fun spinWheelRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: Map<String, String>
+    ): Response<ResponseBody>
+
     @GET("rest/v1/room_invites?select=*")
     suspend fun getPendingRoomInvites(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
@@ -3487,4 +3515,10 @@ data class NumberGameIdRequest(
 data class SubmitNumberGuessRequest(
     val p_game_id: String,
     val p_guess: Int
+)
+
+@JsonClass(generateAdapter = true)
+data class GetLeaderboardRequest(
+    val p_board_id: Long,
+    val p_limit: Int = 50
 )

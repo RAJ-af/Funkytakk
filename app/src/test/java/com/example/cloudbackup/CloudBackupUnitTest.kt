@@ -1,7 +1,10 @@
 package com.example.cloudbackup
 
+import androidx.compose.ui.graphics.Color
 import com.example.AppFlagsRepository
 import com.example.crypto.BackupCrypto
+import com.example.ui.screens.profile.calculatePasswordStrength
+import com.example.ui.screens.profile.mapCloudBackupInitError
 import com.example.util.BackupProvider
 import com.example.util.ChatBackupPreferencesManager
 import com.example.util.ChatBackupWatermark
@@ -311,5 +314,73 @@ class CloudBackupUnitTest {
         assertEquals(BackupProvider.CLOUD_B2, BackupProvider.fromId("CLOUD_B2"))
         assertEquals(BackupProvider.GOOGLE_DRIVE, BackupProvider.fromId("google_drive"))
         assertNull(BackupProvider.fromId("unknown"))
+    }
+
+    @Test
+    fun backupPasswordStrength_enforcesFourCharMinimum() {
+        val tooShort = calculatePasswordStrength("abc")
+        assertEquals("Too short (min 4 chars)", tooShort.first)
+        assertEquals(Color(0xFFDC2626), tooShort.second)
+
+        val fourUpper = calculatePasswordStrength("RRRR")
+        assertEquals("Weak", fourUpper.first)
+
+        val fourMixed = calculatePasswordStrength("R3!a")
+        assertEquals("Fair", fourMixed.first)
+
+        val strong = calculatePasswordStrength("StrongPass!2026")
+        assertEquals("Strong", strong.first)
+    }
+
+    @Test
+    fun mapCloudBackupInitError_distinguishesAuthServerPasswordAndNetwork() {
+        assertEquals(
+            "Session expired. Please sign in again.",
+            mapCloudBackupInitError(CloudBackupError.Unauthenticated())
+        )
+        assertEquals(
+            "Cloud Backup storage is not configured on the server yet.",
+            mapCloudBackupInitError(CloudBackupError.ServiceUnavailable(CloudBackupError.CODE_B2_NOT_CONFIGURED, 503))
+        )
+        assertEquals(
+            "Cloud Backup server is temporarily unavailable. Please try again.",
+            mapCloudBackupInitError(CloudBackupError.ServiceUnavailable(CloudBackupError.CODE_BACKUP_SERVICE_ERROR, 502))
+        )
+        assertEquals(
+            "Cloud Backup is currently unavailable.",
+            mapCloudBackupInitError(CloudBackupError.BackupDisabled())
+        )
+        assertEquals(
+            "Too many requests. Please wait a moment and try again.",
+            mapCloudBackupInitError(CloudBackupError.RateLimited())
+        )
+        assertEquals(
+            "Your cloud storage is full.",
+            mapCloudBackupInitError(CloudBackupError.QuotaExceeded())
+        )
+        assertEquals(
+            "Invalid backup request (invalid_category). Please try again.",
+            mapCloudBackupInitError(CloudBackupError.InvalidRequest("invalid_category", 400))
+        )
+        assertEquals(
+            "This backup belongs to another FunkyTalk account.",
+            mapCloudBackupInitError(IllegalArgumentException("This backup belongs to another FunkyTalk account"))
+        )
+        assertEquals(
+            "Wrong password",
+            mapCloudBackupInitError(javax.crypto.AEADBadTagException("bad tag"))
+        )
+        assertEquals(
+            "Network error while contacting Cloud Backup. Please check your connection and try again.",
+            mapCloudBackupInitError(CloudBackupError.NetworkError(java.net.SocketTimeoutException("timeout")))
+        )
+        assertEquals(
+            "Could not initialize Cloud Backup (HTTP 500). Please try again.",
+            mapCloudBackupInitError(CloudBackupError.Unknown(500))
+        )
+        assertEquals(
+            "Could not initialize backup. Please try again.",
+            mapCloudBackupInitError(RuntimeException("unexpected secret_token_123"))
+        )
     }
 }

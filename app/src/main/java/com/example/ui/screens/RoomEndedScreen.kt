@@ -55,7 +55,6 @@ fun RoomEndedScreen(
     onClose: () -> Unit = {},
     onBackToHome: () -> Unit
 ) {
-    // 1. Back button closes when user wants
     BackHandler {
         onClose()
         onBackToHome()
@@ -85,7 +84,6 @@ fun RoomEndedScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(funkyColors.bg)
-            // 2. Downward swipe gesture to close
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { totalDragY = 0f },
@@ -106,14 +104,15 @@ fun RoomEndedScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Mascot Banner with Close button overlay
+            // Top Mascot Banner blended seamlessly into screen background
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(310.dp)
+                    .height(290.dp)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_room_ended_hero),
@@ -122,42 +121,58 @@ fun RoomEndedScreen(
                     contentScale = ContentScale.Crop
                 )
 
-                // Top Floating Close Button (prominent pill)
+                // Soft bottom scrim blend into funkyColors.bg
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, funkyColors.bg)
+                            )
+                        )
+                )
+
+                // Top Frosted Floating Close Pill (48dp height)
                 Box(
                     modifier = Modifier
                         .statusBarsPadding()
-                        .padding(top = 16.dp, end = 16.dp)
+                        .padding(top = 14.dp, end = 16.dp)
                         .align(Alignment.TopEnd)
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color.Black.copy(alpha = 0.55f))
+                            .defaultMinSize(minHeight = 44.dp)
+                            .shadow(6.dp, RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xFF0F172A).copy(alpha = 0.62f))
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
                             .clickable {
                                 onClose()
                                 onBackToHome()
                             }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_close),
                             contentDescription = "Close",
                             tint = Color.White,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Close",
                             color = Color.White,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             // Main Title Header with festive angled dashes
             Row(
@@ -165,7 +180,6 @@ fun RoomEndedScreen(
                 horizontalArrangement = Arrangement.Center,
                 modifier = Modifier.padding(horizontal = 24.dp)
             ) {
-                // Left festive sparks
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     horizontalAlignment = Alignment.End,
@@ -189,12 +203,11 @@ fun RoomEndedScreen(
 
                 Text(
                     text = "Room ended!",
-                    fontSize = 32.sp,
+                    fontSize = 30.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = funkyColors.ink
                 )
 
-                // Right festive sparks
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     horizontalAlignment = Alignment.Start,
@@ -219,7 +232,6 @@ fun RoomEndedScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Room Title display
             Text(
                 text = roomTitle,
                 fontSize = 17.sp,
@@ -232,21 +244,40 @@ fun RoomEndedScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "That was a lovely little gathering.\nSee you in the next one!",
-                fontSize = 14.sp,
+                text = "That was a lovely gathering.\nSee you in the next voice room!",
+                fontSize = 13.sp,
                 color = funkyColors.mute,
                 textAlign = TextAlign.Center,
-                lineHeight = 20.sp,
+                lineHeight = 19.sp,
                 modifier = Modifier.padding(horizontal = 32.dp)
             )
 
+            if (peakParticipants > 0) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(funkyColors.mango.copy(alpha = 0.14f))
+                        .border(1.dp, funkyColors.mango.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Peak audience: $peakParticipants live",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = funkyColors.mango
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Combined Stats Card (People joined & Total time)
+            // Elevated Stats Card (People joined & Total time)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
+                    .padding(horizontal = 22.dp)
+                    .shadow(6.dp, RoundedCornerShape(24.dp))
                     .clip(RoundedCornerShape(24.dp))
                     .background(funkyColors.surface)
                     .border(1.dp, funkyColors.line, RoundedCornerShape(24.dp))
@@ -256,14 +287,13 @@ fun RoomEndedScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left Stat: People joined
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(46.dp)
                                 .background(funkyColors.soft, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -289,7 +319,6 @@ fun RoomEndedScreen(
                         }
                     }
 
-                    // Vertical Divider
                     Box(
                         modifier = Modifier
                             .height(44.dp)
@@ -299,14 +328,13 @@ fun RoomEndedScreen(
 
                     Spacer(modifier = Modifier.width(14.dp))
 
-                    // Right Stat: Total time
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(46.dp)
                                 .background(funkyColors.soft, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -334,18 +362,14 @@ fun RoomEndedScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             // Reason Status Card
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .shadow(
-                        elevation = 2.dp,
-                        shape = RoundedCornerShape(20.dp),
-                        spotColor = Color.Black.copy(alpha = 0.08f)
-                    )
+                    .padding(horizontal = 22.dp)
+                    .shadow(3.dp, RoundedCornerShape(20.dp))
                     .clip(RoundedCornerShape(20.dp))
                     .background(funkyColors.surface)
                     .border(1.dp, funkyColors.line, RoundedCornerShape(20.dp))
@@ -387,16 +411,16 @@ fun RoomEndedScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(26.dp))
 
             // Action Button 1: Create another room
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
-                    .padding(horizontal = 24.dp)
+                    .padding(horizontal = 22.dp)
                     .shadow(
-                        elevation = 4.dp,
+                        elevation = 6.dp,
                         shape = RoundedCornerShape(27.dp),
                         spotColor = funkyColors.mango.copy(alpha = 0.4f)
                     )
@@ -447,14 +471,14 @@ fun RoomEndedScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Action Button 2: Back to Home
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
-                    .padding(horizontal = 24.dp)
+                    .padding(horizontal = 22.dp)
                     .clip(RoundedCornerShape(27.dp))
                     .background(funkyColors.surface)
                     .border(1.dp, funkyColors.line, RoundedCornerShape(27.dp))
@@ -484,7 +508,7 @@ fun RoomEndedScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(36.dp))
+            Spacer(modifier = Modifier.height(28.dp))
         }
     }
 }

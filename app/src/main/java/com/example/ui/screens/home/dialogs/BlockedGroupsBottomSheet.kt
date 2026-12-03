@@ -50,12 +50,19 @@ fun BlockedGroupsBottomSheet(
         scope.launch {
             isLoading = true
             errorMessage = null
-            val res = GroupChatRepository.getMyBlockedGroups(context)
-            isLoading = false
-            res.onSuccess { list ->
-                blockedGroups = list
-            }.onFailure { err ->
-                errorMessage = err.message ?: "Failed to load blocked groups"
+            try {
+                val res = GroupChatRepository.getMyBlockedGroups(context)
+                res.onSuccess { list ->
+                    blockedGroups = list
+                }.onFailure { err ->
+                    errorMessage = err.message ?: "Failed to load blocked groups"
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                errorMessage = t.message ?: "Failed to load blocked groups"
+            } finally {
+                isLoading = false
             }
         }
     }

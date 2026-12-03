@@ -31,9 +31,10 @@ import com.example.ui.components.RoomGameResultSheet
 import com.example.ui.components.RoomGameWaitingCard
 import com.example.ui.components.RoomGamesPickerSheet
 import com.example.ui.components.SafeShareCountdownDialog
+import com.example.ui.components.ViewerBackgroundScreenShareLayer
 import com.example.ui.components.ViewerScreenShareBanner
-import com.example.ui.components.ViewerScreenShareFullscreenOverlay
-import com.example.ui.components.ViewerScreenShareStage
+import com.example.ui.components.ViewerScreenShareCleanOverlay
+import com.example.ui.components.ViewerScreenShareLiveBar
 import com.example.util.RoomShareHelper
 import com.example.UpdateVoiceRoomRequest
 import com.example.SpeakerRequestInsert
@@ -157,6 +158,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
@@ -518,17 +529,18 @@ fun VoiceRoomScreen(
     val roomGameState by RoomGamesManager.state.collectAsState()
     val numberGuessState by NumberGuessManager.state.collectAsState()
     var showSafeShareDialog by remember { mutableStateOf(false) }
-    var isScreenShareFullscreen by remember(activeRoomId) { mutableStateOf(false) }
+    var isScreenShareUiCleared by remember(activeRoomId) { mutableStateOf(false) }
+    var screenShareUseFillMode by remember(activeRoomId) { mutableStateOf(false) }
 
     LaunchedEffect(screenShareState.role, screenShareState.isConnecting) {
         if (screenShareState.role == ScreenShareRole.NONE && !screenShareState.isConnecting) {
-            isScreenShareFullscreen = false
+            isScreenShareUiCleared = false
         }
     }
 
     LaunchedEffect(roomGameState.phase, numberGuessState.isOverlayOpen) {
         if (roomGameState.phase == RoomGamePhase.PLAYING || numberGuessState.isOverlayOpen) {
-            isScreenShareFullscreen = false
+            isScreenShareUiCleared = false
         }
     }
 
@@ -704,6 +716,10 @@ fun VoiceRoomScreen(
         currentUserId.isNotBlank() && !roomHostId.isNullOrBlank() && currentUserId.equals(roomHostId, ignoreCase = true)
     }
 
+    val isWatchingScreenShare = appFlags.screenShareEnabled &&
+        !isCurrentUserHost &&
+        (screenShareState.role == ScreenShareRole.WATCHING || screenShareState.isConnecting)
+
     BackHandler {
         if (openDirectChatPartner != null || showOneToOneChatSheet) {
             val reopenList = openedDmFromChatList
@@ -711,6 +727,8 @@ fun VoiceRoomScreen(
             showOneToOneChatSheet = false
             openedDmFromChatList = false
             if (reopenList) showChatSheet = true
+        } else if (isWatchingScreenShare && isScreenShareUiCleared) {
+            isScreenShareUiCleared = false
         } else if (isCurrentUserHost) {
             showHostLeaveDialog = true
         } else {
@@ -2183,104 +2201,203 @@ fun VoiceRoomScreen(
         }
     }
 
-    Box(
-        modifier = Modifier.fillMaxSize()
-    ) {
-        // Dynamic Adaptive Background
-        val currentTheme = roomThemes[selectedThemeIndex]
-        if (currentTheme.bgImageResId != null) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Image(
-                    painter = painterResource(id = currentTheme.bgImageResId),
-                    contentDescription = "Theme Wallpaper background",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val roomChatInputFocusRequester = remember { FocusRequester() }
+    var containerWidthPx by remember { mutableFloatStateOf(0f) }
+    val hudOffsetPx = remember { Animatable(0f) }
+
+    LaunchedEffect(isWatchingScreenShare, isScreenShareUiCleared, containerWidthPx) {
+        if (containerWidthPx > 0f) {
+            val target = if (isWatchingScreenShare && isScreenShareUiCleared) containerWidthPx else 0f
+            hudOffsetPx.animateTo(
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = 0.88f,
+                    stiffness = Spring.StiffnessMediumLow
                 )
-                // Mild dynamic overlay of selected theme gradient to tint beautifully
+            )
+        } else {
+            hudOffsetPx.snapTo(0f)
+        }
+    }
+
+    val swipeClearModifier = if (isWatchingScreenShare && !isImeVisible && containerWidthPx > 0f) {
+        Modifier.pointerInput(isWatchingScreenShare, isScreenShareUiCleared, containerWidthPx) {
+            detectHorizontalDragGestures(
+                onHorizontalDrag = { _, dragAmount ->
+                    val next = (hudOffsetPx.value + dragAmount).coerceIn(0f, containerWidthPx)
+                    scope.launch { hudOffsetPx.snapTo(next) }
+                },
+                onDragEnd = {
+                    val fraction = (hudOffsetPx.value / containerWidthPx).coerceIn(0f, 1f)
+                    val shouldClear = if (!isScreenShareUiCleared) {
+                        fraction > 0.22f
+                    } else {
+                        fraction > 0.78f
+                    }
+                    isScreenShareUiCleared = shouldClear
+                    scope.launch {
+                        val target = if (shouldClear) containerWidthPx else 0f
+                        hudOffsetPx.animateTo(
+                            targetValue = target,
+                            animationSpec = spring(
+                                dampingRatio = 0.88f,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
+                    }
+                },
+                onDragCancel = {
+                    scope.launch {
+                        val target = if (isWatchingScreenShare && isScreenShareUiCleared) containerWidthPx else 0f
+                        hudOffsetPx.animateTo(
+                            targetValue = target,
+                            animationSpec = spring(
+                                dampingRatio = 0.88f,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { containerWidthPx = it.width.toFloat() }
+            .then(swipeClearModifier)
+    ) {
+        // Dynamic Adaptive Background (or Yeetalk-style Full-Bleed Live Screen Share Background)
+        val rawTheme = roomThemes[selectedThemeIndex]
+        val currentTheme = remember(rawTheme, isWatchingScreenShare) {
+            if (isWatchingScreenShare) {
+                rawTheme.copy(
+                    isDark = true,
+                    startColor = Color(0xFF0B0F1A),
+                    endColor = Color(0xFF05070D),
+                    cardBgColor = Color(0xFF0B101E).copy(alpha = 0.64f),
+                    cardBorderColor = Color.White.copy(alpha = 0.16f),
+                    primaryTextColor = Color.White,
+                    secondaryTextColor = Color(0xFFCBD5E1),
+                    chatBubbleBg = Color(0xFF0B101E).copy(alpha = 0.68f),
+                    chatBubbleText = Color(0xFFF8FAFC)
+                )
+            } else {
+                rawTheme
+            }
+        }
+        val effectiveDarkMode = isRoomDarkMode || isWatchingScreenShare
+        val swipeFraction = if (isWatchingScreenShare && containerWidthPx > 0f) {
+            (hudOffsetPx.value / containerWidthPx).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+        if (isWatchingScreenShare) {
+            ViewerBackgroundScreenShareLayer(
+                hostName = hostSeat.name,
+                isConnecting = screenShareState.isConnecting,
+                remoteScreenTrack = screenShareState.remoteScreenTrack,
+                useFillMode = screenShareUseFillMode,
+                scrimAlphaFraction = 1f - swipeFraction
+            )
+        } else {
+            if (rawTheme.bgImageResId != null) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Image(
+                        painter = painterResource(id = rawTheme.bgImageResId),
+                        contentDescription = "Theme Wallpaper background",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Mild dynamic overlay of selected theme gradient to tint beautifully
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        rawTheme.startColor.copy(alpha = 0.40f),
+                                        rawTheme.endColor.copy(alpha = 0.75f)
+                                    )
+                                )
+                            )
+                    )
+                }
+            } else if (isRoomDarkMode) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(
-                                    currentTheme.startColor.copy(alpha = 0.40f),
-                                    currentTheme.endColor.copy(alpha = 0.75f)
-                                )
+                                colors = listOf(rawTheme.startColor, rawTheme.endColor)
                             )
                         )
                 )
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Image(
+                        painter = painterResource(id = R.drawable.chill_vibes_room_bg_1781561393087),
+                        contentDescription = "Room background",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Mild dynamic overlay of selected light theme gradient to tint beautifully
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        rawTheme.startColor.copy(alpha = 0.55f),
+                                        rawTheme.endColor.copy(alpha = 0.88f)
+                                    )
+                                )
+                            )
+                    )
+                }
             }
-        } else if (isRoomDarkMode) {
+
+            // Overlay to ensure readable bottom text in both Light and Dark room modes
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(
-                            colors = listOf(currentTheme.startColor, currentTheme.endColor)
-                        )
-                    )
-            )
-        } else {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Image(
-                    painter = painterResource(id = R.drawable.chill_vibes_room_bg_1781561393087),
-                    contentDescription = "Room background",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                // Mild dynamic overlay of selected light theme gradient to tint beautifully
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
+                        if (rawTheme.isDark) {
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    currentTheme.startColor.copy(alpha = 0.55f),
-                                    currentTheme.endColor.copy(alpha = 0.88f)
-                                )
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.70f),
+                                    Color.Black.copy(alpha = 0.94f),
+                                    Color.Black
+                                ),
+                                startY = 400f,
+                                endY = 2200f
                             )
-                        )
-                )
-            }
+                        } else {
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.45f),
+                                    Color.White.copy(alpha = 0.85f),
+                                    Color.White.copy(alpha = 0.96f),
+                                    Color.White
+                                ),
+                                startY = 400f,
+                                endY = 2200f
+                            )
+                        }
+                    )
+            )
         }
-
-        // Overlay to ensure readable bottom text in both Light and Dark room modes
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    if (currentTheme.isDark) {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.35f),
-                                Color.Black.copy(alpha = 0.70f),
-                                Color.Black.copy(alpha = 0.94f),
-                                Color.Black
-                            ),
-                            startY = 400f,
-                            endY = 2200f
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.45f),
-                                Color.White.copy(alpha = 0.85f),
-                                Color.White.copy(alpha = 0.96f),
-                                Color.White
-                            ),
-                            startY = 400f,
-                            endY = 2200f
-                        )
-                    }
-                )
-        )
-
-        val density = LocalDensity.current
-        val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-        val roomChatInputFocusRequester = remember { FocusRequester() }
 
         LaunchedEffect(isImeVisible) {
             if (isImeVisible) {
+                isScreenShareUiCleared = false
                 showReactionsBar = false
                 if (renderedMessages.isNotEmpty()) {
                     try {
@@ -2290,16 +2407,61 @@ fun VoiceRoomScreen(
             }
         }
 
-        // Layout Container (adapts cleanly to IME keyboard so "Say something..." is always visible)
+        // Minimal clean-screen controls when user swipes right (->) to clear the room UI
+        AnimatedVisibility(
+            visible = isWatchingScreenShare && isScreenShareUiCleared && !isImeVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            ViewerScreenShareCleanOverlay(
+                hostName = hostSeat.name,
+                isConnecting = screenShareState.isConnecting,
+                hasRemoteTrack = screenShareState.remoteScreenTrack != null,
+                useFillMode = screenShareUseFillMode,
+                canUseMic = isSpeaker,
+                isMicOn = isMicOn,
+                onToggleScaleMode = { screenShareUseFillMode = !screenShareUseFillMode },
+                onToggleMic = {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    } else {
+                        com.example.realtime.RoomMicController.toggleMic(context)
+                    }
+                },
+                onRestoreUi = { isScreenShareUiCleared = false },
+                onStopWatching = {
+                    isScreenShareUiCleared = false
+                    RoomScreenShareManager.stopSessionAsync(context, "viewer_stop_button")
+                }
+            )
+        }
+
+        // Foreground Room HUD Container (slides smoothly right on swipe -> when watching screen share)
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    translationX = if (isWatchingScreenShare) hudOffsetPx.value else 0f
+                    alpha = (1f - swipeFraction * 0.35f).coerceIn(0f, 1f)
+                }
                 .statusBarsPadding()
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 .padding(top = 8.dp, bottom = 4.dp)
         ) {
             
-            // 1. TOP HEADER SECTION (Polished & Interactive)
+            // 1. TOP HEADER SECTION (Yeetalk-style frosted glass pill & circular orbs)
+            val headerGlassBg = if (currentTheme.isDark) {
+                Color(0xFF0F172A).copy(alpha = 0.68f)
+            } else {
+                Color.White.copy(alpha = 0.86f)
+            }
+            val headerGlassBorder = if (currentTheme.isDark) {
+                Color.White.copy(alpha = 0.16f)
+            } else {
+                Color.White.copy(alpha = 0.96f)
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2307,21 +2469,15 @@ fun VoiceRoomScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left Light/Dark Theme Pill Title (Interactive Edit Room Trigger)
+                // Left Frosted Glass Pill Title (Interactive Edit Room Trigger)
                 Row(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .padding(end = 8.dp)
-                        .shadow(2.dp, RoundedCornerShape(50.dp))
-                        .background(
-                            currentTheme.cardBgColor,
-                            RoundedCornerShape(50.dp)
-                        )
-                        .border(
-                            1.dp,
-                            currentTheme.cardBorderColor,
-                            RoundedCornerShape(50.dp)
-                        )
+                        .shadow(6.dp, RoundedCornerShape(28.dp))
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(headerGlassBg, RoundedCornerShape(28.dp))
+                        .border(1.dp, headerGlassBorder, RoundedCornerShape(28.dp))
                         .clickable {
                             if (roomHostId == currentUserId) {
                                 showEditRoomSheet = true
@@ -2329,12 +2485,17 @@ fun VoiceRoomScreen(
                                 Toast.makeText(context, "Only the Host can edit room settings!", Toast.LENGTH_SHORT).show()
                             }
                         }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (currentTheme.isDark) Color.White.copy(alpha = 0.08f)
+                                else Color(0xFFF1F5F9)
+                            )
                             .clickable {
                                 if (isCurrentUserHost) {
                                     showHostLeaveDialog = true
@@ -2351,18 +2512,18 @@ fun VoiceRoomScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         SoftBackIcon(
-                            size = 20.dp,
+                            size = 18.dp,
                             color = currentTheme.primaryTextColor
                         )
                     }
-                    
-                    Spacer(modifier = Modifier.width(6.dp))
-                    
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
                     val displayShortCode = remember(activeRoomId, joinCodeState) {
                         RoomShareHelper.getDisplayRoomCode(activeRoomId, joinCodeState)
                     }
 
-                    Column(modifier = Modifier.weight(1f, fill = false).widthIn(min = 48.dp, max = 140.dp)) {
+                    Column(modifier = Modifier.weight(1f, fill = false).widthIn(min = 52.dp, max = 148.dp)) {
                         Text(
                             text = roomTitle,
                             fontSize = 14.sp,
@@ -2371,24 +2532,43 @@ fun VoiceRoomScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(1.dp))
-                        Text(
-                            text = "ID: $displayShortCode",
-                            fontSize = 11.sp,
-                            color = currentTheme.secondaryTextColor,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(LiveGreen)
+                            )
+                            Text(
+                                text = "ID $displayShortCode",
+                                fontSize = 10.sp,
+                                color = currentTheme.secondaryTextColor,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(currentTheme.accentColor.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CustomBriefcaseOutlineIcon(
+                            tint = currentTheme.accentColor,
+                            modifier = Modifier.size(15.dp)
                         )
                     }
-                    
-                    Spacer(modifier = Modifier.width(8.dp))
-                    
-                    CustomBriefcaseOutlineIcon(
-                        tint = currentTheme.primaryTextColor,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
 
                 // Right action buttons (Host Games & Screen Share when enabled, Invite Share, Action Overflow)
@@ -2396,8 +2576,8 @@ fun VoiceRoomScreen(
                     if (appFlags.roomGamesEnabled && isCurrentUserHost) {
                         HostGamesHeaderButton(
                             hasLiveSession = roomGameState.activeSession != null || numberGuessState.gameState != null,
-                            cardBgColor = currentTheme.cardBgColor,
-                            cardBorderColor = currentTheme.cardBorderColor,
+                            cardBgColor = headerGlassBg,
+                            cardBorderColor = headerGlassBorder,
                             primaryTextColor = currentTheme.primaryTextColor,
                             onClick = {
                                 RoomGamesManager.openGamesPicker(context)
@@ -2409,8 +2589,8 @@ fun VoiceRoomScreen(
                         HostScreenShareHeaderButton(
                             role = screenShareState.role,
                             isConnecting = screenShareState.isConnecting,
-                            cardBgColor = currentTheme.cardBgColor,
-                            cardBorderColor = currentTheme.cardBorderColor,
+                            cardBgColor = headerGlassBg,
+                            cardBorderColor = headerGlassBorder,
                             primaryTextColor = currentTheme.primaryTextColor,
                             onStartClick = { showSafeShareDialog = true },
                             onStopClick = {
@@ -2423,9 +2603,10 @@ fun VoiceRoomScreen(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .shadow(2.dp, CircleShape)
-                            .background(currentTheme.cardBgColor, CircleShape)
-                            .border(1.dp, currentTheme.cardBorderColor, CircleShape)
+                            .shadow(5.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(headerGlassBg, CircleShape)
+                            .border(1.dp, headerGlassBorder, CircleShape)
                             .clickable {
                                 showInviteFriendSheet = true
                             },
@@ -2433,20 +2614,21 @@ fun VoiceRoomScreen(
                     ) {
                         CustomShareArrowIcon(tint = currentTheme.primaryTextColor, modifier = Modifier.size(18.dp))
                     }
-                    
+
                     // More (DropdownMenu Container)
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .shadow(2.dp, CircleShape)
-                            .background(currentTheme.cardBgColor, CircleShape)
-                            .border(1.dp, currentTheme.cardBorderColor, CircleShape)
+                            .shadow(5.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(headerGlassBg, CircleShape)
+                            .border(1.dp, headerGlassBorder, CircleShape)
                             .clickable { showThreeDotMenu = true },
                         contentAlignment = Alignment.Center
                     ) {
                         FunkyVerticalMoreIcon(
                             color = currentTheme.primaryTextColor,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                         
                         val menuBg = if (currentTheme.isDark) Color(0xFF1E293B).copy(alpha = 0.98f) else Color.White
@@ -2576,7 +2758,7 @@ fun VoiceRoomScreen(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isRoomDarkMode) Color(0xFF1E1A11) else Color(0xFFFFFBEB)
+                        containerColor = if (effectiveDarkMode) Color(0xFF1E1A11) else Color(0xFFFFFBEB)
                     ),
                     border = BorderStroke(
                         width = 1.dp,
@@ -2680,11 +2862,11 @@ fun VoiceRoomScreen(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isRoomDarkMode) Color(0xFF1E293B) else Color(0xFFFFFBEB)
+                        containerColor = if (effectiveDarkMode) Color(0xFF1E293B) else Color(0xFFFFFBEB)
                     ),
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (isRoomDarkMode) Color(0xFF334155) else Color(0xFFFEF3C7)
+                        color = if (effectiveDarkMode) Color(0xFF334155) else Color(0xFFFEF3C7)
                     )
                 ) {
                     Row(
@@ -2699,7 +2881,7 @@ fun VoiceRoomScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             FunkyLockIcon(
-                                color = if (isRoomDarkMode) Color(0xFFFBBF24) else Color(0xFFB45309),
+                                color = if (effectiveDarkMode) Color(0xFFFBBF24) else Color(0xFFB45309),
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
@@ -2708,14 +2890,14 @@ fun VoiceRoomScreen(
                                     text = "Private Room Code",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (isRoomDarkMode) Color.LightGray else Color.Gray
+                                    color = if (effectiveDarkMode) Color.LightGray else Color.Gray
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = joinCodeState.ifEmpty { "------" },
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (isRoomDarkMode) Color.White else Color.Black,
+                                    color = if (effectiveDarkMode) Color.White else Color.Black,
                                     letterSpacing = 2.sp
                                 )
                             }
@@ -2731,11 +2913,11 @@ fun VoiceRoomScreen(
                             },
                             modifier = Modifier
                                 .size(36.dp)
-                                .background(if (isRoomDarkMode) Color.White.copy(alpha = 0.1f) else Color.White, CircleShape)
+                                .background(if (effectiveDarkMode) Color.White.copy(alpha = 0.1f) else Color.White, CircleShape)
                         ) {
                             SoftShareIcon(
                                 size = 16.dp,
-                                color = if (isRoomDarkMode) Color.White else Color.Black
+                                color = if (effectiveDarkMode) Color.White else Color.Black
                             )
                         }
                     }
@@ -2781,7 +2963,7 @@ fun VoiceRoomScreen(
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isRoomDarkMode) Color(0xFF261E10) else Color(0xFFFFFBEB)
+                        containerColor = if (effectiveDarkMode) Color(0xFF261E10) else Color(0xFFFFFBEB)
                     ),
                     border = BorderStroke(
                         width = 1.dp,
@@ -2830,14 +3012,14 @@ fun VoiceRoomScreen(
                                     },
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isRoomDarkMode) Color.White else Color(0xFF0F172A),
+                                    color = if (effectiveDarkMode) Color.White else Color(0xFF0F172A),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "Requested to speak",
                                     fontSize = 11.sp,
-                                    color = if (isRoomDarkMode) Color.White.copy(alpha = 0.6f) else Color(0xFF92400E)
+                                    color = if (effectiveDarkMode) Color.White.copy(alpha = 0.6f) else Color(0xFF92400E)
                                 )
                             }
                         }
@@ -2850,7 +3032,7 @@ fun VoiceRoomScreen(
                             Box(
                                 modifier = Modifier
                                     .background(
-                                        if (isRoomDarkMode) Color.White.copy(alpha = 0.1f) else Color(0xFFF1F5F9),
+                                        if (effectiveDarkMode) Color.White.copy(alpha = 0.1f) else Color(0xFFF1F5F9),
                                         RoundedCornerShape(8.dp)
                                     )
                                     .clickable {
@@ -2862,7 +3044,7 @@ fun VoiceRoomScreen(
                                     text = "Decline",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isRoomDarkMode) Color.White.copy(alpha = 0.75f) else Color(0xFF475569)
+                                    color = if (effectiveDarkMode) Color.White.copy(alpha = 0.75f) else Color(0xFF475569)
                                 )
                             }
 
@@ -2902,39 +3084,37 @@ fun VoiceRoomScreen(
                 }
             }
 
-            // 1B. ROOM SCREEN SHARE BANNER / STAGE (Daily.co video-only; strictly flag-gated)
+            // 1B. ROOM SCREEN SHARE BANNER / LIVE BAR (Yeetalk-style background rendering; strictly flag-gated)
             if (appFlags.screenShareEnabled) {
                 if (isCurrentUserHost && (screenShareState.role == ScreenShareRole.SHARING || screenShareState.isConnecting)) {
                     HostScreenShareActiveBanner(
                         isConnecting = screenShareState.isConnecting,
                         viewerCount = screenShareState.remoteViewerCount,
-                        isDarkMode = isRoomDarkMode,
+                        isDarkMode = effectiveDarkMode,
                         onStopClick = {
                             RoomScreenShareManager.stopSessionAsync(context, "host_banner_stop")
                         }
                     )
-                } else if (!isCurrentUserHost && (screenShareState.role == ScreenShareRole.WATCHING || screenShareState.isConnecting)) {
-                    if (!isScreenShareFullscreen) {
-                        ViewerScreenShareStage(
-                            hostName = hostSeat.name,
-                            isConnecting = screenShareState.isConnecting,
-                            remoteScreenTrack = screenShareState.remoteScreenTrack,
-                            isDarkMode = isRoomDarkMode,
-                            onEnterFullscreen = { isScreenShareFullscreen = true },
-                            onStopWatching = {
-                                isScreenShareFullscreen = false
-                                RoomScreenShareManager.stopSessionAsync(context, "viewer_stop_button")
-                            }
-                        )
-                    }
+                } else if (isWatchingScreenShare) {
+                    ViewerScreenShareLiveBar(
+                        hostName = hostSeat.name,
+                        isConnecting = screenShareState.isConnecting,
+                        useFillMode = screenShareUseFillMode,
+                        onToggleScaleMode = { screenShareUseFillMode = !screenShareUseFillMode },
+                        onClearUiClick = { isScreenShareUiCleared = true },
+                        onStopWatching = {
+                            isScreenShareUiCleared = false
+                            RoomScreenShareManager.stopSessionAsync(context, "viewer_stop_button")
+                        }
+                    )
                 } else if (!isCurrentUserHost && screenShareState.activeShareRow != null) {
                     ViewerScreenShareBanner(
                         hostName = hostSeat.name,
-                        isDarkMode = isRoomDarkMode,
+                        isDarkMode = effectiveDarkMode,
                         onWatchClick = {
                             val shareId = screenShareState.activeShareRow?.id.orEmpty()
                             if (shareId.isNotBlank() && activeRoomId.isNotBlank()) {
-                                isScreenShareFullscreen = true
+                                isScreenShareUiCleared = false
                                 RoomScreenShareManager.startWatchingScreenShare(
                                     context = context,
                                     roomId = activeRoomId,
@@ -2955,7 +3135,7 @@ fun VoiceRoomScreen(
                         hasSubmittedThisSession = roomGameState.submittedSessionId == liveGameSession.id,
                         mySubmittedScore = roomGameState.mySubmittedScore,
                         isJoining = roomGameState.isJoiningGame,
-                        isDarkMode = isRoomDarkMode,
+                        isDarkMode = effectiveDarkMode,
                         onPlayClick = {
                             RoomGamesManager.joinGame(context, liveGameSession.id)
                         }
@@ -2968,7 +3148,7 @@ fun VoiceRoomScreen(
                             currentUserId = currentUserId,
                             serverClockOffsetMs = numberGuessState.serverClockOffsetMs,
                             isJoining = numberGuessState.isJoining,
-                            isDarkMode = isRoomDarkMode,
+                            isDarkMode = effectiveDarkMode,
                             onJoinClick = {
                                 NumberGuessManager.joinGame(context, liveNumberGame.gameId)
                             },
@@ -2989,7 +3169,7 @@ fun VoiceRoomScreen(
                 speakerSeats = speakerSeats,
                 speakerReactions = speakerReactions,
                 currentTheme = currentTheme,
-                isRoomDarkMode = isRoomDarkMode,
+                isRoomDarkMode = effectiveDarkMode,
                 activeRoomId = activeRoomId,
                 currentUserId = currentUserId,
                 scope = scope,
@@ -3021,7 +3201,7 @@ fun VoiceRoomScreen(
                 isCurrentUserHostOrModerator = isHostOrModerator,
                 onHostInviteSeatClick = { showPeopleSheet = true },
                 onRequestSpeakerSeat = handleRequestSpeakerSeat,
-                compactForKeyboard = isImeVisible || (!isCurrentUserHost && screenShareState.role == ScreenShareRole.WATCHING)
+                compactForKeyboard = isImeVisible || isWatchingScreenShare
             )
 
             // 3. MINIMAL COMPACT CHAT LOG ROW (flexes cleanly above keyboard)
@@ -3045,7 +3225,8 @@ fun VoiceRoomScreen(
                     isSpeakerRequestPending = isSpeakerRequestPending,
                     onSpeakerRequestPendingChange = { isSpeakerRequestPending = it },
                     activeRoomId = activeRoomId,
-                    scope = scope
+                    scope = scope,
+                    isOverLiveVideo = isWatchingScreenShare
                 )
             }
 
@@ -3130,7 +3311,7 @@ fun VoiceRoomScreen(
                 }
             }
 
-            // 4. ACTION BAR / SAY SOMETHING
+            // 4. ACTION BAR / SAY SOMETHING (Frosted Glass Pill + Gift Orb)
             val isChatBlocked = ModerationManager.isMessagingBlocked(myModerationStatus)
             val chatPlaceholder = when {
                 myModerationStatus?.action_type == "warning" && isChatBlocked -> "Messaging disabled (Warning active)"
@@ -3138,34 +3319,38 @@ fun VoiceRoomScreen(
                 myModerationStatus?.action_type == "suspend" && isChatBlocked -> "Account suspended"
                 else -> "Say something..."
             }
+            val composerGlassBg = when {
+                isImeVisible && !currentTheme.isDark -> Color.White.copy(alpha = 0.96f)
+                currentTheme.isDark -> Color(0xFF0F172A).copy(alpha = 0.68f)
+                else -> Color.White.copy(alpha = 0.86f)
+            }
+            val composerGlassBorder = when {
+                isImeVisible -> currentTheme.accentColor.copy(alpha = 0.72f)
+                currentTheme.isDark -> Color.White.copy(alpha = 0.16f)
+                else -> Color.White.copy(alpha = 0.96f)
+            }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .clip(RoundedCornerShape(100.dp))
-                        .background(
-                            if (isImeVisible && !currentTheme.isDark) Color.White else currentTheme.cardBgColor,
-                            RoundedCornerShape(100.dp)
-                        )
-                        .border(
-                            1.dp,
-                            if (isImeVisible) currentTheme.accentColor.copy(alpha = 0.65f) else currentTheme.cardBorderColor,
-                            RoundedCornerShape(100.dp)
-                        )
+                        .shadow(4.dp, RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(composerGlassBg, RoundedCornerShape(24.dp))
+                        .border(1.dp, composerGlassBorder, RoundedCornerShape(24.dp))
                         .clickable(enabled = !isChatBlocked) {
                             try {
                                 roomChatInputFocusRequester.requestFocus()
                             } catch (_: Exception) {}
                         }
-                        .padding(start = 16.dp, end = 12.dp),
+                        .padding(start = 16.dp, end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     androidx.compose.foundation.text.BasicTextField(
@@ -3207,27 +3392,35 @@ fun VoiceRoomScreen(
                             }
                         }
                     )
-                    CustomMoodSmileOutline(
-                        tint = if (showEmojiPicker) currentTheme.accentColor else currentTheme.secondaryTextColor,
+                    Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
-                            .clickable { showEmojiPicker = !showEmojiPicker }
-                            .padding(3.dp)
-                    )
+                            .clickable { showEmojiPicker = !showEmojiPicker },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CustomMoodSmileOutline(
+                            tint = if (showEmojiPicker) currentTheme.accentColor else currentTheme.secondaryTextColor,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                     if (chatInputValue.isNotBlank()) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .background(currentTheme.accentColor)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(currentTheme.accentColor, ChillPurpleAccent)
+                                    )
+                                )
                                 .clickable { onSendRoomMessage(chatInputValue) },
                             contentAlignment = Alignment.Center
                         ) {
                             FunkySendIcon(
                                 color = Color.White,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
@@ -3236,21 +3429,24 @@ fun VoiceRoomScreen(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .shadow(1.dp, CircleShape)
+                        .shadow(5.dp, CircleShape)
                         .clip(CircleShape)
-                        .background(currentTheme.cardBgColor)
-                        .border(
-                            1.dp,
-                            currentTheme.cardBorderColor,
-                            CircleShape
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFFEC4899).copy(alpha = if (currentTheme.isDark) 0.24f else 0.16f),
+                                    composerGlassBg
+                                )
+                            )
                         )
+                        .border(1.dp, Color(0xFFEC4899).copy(alpha = 0.35f), CircleShape)
                         .clickable {
                             giftTargetUserId = null
                             showGiftSheet = true
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    CustomGiftBoxIcon(tint = Color(0xFFEC4899), modifier = Modifier.size(24.dp))
+                    CustomGiftBoxIcon(tint = Color(0xFFEC4899), modifier = Modifier.size(22.dp))
                 }
             }
 
@@ -3258,15 +3454,16 @@ fun VoiceRoomScreen(
                 androidx.compose.foundation.lazy.LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .shadow(8.dp, RoundedCornerShape(22.dp))
                         .background(
-                            if (currentTheme.isDark) Color(0xFF1E293B).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.95f),
-                            RoundedCornerShape(20.dp)
+                            if (currentTheme.isDark) Color(0xFF0F172A).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.94f),
+                            RoundedCornerShape(22.dp)
                         )
                         .border(
                             1.dp,
-                            if (currentTheme.isDark) Color.White.copy(alpha = 0.15f) else Color(0xFFF3F4F6),
-                            RoundedCornerShape(20.dp)
+                            if (currentTheme.isDark) Color.White.copy(alpha = 0.16f) else Color.White,
+                            RoundedCornerShape(22.dp)
                         )
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -3280,7 +3477,6 @@ fun VoiceRoomScreen(
                                 .size(42.dp)
                                 .clickable {
                                     val uid = currentUserId.ifBlank { SupabaseSessionManager.getUserId(context) ?: "anon_user" }
-                                    // Ephemeral Supabase Realtime Broadcast to per-room channel realtime:room:{id}
                                     VoiceRoomRealtimeManager.broadcastEmoji(activeRoomId, url, uid)
 
                                     val reactionId = FloatingEmojiId(url, System.currentTimeMillis() + index)
@@ -3289,8 +3485,7 @@ fun VoiceRoomScreen(
                                     val randomSpeaker = speakers.random().name
                                     val current = speakerReactions[randomSpeaker] ?: emptyList()
                                     speakerReactions[randomSpeaker] = current + reactionId
-                                    
-                                    // Make the room feel alive by randomly triggering a second speaker occasionally
+
                                     if (Math.random() > 0.4) {
                                         val anotherSpeaker = speakers.random().name
                                         if (anotherSpeaker != randomSpeaker) {
@@ -3305,158 +3500,196 @@ fun VoiceRoomScreen(
                 }
             }
 
-            // 5. BOTTOM NAVIGATION BAR SYSTEM (hidden when keyboard is open so "Say something..." stays right above keyboard)
+            // 5. FLOATING FROSTED GLASS BOTTOM DOCK (hidden when keyboard is open)
             androidx.compose.animation.AnimatedVisibility(visible = !isImeVisible) {
-                val inactiveIconTint = if (isRoomDarkMode) Color(0xFFD1D5DB) else Color.Gray
-                Row(
+                val inactiveIconTint = if (effectiveDarkMode) Color(0xFFE2E8F0) else Color(0xFF475569)
+                val dockBg = if (effectiveDarkMode) {
+                    Color(0xFF0F172A).copy(alpha = 0.78f)
+                } else {
+                    Color.White.copy(alpha = 0.88f)
+                }
+                val dockBorder = if (effectiveDarkMode) {
+                    Color.White.copy(alpha = 0.15f)
+                } else {
+                    Color.White.copy(alpha = 0.96f)
+                }
+
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                VoiceBottomBarItem(
-                    icon = { CustomChatBubbleIcon(tint = if (isRoomDarkMode) Color(0xFFC084FC) else ChillPurpleAccent, modifier = Modifier.size(24.dp)) },
-                    label = "Chat",
-                    tint = if (isRoomDarkMode) Color(0xFFC084FC) else ChillPurpleAccent,
-                    hasDot = true,
-                    onClick = { showChatSheet = true }
-                )
-                val realPeopleCount = if (participantsData.isNotEmpty()) participantsData.size else allRoomSeats.size.coerceAtLeast(1)
-                val isHost = (currentUserId == roomHostId)
-                val peopleBadge = if (isHost && pendingSpeakerRequests.isNotEmpty()) {
-                    "+${pendingSpeakerRequests.size}"
-                } else {
-                    "$realPeopleCount"
-                }
-                VoiceBottomBarItem(
-                    icon = { CustomPeopleGroupIcon(tint = if (isHost && pendingSpeakerRequests.isNotEmpty()) ChillGoldIcon else inactiveIconTint, modifier = Modifier.size(26.dp)) },
-                    label = "People",
-                    tint = if (isHost && pendingSpeakerRequests.isNotEmpty()) ChillGoldIcon else inactiveIconTint,
-                    badgeText = peopleBadge,
-                    onClick = { showPeopleSheet = true }
-                )
-
-                val myParticipant = participantsData.find { it.user_id == currentUserId }
-                val myRole = myParticipant?.role ?: if (isHost) "speaker" else "listener"
-                val isListener = !isHost && (myRole == "listener")
-
-                if (isListener) {
-                    val isPending = (isSpeakerRequestPending || mySpeakerRequestStatus == "pending")
-                    // Listener-side Request to Speak Action Bubble
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.offset(y = (-6).dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shadow(10.dp, RoundedCornerShape(30.dp))
+                            .clip(RoundedCornerShape(30.dp))
+                            .background(dockBg, RoundedCornerShape(30.dp))
+                            .border(1.dp, dockBorder, RoundedCornerShape(30.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .shadow(6.dp, CircleShape)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isPending) Color(0xFF3F3F46) else ChillGoldIcon
+                        VoiceBottomBarItem(
+                            icon = { CustomChatBubbleIcon(tint = if (effectiveDarkMode) Color(0xFFC084FC) else ChillPurpleAccent, modifier = Modifier.size(22.dp)) },
+                            label = "Chat",
+                            tint = if (effectiveDarkMode) Color(0xFFC084FC) else ChillPurpleAccent,
+                            hasDot = true,
+                            onClick = { showChatSheet = true }
+                        )
+                        val realPeopleCount = if (participantsData.isNotEmpty()) participantsData.size else allRoomSeats.size.coerceAtLeast(1)
+                        val isHost = (currentUserId == roomHostId)
+                        val peopleBadge = if (isHost && pendingSpeakerRequests.isNotEmpty()) {
+                            "+${pendingSpeakerRequests.size}"
+                        } else {
+                            "$realPeopleCount"
+                        }
+                        VoiceBottomBarItem(
+                            icon = { CustomPeopleGroupIcon(tint = if (isHost && pendingSpeakerRequests.isNotEmpty()) ChillGoldIcon else inactiveIconTint, modifier = Modifier.size(24.dp)) },
+                            label = "People",
+                            tint = if (isHost && pendingSpeakerRequests.isNotEmpty()) ChillGoldIcon else inactiveIconTint,
+                            badgeText = peopleBadge,
+                            onClick = { showPeopleSheet = true }
+                        )
+
+                        val myParticipant = participantsData.find { it.user_id == currentUserId }
+                        val myRole = myParticipant?.role ?: if (isHost) "speaker" else "listener"
+                        val isListener = !isHost && (myRole == "listener")
+
+                        if (isListener) {
+                            val isPending = (isSpeakerRequestPending || mySpeakerRequestStatus == "pending")
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .shadow(8.dp, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isPending) {
+                                                Brush.linearGradient(listOf(Color(0xFF475569), Color(0xFF334155)))
+                                            } else {
+                                                Brush.linearGradient(listOf(Color(0xFFFFD54F), ChillGoldIcon))
+                                            }
+                                        )
+                                        .border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                                        .clickable(enabled = !isSpeakerRequestSubmitting) {
+                                            handleRequestSpeakerSeat()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isPending) {
+                                        CustomPendingHourglassIcon(
+                                            tint = Color.White,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    } else {
+                                        CustomRaisedHandIcon(
+                                            tint = Color(0xFF1E1B18),
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = if (isPending) "Requested" else "Speak",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isPending) Color(0xFF94A3B8) else ChillGoldIcon
                                 )
-                                .clickable(enabled = !isSpeakerRequestSubmitting) {
-                                    handleRequestSpeakerSeat()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isPending) {
-                                CustomPendingHourglassIcon(
-                                    tint = Color.White,
-                                    modifier = Modifier.size(30.dp)
-                                )
-                            } else {
-                                CustomRaisedHandIcon(
-                                    tint = Color.White,
-                                    modifier = Modifier.size(30.dp)
+                            }
+                        } else {
+                            // Main Mic Action Orb for Speakers and Host
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .shadow(8.dp, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isMicOn) {
+                                                Brush.linearGradient(listOf(Color(0xFFFFD54F), ChillGoldIcon))
+                                            } else {
+                                                Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFDC2626)))
+                                            }
+                                        )
+                                        .border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                                        .clickable {
+                                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            } else {
+                                                com.example.realtime.RoomMicController.toggleMic(context)
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CustomMicIcon(
+                                        tint = if (isMicOn) Color(0xFF1E1B18) else Color.White,
+                                        modifier = Modifier.size(25.dp),
+                                        isMuted = !isMicOn
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = if (isMicOn) "Mic On" else "Mic Off",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isMicOn) ChillGoldIcon else Color(0xFFEF4444)
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (isPending) "Requested" else "Request to Speak",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isPending) Color(0xFFA1A1AA) else ChillGoldIcon
+
+                        VoiceBottomBarItem(
+                            icon = { CustomReactionSmileIcon(tint = inactiveIconTint, modifier = Modifier.size(22.dp)) },
+                            label = "React",
+                            tint = inactiveIconTint,
+                            onClick = { showReactionsBar = !showReactionsBar }
                         )
-                    }
-                } else {
-                    // Main Mic Action Bubble for Speakers and Host
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.offset(y = (-6).dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .shadow(6.dp, CircleShape)
-                                .clip(CircleShape)
-                                .background(if (isMicOn) ChillGoldIcon else Color(0xFFE53935))
-                                .clickable {
-                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    } else {
-                                        com.example.realtime.RoomMicController.toggleMic(context)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CustomMicIcon(tint = if (isMicOn) Color.Black else Color.White, modifier = Modifier.size(28.dp), isMuted = !isMicOn)
+
+                        var showMoreFeaturesSheet by remember { mutableStateOf(false) }
+                        VoiceBottomBarItem(
+                            icon = { CustomGridMoreIcon(tint = inactiveIconTint, modifier = Modifier.size(21.dp)) },
+                            label = "More",
+                            tint = inactiveIconTint,
+                            onClick = { showMoreFeaturesSheet = true }
+                        )
+
+                        if (showMoreFeaturesSheet) {
+                            ModalBottomSheet(
+                                onDismissRequest = { showMoreFeaturesSheet = false },
+                                sheetState = sheetState,
+                                containerColor = rawTheme.cardBgColor,
+                                dragHandle = { BottomSheetDefaults.DragHandle() },
+                                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                            ) {
+                                MoreFeaturesBottomSheetContent(
+                                    currentThemeIndex = selectedThemeIndex,
+                                    isDarkMode = rawTheme.isDark,
+                                    onThemeSelect = { selectedThemeIndex = it },
+                                    onDismiss = { showMoreFeaturesSheet = false }
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (isMicOn) "Mic On" else "Mic Off",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isMicOn) ChillGoldIcon else Color(0xFFE53935)
-                        )
                     }
                 }
-
-                VoiceBottomBarItem(
-                    icon = { CustomReactionSmileIcon(tint = inactiveIconTint, modifier = Modifier.size(24.dp)) },
-                    label = "Reactions",
-                    tint = inactiveIconTint,
-                    onClick = { showReactionsBar = !showReactionsBar }
-                )
-
-                var showMoreFeaturesSheet by remember { mutableStateOf(false) }
-                VoiceBottomBarItem(
-                    icon = { CustomGridMoreIcon(tint = inactiveIconTint, modifier = Modifier.size(22.dp)) },
-                    label = "More",
-                    tint = inactiveIconTint,
-                    onClick = { showMoreFeaturesSheet = true }
-                )
-                
-                if (showMoreFeaturesSheet) {
-                    ModalBottomSheet(
-                        onDismissRequest = { showMoreFeaturesSheet = false },
-                        sheetState = sheetState,
-                        containerColor = currentTheme.cardBgColor,
-                        dragHandle = { BottomSheetDefaults.DragHandle() },
-                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-                    ) {
-                        MoreFeaturesBottomSheetContent(
-                            currentThemeIndex = selectedThemeIndex,
-                            isDarkMode = currentTheme.isDark,
-                            onThemeSelect = { selectedThemeIndex = it },
-                            onDismiss = { showMoreFeaturesSheet = false }
-                        )
-                    }
-                }
-            }
             }
         }
     }
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        activeReactions.toList().forEach { reaction ->
-            androidx.compose.runtime.key(reaction.id) {
-                FloatingEmojiAnimation(url = reaction.url, onComplete = { activeReactions.remove(reaction) })
+    if (!isScreenShareUiCleared) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            activeReactions.toList().forEach { reaction ->
+                androidx.compose.runtime.key(reaction.id) {
+                    FloatingEmojiAnimation(url = reaction.url, onComplete = { activeReactions.remove(reaction) })
+                }
             }
         }
     }
@@ -4531,36 +4764,6 @@ fun VoiceRoomScreen(
             )
         }
     }
-
-    // Discord-style Full-Screen Screen Share viewer overlay
-    if (
-        appFlags.screenShareEnabled &&
-        !isCurrentUserHost &&
-        isScreenShareFullscreen &&
-        (screenShareState.role == ScreenShareRole.WATCHING || screenShareState.isConnecting) &&
-        roomGameState.phase != RoomGamePhase.PLAYING &&
-        !numberGuessState.isOverlayOpen
-    ) {
-        ViewerScreenShareFullscreenOverlay(
-            hostName = hostSeat.name,
-            isConnecting = screenShareState.isConnecting,
-            remoteScreenTrack = screenShareState.remoteScreenTrack,
-            canUseMic = isSpeaker,
-            isMicOn = isMicOn,
-            onToggleMic = {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                } else {
-                    com.example.realtime.RoomMicController.toggleMic(context)
-                }
-            },
-            onMinimize = { isScreenShareFullscreen = false },
-            onStopWatching = {
-                isScreenShareFullscreen = false
-                RoomScreenShareManager.stopSessionAsync(context, "viewer_stop_button")
-            }
-        )
-    }
 }
 
 private fun triggerUserEntryAnimation(context: android.content.Context, userId: String, userName: String) {
@@ -5025,9 +5228,12 @@ fun VoiceBottomBarItem(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = Modifier
+            .defaultMinSize(minWidth = 50.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
-            .padding(horizontal = 4.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
         Box {
             Box(
@@ -5042,7 +5248,7 @@ fun VoiceBottomBarItem(
                         .align(Alignment.TopEnd)
                         .offset(x = 4.dp, y = (-2).dp)
                         .size(8.dp)
-                        .background(Color.Red, CircleShape)
+                        .background(Color(0xFFEF4444), CircleShape)
                         .border(1.5.dp, Color.White, CircleShape)
                 )
             }
@@ -5050,9 +5256,9 @@ fun VoiceBottomBarItem(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 12.dp, y = (-4).dp)
-                        .background(ChillPurpleAccent, CircleShape)
-                        .padding(horizontal = 4.dp, vertical = 0.dp)
+                        .offset(x = 12.dp, y = (-5).dp)
+                        .background(ChillPurpleAccent, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
                 ) {
                     Text(
                         text = badgeText,
@@ -5063,12 +5269,13 @@ fun VoiceBottomBarItem(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             color = tint,
-            fontWeight = if (tint != Color.Gray) FontWeight.Bold else FontWeight.Medium
+            fontWeight = if (tint != Color.Gray) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
         )
     }
 }
