@@ -522,7 +522,10 @@ fun ProfileTabContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(funkyColors.bg)
+            .then(
+                if (funkyColors.isMinimalGradient) Modifier.background(funkyColors.ambientBgBrush())
+                else Modifier.background(funkyColors.bg)
+            )
     ) {
         if (isProfileLoading && !hasProfileContent) {
             ProfileSkeleton()
@@ -544,7 +547,7 @@ fun ProfileTabContent(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .background(funkyColors.bg),
+                .background(if (funkyColors.isMinimalGradient) Color.Transparent else funkyColors.bg),
             contentPadding = PaddingValues(bottom = 90.dp)
         ) {
             // -----------------------------------------------------------------

@@ -79,6 +79,8 @@ fun SettingsScreen(
     val coroutineScope = rememberCoroutineScope()
     val funkyColors = LocalFunkyColors.current
     val isDark = LocalAppDarkTheme.current
+    val themeStyle by AppThemeManager.themeStyle.collectAsState()
+    var showMinimalGradientStudio by remember { mutableStateOf(false) }
     val pushDebugState by PushNotificationManager.debugState.collectAsState()
     val usageDataEnabled by TelemetryManager.isUsageDataEnabled.collectAsState()
     val supportUnread by SupportChatManager.unreadCount.collectAsState()
@@ -87,12 +89,15 @@ fun SettingsScreen(
     val appFlags by com.example.AppFlagsRepository.flags.collectAsState()
     val capturedDiagnostics by com.example.diagnostics.CrashAndErrorReporter.issues.collectAsState()
 
-    BackHandler { onBack() }
+    BackHandler(enabled = !showMinimalGradientStudio) { onBack() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(funkyColors.bg)
+            .then(
+                if (funkyColors.isMinimalGradient) Modifier.background(funkyColors.ambientBgBrush())
+                else Modifier.background(funkyColors.bg)
+            )
     ) {
         Column(
             modifier = Modifier
@@ -207,8 +212,16 @@ fun SettingsScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = funkyColors.ink
                                 )
+                                val themeSummary = when {
+                                    themeStyle == com.example.ui.theme.AppThemeStyle.YEETALK_GRADIENT && isDark ->
+                                        "Yeetalk Minimal Gradient · Dark"
+                                    themeStyle == com.example.ui.theme.AppThemeStyle.YEETALK_GRADIENT ->
+                                        "Yeetalk Minimal Gradient · Light"
+                                    isDark -> "Warm Brownish Dark + Mango"
+                                    else -> "Cream White + Mango (Default)"
+                                }
                                 Text(
-                                    text = if (isDark) "Warm Brownish Dark + Mango" else "Cream White + Mango (Default)",
+                                    text = themeSummary,
                                     fontSize = 12.sp,
                                     color = funkyColors.mute
                                 )
@@ -219,6 +232,7 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            val isClassic = themeStyle == com.example.ui.theme.AppThemeStyle.CLASSIC
                             ThemeChoiceCard(
                                 title = "Cream Light",
                                 subtitle = "Cream & Mango",
@@ -226,8 +240,8 @@ fun SettingsScreen(
                                 previewAccent = Color(0xFFFFB627),
                                 iconRes = R.drawable.ic_sun,
                                 iconTint = Color(0xFFF59E0B),
-                                selected = !isDark,
-                                onClick = { AppThemeManager.setDarkTheme(context, false) },
+                                selected = isClassic && !isDark,
+                                onClick = { AppThemeManager.resetToClassicTheme(context, false) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("settings_theme_light")
@@ -239,13 +253,17 @@ fun SettingsScreen(
                                 previewAccent = Color(0xFFFFB627),
                                 iconRes = R.drawable.ic_moon,
                                 iconTint = Color(0xFF8B5CF6),
-                                selected = isDark,
-                                onClick = { AppThemeManager.setDarkTheme(context, true) },
+                                selected = isClassic && isDark,
+                                onClick = { AppThemeManager.resetToClassicTheme(context, true) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("settings_theme_dark")
                             )
                         }
+
+                        com.example.ui.screens.store.YeetalkMinimalThemeStoreBanner(
+                            onOpenStudio = { showMinimalGradientStudio = true }
+                        )
                     }
                 }
 
@@ -1102,6 +1120,12 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+
+        if (showMinimalGradientStudio) {
+            com.example.ui.screens.store.MinimalGradientThemeStudioDialog(
+                onDismiss = { showMinimalGradientStudio = false }
+            )
         }
     }
 }

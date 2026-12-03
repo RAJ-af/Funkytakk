@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,10 +36,19 @@ fun HomeBottomBar(
     val isAppDark = LocalAppDarkTheme.current
     val funkyColors = LocalFunkyColors.current
 
-    val barContainerColor = if (isAppDark) funkyColors.surface else Color(0xFFFFFDF8)
-    val activeIconColor = if (isAppDark) funkyColors.mango else Color(0xFF1F1607)
+    val barContainerColor = when {
+        funkyColors.isMinimalGradient -> funkyColors.surface.copy(alpha = 0.94f)
+        isAppDark -> funkyColors.surface
+        else -> Color(0xFFFFFDF8)
+    }
+    val activeIconColor = when {
+        funkyColors.isMinimalGradient -> funkyColors.onMango
+        isAppDark -> funkyColors.mango
+        else -> Color(0xFF1F1607)
+    }
     val inactiveIconColor = if (isAppDark) funkyColors.mute else Color(0xFF7B6F5B)
     val activePillColor = if (isAppDark) funkyColors.soft else Color(0xFFFFE58F)
+    val activePillBrush = if (funkyColors.isMinimalGradient) funkyColors.accentBrush() else null
 
     Surface(
         modifier = Modifier
@@ -67,6 +77,7 @@ fun HomeBottomBar(
                     label = "Home",
                     isSelected = activeTab == "home",
                     activePillColor = activePillColor,
+                    activePillBrush = activePillBrush,
                     onClick = { onTabSelected("home") },
                     icon = {
                         FunkyHomeIcon(
@@ -82,6 +93,7 @@ fun HomeBottomBar(
                     label = "Discover",
                     isSelected = isDiscoverSelected,
                     activePillColor = activePillColor,
+                    activePillBrush = activePillBrush,
                     onClick = { onTabSelected("discover") },
                     icon = {
                         FunkyDiscoverIcon(
@@ -97,6 +109,7 @@ fun HomeBottomBar(
                     label = "Moments",
                     isSelected = isMomentsTab,
                     activePillColor = activePillColor,
+                    activePillBrush = activePillBrush,
                     onClick = { onTabSelected("moments") },
                     icon = {
                         FunkyGlobeIcon(
@@ -111,6 +124,7 @@ fun HomeBottomBar(
                     label = "Chats",
                     isSelected = activeTab == "chats",
                     activePillColor = activePillColor,
+                    activePillBrush = activePillBrush,
                     onClick = { onTabSelected("chats") },
                     badgeCount = unreadChatCount.coerceAtLeast(0),
                     badgeBorderColor = barContainerColor,
@@ -128,6 +142,7 @@ fun HomeBottomBar(
                     label = "Profile",
                     isSelected = activeTab == "profile",
                     activePillColor = activePillColor,
+                    activePillBrush = activePillBrush,
                     onClick = { onTabSelected("profile") },
                     badgeCount = profileBadgeCount.coerceAtLeast(0),
                     badgeBorderColor = barContainerColor,
@@ -148,6 +163,7 @@ private fun BottomNavItem(
     label: String,
     isSelected: Boolean,
     activePillColor: Color,
+    activePillBrush: Brush? = null,
     onClick: () -> Unit,
     icon: @Composable () -> Unit,
     badgeCount: Int = 0,
@@ -172,9 +188,12 @@ private fun BottomNavItem(
                 .clip(RoundedCornerShape(18.dp))
                 .then(
                     if (isSelected) {
-                        Modifier
-                            .background(activePillColor)
-                            .padding(horizontal = 18.dp, vertical = 9.dp)
+                        val bgMod = if (activePillBrush != null) {
+                            Modifier.background(activePillBrush)
+                        } else {
+                            Modifier.background(activePillColor)
+                        }
+                        bgMod.padding(horizontal = 18.dp, vertical = 9.dp)
                     } else {
                         Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
                     }

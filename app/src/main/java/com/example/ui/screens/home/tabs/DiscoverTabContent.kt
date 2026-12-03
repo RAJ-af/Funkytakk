@@ -429,7 +429,10 @@ fun DiscoverTabContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(funkyColors.bg)
+            .then(
+                if (funkyColors.isMinimalGradient) Modifier.background(funkyColors.ambientBgBrush())
+                else Modifier.background(funkyColors.bg)
+            )
     ) {
         Column(
             modifier = Modifier.fillMaxSize()

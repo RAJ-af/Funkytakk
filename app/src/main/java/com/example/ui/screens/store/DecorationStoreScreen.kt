@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -131,8 +132,9 @@ fun DecorationStoreScreen(
     val appFlags by com.example.AppFlagsRepository.flags.collectAsState()
 
     var showCardWorkshop by remember { mutableStateOf(false) }
+    var showMinimalGradientStudio by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = !showCardWorkshop) { onDismiss() }
+    BackHandler(enabled = !showCardWorkshop && !showMinimalGradientStudio) { onDismiss() }
 
     val walletBalance by CosmeticsManager.userWalletBalance.collectAsState()
     val myCosmetics by CosmeticsManager.myCosmetics.collectAsState()
@@ -247,8 +249,14 @@ fun DecorationStoreScreen(
         }
     }
 
+    val funkyColors = LocalFunkyColors.current
     Scaffold(
-        containerColor = ColorBg,
+        containerColor = if (funkyColors.isMinimalGradient) Color.Transparent else ColorBg,
+        modifier = if (funkyColors.isMinimalGradient) {
+            Modifier.background(funkyColors.ambientBgBrush())
+        } else {
+            Modifier
+        },
         topBar = {
             StoreTopBar(
                 coinsBalance = walletBalance,
@@ -317,12 +325,12 @@ fun DecorationStoreScreen(
                             onRetry = { loadStoreData() }
                         )
                     }
-                    allItems.isEmpty() -> {
+                    allItems.isEmpty() && selectedTab != StoreTab.ALL && selectedTab != StoreTab.THEME -> {
                         // Requirement 8: Empty State
                         StoreEmptyState(onRefresh = { loadStoreData() })
                     }
                     selectedTab == StoreTab.ALL -> {
-                        // "All" Tab: Each category has 4 items row & "View All"
+                        // "All" Tab: Each category has 4 items row & "View All" + Customizer Studios
                         StoreAllTabContent(
                             allItems = allItems,
                             currentUserAvatar = currentUserAvatar,
@@ -347,7 +355,8 @@ fun DecorationStoreScreen(
                                 }
                             },
                             onPlayMiniPreview = { activeMiniPreviewItem = it },
-                            onOpenCardWorkshop = { showCardWorkshop = true }
+                            onOpenCardWorkshop = { showCardWorkshop = true },
+                            onOpenMinimalGradientStudio = { showMinimalGradientStudio = true }
                         )
                     }
                     else -> {
@@ -368,7 +377,8 @@ fun DecorationStoreScreen(
                                 }
                             },
                             onUnequipItem = { executeUnequip(it) },
-                            onPlayMiniPreview = { activeMiniPreviewItem = it }
+                            onPlayMiniPreview = { activeMiniPreviewItem = it },
+                            onOpenMinimalGradientStudio = { showMinimalGradientStudio = true }
                         )
                     }
                 }
@@ -447,6 +457,12 @@ fun DecorationStoreScreen(
             onDismiss = { showCardWorkshop = false }
         )
     }
+
+    if (showMinimalGradientStudio) {
+        MinimalGradientThemeStudioDialog(
+            onDismiss = { showMinimalGradientStudio = false }
+        )
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -462,7 +478,7 @@ private fun StoreTopBar(
     val context = LocalContext.current
     val isDark = LocalAppDarkTheme.current
     Surface(
-        color = ColorBg,
+        color = if (LocalFunkyColors.current.isMinimalGradient) Color.Transparent else ColorBg,
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
@@ -641,7 +657,8 @@ private fun StoreAllTabContent(
     onUnequipItem: (StoreItemRow) -> Unit,
     onViewAllCategory: (String) -> Unit,
     onPlayMiniPreview: (StoreItemRow) -> Unit,
-    onOpenCardWorkshop: () -> Unit = {}
+    onOpenCardWorkshop: () -> Unit = {},
+    onOpenMinimalGradientStudio: () -> Unit = {}
 ) {
     val categories = remember {
         listOf("avatar_frame", "name_effect", "entry_animation", "bubble_theme", "chat_bg")
@@ -651,6 +668,13 @@ private fun StoreAllTabContent(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 120.dp)
     ) {
+        item(key = "minimal_gradient_theme_banner") {
+            YeetalkMinimalThemeStoreBanner(
+                onOpenStudio = onOpenMinimalGradientStudio,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp)
+            )
+        }
+
         item(key = "card_workshop_banner") {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -658,7 +682,7 @@ private fun StoreAllTabContent(
                 border = BorderStroke(2.dp, Color(0xFF1A1A1A)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp)
                     .testTag("store_open_card_workshop_card")
                     .clip(RoundedCornerShape(22.dp))
                     .clickable { onOpenCardWorkshop() }
@@ -780,9 +804,10 @@ private fun StoreCategoryTabContent(
     selectedItemIds: Set<Long>,
     onSelectItem: (StoreItemRow) -> Unit,
     onUnequipItem: (StoreItemRow) -> Unit,
-    onPlayMiniPreview: (StoreItemRow) -> Unit
+    onPlayMiniPreview: (StoreItemRow) -> Unit,
+    onOpenMinimalGradientStudio: () -> Unit = {}
 ) {
-    if (items.isEmpty()) {
+    if (items.isEmpty() && categoryType != "chat_bg") {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
@@ -803,6 +828,14 @@ private fun StoreCategoryTabContent(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (categoryType == "chat_bg") {
+            item(key = "minimal_gradient_theme_header", span = { GridItemSpan(2) }) {
+                YeetalkMinimalThemeStoreBanner(
+                    onOpenStudio = onOpenMinimalGradientStudio,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+        }
         items(items, key = { it.id }) { item ->
             StoreItemCard(
                 item = item,

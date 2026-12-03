@@ -174,9 +174,14 @@ fun HomeHeader(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(if (isOnline) funkyColors.mango else funkyColors.soft)
                     .then(
-                        if (!isOnline) Modifier.border(1.dp, funkyColors.line, CircleShape) else Modifier
+                        when {
+                            !isOnline -> Modifier
+                                .background(funkyColors.soft)
+                                .border(1.dp, funkyColors.line, CircleShape)
+                            funkyColors.isMinimalGradient -> Modifier.background(funkyColors.accentBrush())
+                            else -> Modifier.background(funkyColors.mango)
+                        }
                     )
                     .clickable(enabled = isOnline) { onCreateRoom() }
                     .testTag("home_create_room_button"),

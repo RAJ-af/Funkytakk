@@ -8,7 +8,9 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import com.example.ui.theme.LocalFunkyColors
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -301,8 +303,44 @@ fun ProvideChatTheme(
     textScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
+    val funkyColors = LocalFunkyColors.current
+    val baseColors = remember(preset, darkTheme) { chatColors(preset, darkTheme) }
+    val resolvedColors = remember(baseColors, funkyColors, darkTheme) {
+        if (funkyColors.isMinimalGradient) {
+            val accent = funkyColors.mango
+            val readableAccent = if (darkTheme) lerp(accent, Color.White, 0.30f) else lerp(accent, Color(0xFF0F172A), 0.30f)
+            val outgoing = if (darkTheme) {
+                lerp(Color(0xFF141B2D), accent, 0.36f)
+            } else {
+                lerp(Color.White, accent, 0.18f)
+            }
+            baseColors.copy(
+                isDark = darkTheme,
+                wallpaper = funkyColors.bg,
+                incomingBubble = if (darkTheme) funkyColors.surface else Color.White,
+                outgoingBubble = outgoing,
+                text = funkyColors.ink,
+                textSecondary = funkyColors.mute,
+                textSecondaryOut = if (darkTheme) Color(0xFFCBD5E1) else Color(0xFF334155),
+                accentIn = accent,
+                accentOut = readableAccent,
+                tickRead = readableAccent,
+                hairline = funkyColors.line,
+                voiceButtonIn = accent,
+                onVoiceButtonIn = funkyColors.onMango,
+                voiceButtonOut = readableAccent,
+                onVoiceButtonOut = if (darkTheme) Color(0xFF090D16) else Color.White,
+                surface = funkyColors.surface,
+                surfaceVariant = funkyColors.soft,
+                brand = accent,
+                onBrand = funkyColors.onMango
+            )
+        } else {
+            baseColors
+        }
+    }
     CompositionLocalProvider(
-        LocalChatColors provides chatColors(preset, darkTheme),
+        LocalChatColors provides resolvedColors,
         LocalChatTextScale provides textScale.coerceIn(0.85f, 1.4f),
         LocalReduceMotion provides rememberReduceMotion(),
         content = content,

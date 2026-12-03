@@ -107,23 +107,34 @@ fun HomeGreetingCard(
         ?: currentUserProfile.username?.ifBlank { null }
         ?: "Friend")
 
+    val cardBorder = if (funkyColors.isMinimalGradient) funkyColors.line else config.borderColor
+    val effectiveAccent = if (funkyColors.isMinimalGradient) funkyColors.mango else config.accentColor
+    val cardBgBrush = if (funkyColors.isMinimalGradient) {
+        Brush.horizontalGradient(
+            colors = listOf(
+                funkyColors.soft.copy(alpha = if (isDark) 0.72f else 0.85f),
+                funkyColors.surface.copy(alpha = if (isDark) 0.88f else 0.96f)
+            )
+        )
+    } else {
+        Brush.horizontalGradient(
+            colors = listOf(config.sheenBg.copy(alpha = 0.6f), config.containerBg)
+        )
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp, vertical = 6.dp)
-            .shadow(3.dp, RoundedCornerShape(24.dp)),
+            .shadow(if (isDark) 2.dp else 3.dp, RoundedCornerShape(24.dp)),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, config.borderColor)
+        border = BorderStroke(1.dp, cardBorder)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(config.sheenBg.copy(alpha = 0.6f), config.containerBg)
-                    )
-                )
+                .background(cardBgBrush)
                 .padding(horizontal = 18.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -132,7 +143,7 @@ fun HomeGreetingCard(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(config.accentColor.copy(alpha = 0.16f)),
+                    .background(effectiveAccent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.size(28.dp)) {
@@ -144,7 +155,7 @@ fun HomeGreetingCard(
                         TimeOfDay.MORNING, TimeOfDay.AFTERNOON -> {
                             val sunRadius = w * 0.26f
                             drawCircle(
-                                color = config.accentColor,
+                                color = effectiveAccent,
                                 radius = sunRadius,
                                 center = center
                             )
@@ -158,7 +169,7 @@ fun HomeGreetingCard(
                                 val ex = center.x + outerRay * Math.cos(angle).toFloat()
                                 val ey = center.y + outerRay * Math.sin(angle).toFloat()
                                 drawLine(
-                                    color = config.accentColor,
+                                    color = effectiveAccent,
                                     start = Offset(sx, sy),
                                     end = Offset(ex, ey),
                                     strokeWidth = 1.8.dp.toPx(),
@@ -169,7 +180,7 @@ fun HomeGreetingCard(
                         TimeOfDay.EVENING -> {
                             val sunRadius = w * 0.28f
                             drawArc(
-                                color = config.accentColor,
+                                color = effectiveAccent,
                                 startAngle = 180f,
                                 sweepAngle = 180f,
                                 useCenter = true,
@@ -177,14 +188,14 @@ fun HomeGreetingCard(
                                 size = Size(sunRadius * 2, sunRadius * 2)
                             )
                             drawLine(
-                                color = config.accentColor,
+                                color = effectiveAccent,
                                 start = Offset(w * 0.12f, center.y + 1.dp.toPx()),
                                 end = Offset(w * 0.88f, center.y + 1.dp.toPx()),
                                 strokeWidth = 2.dp.toPx(),
                                 cap = StrokeCap.Round
                             )
                             drawLine(
-                                color = config.accentColor.copy(alpha = 0.5f),
+                                color = effectiveAccent.copy(alpha = 0.5f),
                                 start = Offset(w * 0.25f, center.y + 5.dp.toPx()),
                                 end = Offset(w * 0.75f, center.y + 5.dp.toPx()),
                                 strokeWidth = 1.5.dp.toPx(),
@@ -208,19 +219,19 @@ fun HomeGreetingCard(
                             }
                             drawPath(
                                 path = moonPath,
-                                color = config.accentColor
+                                color = effectiveAccent
                             )
                             val starX = w * 0.78f
                             val starY = h * 0.32f
                             drawLine(
-                                color = config.accentColor,
+                                color = effectiveAccent,
                                 start = Offset(starX - 2.5.dp.toPx(), starY),
                                 end = Offset(starX + 2.5.dp.toPx(), starY),
                                 strokeWidth = 1.5.dp.toPx(),
                                 cap = StrokeCap.Round
                             )
                             drawLine(
-                                color = config.accentColor,
+                                color = effectiveAccent,
                                 start = Offset(starX, starY - 2.5.dp.toPx()),
                                 end = Offset(starX, starY + 2.5.dp.toPx()),
                                 strokeWidth = 1.5.dp.toPx(),

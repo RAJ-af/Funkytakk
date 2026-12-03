@@ -325,7 +325,7 @@ fun GroupChatScreen(
 
     ProvideChatTheme(
         preset = chatPreset,
-        darkTheme = false,
+        darkTheme = com.example.ui.theme.LocalAppDarkTheme.current,
         textScale = chatTextScale
     ) {
         val colors = LocalChatColors.current

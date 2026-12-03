@@ -611,9 +611,16 @@ fun HomeScreen(
 
     val funkyColors = com.example.ui.theme.LocalFunkyColors.current
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (funkyColors.isMinimalGradient) Modifier.background(funkyColors.ambientBgBrush())
+                else Modifier.background(funkyColors.bg)
+            )
+    ) {
         Scaffold(
-            containerColor = funkyColors.bg,
+            containerColor = if (funkyColors.isMinimalGradient) Color.Transparent else funkyColors.bg,
             bottomBar = {
                 if (!shouldHideBottomBar) {
                     HomeBottomBar(

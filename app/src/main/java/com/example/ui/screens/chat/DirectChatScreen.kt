@@ -498,7 +498,7 @@ fun DirectChatScreen(
 
     ProvideChatTheme(
         preset = chatPreset,
-        darkTheme = false,
+        darkTheme = com.example.ui.theme.LocalAppDarkTheme.current,
         textScale = chatTextScale
     ) {
         val colors = LocalChatColors.current
@@ -1204,7 +1204,7 @@ fun DirectChatScreen(
                     .padding(paddingValues)
             ) {
                 if (myChatBgConfig != null) {
-                    com.example.store.ChatBackground(config = myChatBgConfig, isDark = false, modifier = Modifier.fillMaxSize())
+                    com.example.store.ChatBackground(config = myChatBgConfig, isDark = colors.isDark, modifier = Modifier.fillMaxSize())
                 } else {
                     TelegramAmbientWallpaper(colors = colors, modifier = Modifier.fillMaxSize())
                 }
