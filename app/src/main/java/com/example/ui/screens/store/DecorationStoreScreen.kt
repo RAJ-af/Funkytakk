@@ -96,7 +96,8 @@ enum class StoreTab(val displayName: String, val categoryType: String?) {
     NAME("Name", "name_effect"),
     ENTRY("Entry", "entry_animation"),
     BUBBLE("Bubble", "bubble_theme"),
-    THEME("Theme", "chat_bg")
+    THEME("Theme", "chat_bg"),
+    EXPERIMENTS("Experiments", "experiments")
 }
 
 private fun getCategoryDisplayName(type: String): String = when (type) {
@@ -116,6 +117,7 @@ private fun getCategoryIcon(type: String): String = when (type) {
     "entry_animation" -> "🚀"
     "bubble_theme" -> "💬"
     "chat_bg" -> "🎨"
+    "experiments" -> "🧪"
     else -> "✨"
 }
 
@@ -314,6 +316,11 @@ fun DecorationStoreScreen(
                     .weight(1f)
             ) {
                 when {
+                    selectedTab == StoreTab.EXPERIMENTS -> {
+                        com.example.ui.screens.experiments.ExperimentsHubContent(
+                            onOpenMinimalGradientStudio = { showMinimalGradientStudio = true }
+                        )
+                    }
                     isLoading -> {
                         // Requirement 8: Skeleton Loading State
                         StoreSkeletonLoading()
@@ -669,7 +676,7 @@ private fun StoreAllTabContent(
         contentPadding = PaddingValues(bottom = 120.dp)
     ) {
         item(key = "minimal_gradient_theme_banner") {
-            YeetalkMinimalThemeStoreBanner(
+            MinimalGradientThemeStoreBanner(
                 onOpenStudio = onOpenMinimalGradientStudio,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp)
             )
@@ -830,7 +837,7 @@ private fun StoreCategoryTabContent(
     ) {
         if (categoryType == "chat_bg") {
             item(key = "minimal_gradient_theme_header", span = { GridItemSpan(2) }) {
-                YeetalkMinimalThemeStoreBanner(
+                MinimalGradientThemeStoreBanner(
                     onOpenStudio = onOpenMinimalGradientStudio,
                     modifier = Modifier.padding(bottom = 4.dp)
                 )

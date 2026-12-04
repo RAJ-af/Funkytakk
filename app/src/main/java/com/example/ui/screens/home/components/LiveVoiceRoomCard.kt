@@ -40,7 +40,9 @@ import com.example.R
 import com.example.ui.components.CircleFlag
 import com.example.ui.components.SoftHeadsetIcon
 import com.example.ui.screens.home.models.CustomRoom
+import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
+import com.example.ui.theme.LocalUiExperiments
 
 @Composable
 fun LiveVoiceRoomCard(
@@ -49,6 +51,8 @@ fun LiveVoiceRoomCard(
     onJoin: () -> Unit
 ) {
     val funkyColors = LocalFunkyColors.current
+    val isDark = LocalAppDarkTheme.current
+    val uiExperiments = LocalUiExperiments.current
     val infiniteTransition = rememberInfiniteTransition(label = "liveDot")
     val livePulseAlpha by infiniteTransition.animateFloat(
         initialValue = 1f,
@@ -60,6 +64,289 @@ fun LiveVoiceRoomCard(
         label = "liveDotAlpha"
     )
 
+    // MODERN MINIMALIST GRADIENT VOICE ROOM CARD
+    if (uiExperiments.useModernHome) {
+        val cardBorder = if (funkyColors.isMinimalGradient) {
+            funkyColors.accentBorderBrush(0.35f)
+        } else {
+            Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
+        }
+        val scrimTop = if (isDark) Color(0xFF0A0F1C).copy(alpha = 0.56f) else Color.White.copy(alpha = 0.72f)
+        val scrimBottom = if (isDark) Color(0xFF070B14).copy(alpha = 0.90f) else funkyColors.surface.copy(alpha = 0.94f)
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 7.dp)
+                .height(198.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .clickable { onJoin() }
+                .testTag("voice_room_card_${room.id}"),
+            shape = RoundedCornerShape(28.dp),
+            color = funkyColors.glassSurfaceColor(),
+            border = BorderStroke(1.dp, cardBorder),
+            shadowElevation = if (isDark) 3.dp else 6.dp
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                AnimatedRoomBanner(
+                    styleIndex = index,
+                    imageUrl = room.imageUrl,
+                    overlayColor = room.overlayColor,
+                    modifier = Modifier.fillMaxSize()
+                )
+                // Clean minimalist ambient gradient veil ensuring high-contrast legibility
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(scrimTop, scrimBottom)
+                            )
+                        )
+                )
+                // Top-left soft accent glow
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    funkyColors.mango.copy(alpha = if (isDark) 0.22f else 0.14f),
+                                    funkyColors.secondaryAccent.copy(alpha = if (isDark) 0.10f else 0.08f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Top Row: Glass Language Pill + Pulsing LIVE Badge
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(funkyColors.surface.copy(alpha = if (isDark) 0.72f else 0.92f))
+                                .border(0.8.dp, funkyColors.line, RoundedCornerShape(100.dp))
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            CircleFlag(
+                                countryCode = room.flagCode.ifBlank { room.language },
+                                allowProgramming = false,
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clip(CircleShape)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = room.language,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = funkyColors.ink
+                            )
+                        }
+
+                        val appFlags by com.example.AppFlagsRepository.flags.collectAsState()
+                        if (appFlags.vipEnabled || !room.badgeText.equals("VIP", ignoreCase = true)) {
+                            val isLiveBadge = room.badgeText.equals("LIVE", ignoreCase = true)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .background(
+                                        if (isLiveBadge) room.badgeColor.copy(alpha = 0.92f)
+                                        else funkyColors.mango.copy(alpha = 0.92f)
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                if (isLiveBadge) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .alpha(livePulseAlpha)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                    )
+                                }
+                                Text(
+                                    text = room.badgeText,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (isLiveBadge) Color.White else funkyColors.onMango,
+                                    letterSpacing = 0.4.sp
+                                )
+                            }
+                        }
+                    }
+
+                    // Middle Row: Editorial Room Title, Subtitle, Minimal Topic Tag
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = room.title,
+                            fontSize = 19.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = funkyColors.ink,
+                            letterSpacing = (-0.3).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = room.subtitle,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = funkyColors.mute,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (room.tag.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(funkyColors.soft.copy(alpha = 0.75f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = room.tag,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = funkyColors.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Bottom Row: Overlapping Mini Avatars + Stats + Smooth Gradient Join Pill
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val avatarContext = LocalContext.current
+                            val avatarSizePx = with(LocalDensity.current) { 28.dp.roundToPx() }.coerceIn(48, 128)
+                            room.avatars.take(3).forEachIndexed { idx, url ->
+                                val req = androidx.compose.runtime.remember(url, avatarSizePx) {
+                                    ImageRequest.Builder(avatarContext)
+                                        .data(url)
+                                        .size(avatarSizePx, avatarSizePx)
+                                        .scale(Scale.FILL)
+                                        .memoryCacheKey("room_avatar_${url}_$avatarSizePx")
+                                        .diskCacheKey(url)
+                                        .placeholder(R.drawable.male_avatar_1781324792347)
+                                        .error(R.drawable.male_avatar_1781324792347)
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = req,
+                                    contentDescription = "Participant avatar",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .offset(x = (-(idx * 9)).dp)
+                                        .size(28.dp)
+                                        .border(1.5.dp, funkyColors.surface, CircleShape)
+                                        .clip(CircleShape)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = (-(room.avatars.take(3).size * 9)).dp)
+                                    .size(28.dp)
+                                    .border(1.5.dp, funkyColors.surface, CircleShape)
+                                    .clip(CircleShape)
+                                    .background(funkyColors.soft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "+${room.speakingCount + room.listeningCount}",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = funkyColors.ink
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .background(funkyColors.surface.copy(alpha = if (isDark) 0.74f else 0.92f))
+                                    .border(0.8.dp, funkyColors.line, RoundedCornerShape(100.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_mic),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                        tint = funkyColors.mango
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "${room.speakingCount}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = funkyColors.ink
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    SoftHeadsetIcon(
+                                        size = 12.dp,
+                                        color = funkyColors.mute
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "${room.listeningCount}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = funkyColors.ink
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .background(funkyColors.accentBrush())
+                                    .clickable { onJoin() }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Join",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = funkyColors.onMango,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // CLASSIC (OLD) VOICE ROOM CARD
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -86,7 +373,6 @@ fun LiveVoiceRoomCard(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Row (Language pill & LIVE / VIP badge)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -148,7 +434,6 @@ fun LiveVoiceRoomCard(
                     }
                 }
 
-                // Middle Row (Theme-aware Title, Subtitle & Topic Chip)
                 Column {
                     Text(
                         text = room.title,
@@ -186,7 +471,6 @@ fun LiveVoiceRoomCard(
                     }
                 }
 
-                // Bottom Row (Stacked participants, Stats pill & glossy Join CTA)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -278,7 +562,8 @@ fun LiveVoiceRoomCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(100.dp))
                                 .background(
-                                    Brush.horizontalGradient(
+                                    if (funkyColors.isMinimalGradient) funkyColors.accentBrush()
+                                    else Brush.horizontalGradient(
                                         colors = listOf(Color(0xFFFFD54F), funkyColors.mango)
                                     )
                                 )

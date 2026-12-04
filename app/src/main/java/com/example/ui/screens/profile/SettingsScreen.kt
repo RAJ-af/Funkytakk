@@ -73,7 +73,8 @@ fun SettingsScreen(
     onOpenLoggedInDevices: () -> Unit = {},
     onOpenDebugGallery: () -> Unit,
     onLogout: () -> Unit,
-    onDeleteAccount: () -> Unit
+    onDeleteAccount: () -> Unit,
+    initialTab: Int = 0
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -81,6 +82,7 @@ fun SettingsScreen(
     val isDark = LocalAppDarkTheme.current
     val themeStyle by AppThemeManager.themeStyle.collectAsState()
     var showMinimalGradientStudio by remember { mutableStateOf(false) }
+    var selectedSettingsTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     val pushDebugState by PushNotificationManager.debugState.collectAsState()
     val usageDataEnabled by TelemetryManager.isUsageDataEnabled.collectAsState()
     val supportUnread by SupportChatManager.unreadCount.collectAsState()
@@ -163,6 +165,56 @@ fun SettingsScreen(
                 }
             }
 
+            // Top Segmented Tabs: General | Experiments
+            Surface(
+                shape = RoundedCornerShape(100.dp),
+                color = funkyColors.glassSurfaceColor(),
+                border = BorderStroke(1.dp, funkyColors.line),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("General", "Experiments").forEachIndexed { idx, tabLabel ->
+                        val active = selectedSettingsTab == idx
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(RoundedCornerShape(100.dp))
+                                .then(
+                                    if (active) Modifier.background(funkyColors.accentBrush())
+                                    else Modifier
+                                )
+                                .clickable { selectedSettingsTab = idx }
+                                .testTag(if (idx == 0) "settings_tab_general" else "settings_tab_experiments"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (idx == 1) "$tabLabel  ·  New" else tabLabel,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                color = if (active) funkyColors.onMango else funkyColors.mute
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (selectedSettingsTab == 1) {
+                com.example.ui.screens.experiments.ExperimentsHubContent(
+                    onOpenMinimalGradientStudio = { showMinimalGradientStudio = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            } else {
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -213,10 +265,10 @@ fun SettingsScreen(
                                     color = funkyColors.ink
                                 )
                                 val themeSummary = when {
-                                    themeStyle == com.example.ui.theme.AppThemeStyle.YEETALK_GRADIENT && isDark ->
-                                        "Yeetalk Minimal Gradient · Dark"
-                                    themeStyle == com.example.ui.theme.AppThemeStyle.YEETALK_GRADIENT ->
-                                        "Yeetalk Minimal Gradient · Light"
+                                    themeStyle == com.example.ui.theme.AppThemeStyle.MINIMAL_GRADIENT && isDark ->
+                                        "Minimal Gradient · Dark"
+                                    themeStyle == com.example.ui.theme.AppThemeStyle.MINIMAL_GRADIENT ->
+                                        "Minimal Gradient · Light"
                                     isDark -> "Warm Brownish Dark + Mango"
                                     else -> "Cream White + Mango (Default)"
                                 }
@@ -261,7 +313,7 @@ fun SettingsScreen(
                             )
                         }
 
-                        com.example.ui.screens.store.YeetalkMinimalThemeStoreBanner(
+                        com.example.ui.screens.store.MinimalGradientThemeStoreBanner(
                             onOpenStudio = { showMinimalGradientStudio = true }
                         )
                     }
@@ -1119,6 +1171,7 @@ fun SettingsScreen(
                         onClick = onDeleteAccount
                     )
                 }
+            }
             }
         }
 

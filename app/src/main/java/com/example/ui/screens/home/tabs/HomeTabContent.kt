@@ -57,6 +57,7 @@ fun HomeTabContent(
     onFriendClick: (FollowedFriend) -> Unit = {}
 ) {
     val funkyColors = LocalFunkyColors.current
+    val uiExperiments = com.example.ui.theme.LocalUiExperiments.current
     val chipSelectedLanguage = when (selectedLanguageFilters.size) {
         0 -> "All"
         1 -> selectedLanguageFilters.first()
@@ -82,16 +83,20 @@ fun HomeTabContent(
         // 2. MOTIVATIONAL GREETING CARD
         item {
             HomeGreetingCard(
-                currentUserProfile = currentUserProfile
+                currentUserProfile = currentUserProfile,
+                onOpenLeaderboard = if (uiExperiments.useModernHome) onOpenLeaderboard else null,
+                onOpenSpinOffers = if (uiExperiments.useModernHome) onOpenSpinOffers else null
             )
         }
 
-        // 2.2 QUICK ACCESS: LIVE LEADERBOARD & SPECIAL OFFERS SPIN
-        item {
-            HomeQuickAccessStrip(
-                onOpenLeaderboard = onOpenLeaderboard,
-                onOpenSpinOffers = onOpenSpinOffers
-            )
+        // 2.2 QUICK ACCESS: LIVE LEADERBOARD & SPECIAL OFFERS SPIN (Classic separate strip)
+        if (!uiExperiments.useModernHome) {
+            item {
+                HomeQuickAccessStrip(
+                    onOpenLeaderboard = onOpenLeaderboard,
+                    onOpenSpinOffers = onOpenSpinOffers
+                )
+            }
         }
 
         // 2.5 FOLLOWED FRIENDS STORIES WITH LIVE WAVEFORM SPEAKING OVERLAYS

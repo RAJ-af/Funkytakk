@@ -18,13 +18,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -41,9 +41,11 @@ import com.example.R
 import com.example.ui.theme.AppThemeManager
 import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.FunkyColors
+import com.example.ui.theme.GradientFlowStyle
 import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
-import com.example.ui.theme.YeetalkMinimalGradientPresets
+import com.example.ui.theme.MinimalGradientPresets
+import com.example.ui.theme.MinimalSurfaceStyle
 import com.example.ui.theme.buildMinimalGradientFunkyColors
 import com.example.ui.theme.contrastInkFor
 import kotlin.math.abs
@@ -113,13 +115,23 @@ private fun hslToComposeColor(hue: Float, sat: Float, light: Float): Color {
     )
 }
 
+private fun harmonizeSecondaryFrom(primary: Color): Color {
+    val (h, s, l) = colorToHslTriple(primary)
+    val shiftedHue = (h + 44f) % 360f
+    return hslToComposeColor(
+        hue = shiftedHue,
+        sat = (s * 0.96f).coerceIn(0.45f, 0.92f),
+        light = (l + 0.06f).coerceIn(0.40f, 0.68f)
+    )
+}
+
 private fun colorToHexLabel(color: Color): String {
     val rgb = color.toArgb() and 0xFFFFFF
     return String.format("#%06X", rgb)
 }
 
 @Composable
-fun YeetalkMinimalThemeStoreBanner(
+fun MinimalGradientThemeStoreBanner(
     onOpenStudio: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -128,20 +140,27 @@ fun YeetalkMinimalThemeStoreBanner(
     val themeStyle by AppThemeManager.themeStyle.collectAsState()
     val customConfig by AppThemeManager.customGradientConfig.collectAsState()
 
-    val isGradientActive = themeStyle == AppThemeStyle.YEETALK_GRADIENT
+    val isGradientActive = themeStyle == AppThemeStyle.MINIMAL_GRADIENT
     val c1 = customConfig.primaryColor
     val c2 = customConfig.secondaryColor ?: c1
 
-    val previewPalette = remember(isDark, c1, c2) {
-        buildMinimalGradientFunkyColors(isDark = isDark, primaryColor = c1, secondaryColor = customConfig.secondaryColor)
+    val previewPalette = remember(isDark, c1, customConfig) {
+        buildMinimalGradientFunkyColors(
+            isDark = isDark,
+            primaryColor = c1,
+            secondaryColor = customConfig.secondaryColor,
+            flowStyle = customConfig.flowStyle,
+            glowIntensity = customConfig.glowIntensity,
+            surfaceStyle = customConfig.surfaceStyle
+        )
     }
 
     val cardBgBrush = if (isDark) {
         Brush.linearGradient(
             listOf(
-                Color(0xFF0E1320),
-                c1.copy(alpha = 0.22f),
-                Color(0xFF101726)
+                Color(0xFF0C111E),
+                c1.copy(alpha = 0.24f),
+                c2.copy(alpha = 0.14f)
             )
         )
     } else {
@@ -158,11 +177,11 @@ fun YeetalkMinimalThemeStoreBanner(
         shape = RoundedCornerShape(22.dp),
         color = Color.Transparent,
         border = BorderStroke(
-            width = if (isGradientActive) 1.8.dp else 1.dp,
+            width = if (isGradientActive) 1.6.dp else 1.dp,
             brush = Brush.linearGradient(
                 listOf(
-                    c1.copy(alpha = if (isGradientActive) 0.9f else 0.45f),
-                    c2.copy(alpha = if (isGradientActive) 0.85f else 0.35f)
+                    c1.copy(alpha = if (isGradientActive) 0.92f else 0.45f),
+                    c2.copy(alpha = if (isGradientActive) 0.86f else 0.35f)
                 )
             )
         ),
@@ -180,13 +199,12 @@ fun YeetalkMinimalThemeStoreBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Minimal dual-color gradient orb icon
             Box(
                 modifier = Modifier
                     .size(50.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Brush.linearGradient(listOf(c1, c2)))
-                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
+                    .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -231,7 +249,7 @@ fun YeetalkMinimalThemeStoreBanner(
                     }
                 }
                 Text(
-                    text = "Yeetalk-style dark & light theme · pick 1 or 2 custom colors",
+                    text = "${customConfig.flowStyle.label} · ${if (isDark) "Dark" else "Light"} · ${customConfig.activeColorCount}/2 custom colors",
                     fontSize = 12.sp,
                     color = funkyColors.mute,
                     maxLines = 2,
@@ -243,11 +261,11 @@ fun YeetalkMinimalThemeStoreBanner(
                 modifier = Modifier
                     .clip(RoundedCornerShape(100.dp))
                     .background(Brush.linearGradient(listOf(c1, c2)))
-                    .padding(horizontal = 13.dp, vertical = 9.dp),
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (isGradientActive) "Edit" else "Style",
+                    text = if (isGradientActive) "Edit" else "Studio",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = contrastInkFor(c1)
@@ -270,22 +288,38 @@ fun MinimalGradientThemeStudioDialog(
     var draftPrimary by remember { mutableStateOf(storedConfig.primaryColor) }
     var draftSecondary by remember { mutableStateOf(Color(storedConfig.secondaryArgb)) }
     var draftUseSecondColor by remember { mutableStateOf(storedConfig.useSecondColor) }
+    var draftFlowStyle by remember { mutableStateOf(storedConfig.flowStyle) }
+    var draftGlowIntensity by remember { mutableFloatStateOf(storedConfig.glowIntensity) }
+    var draftSurfaceStyle by remember { mutableStateOf(storedConfig.surfaceStyle) }
     var editingSlot by remember { mutableIntStateOf(0) } // 0 = Color 1, 1 = Color 2
+    var previewScene by remember { mutableIntStateOf(0) } // 0 = Home, 1 = Room, 2 = Chats
 
     BackHandler { onDismiss() }
 
     val activeSlotColor = if (editingSlot == 0 || !draftUseSecondColor) draftPrimary else draftSecondary
     val (hslHue, hslSat, hslLight) = remember(activeSlotColor) { colorToHslTriple(activeSlotColor) }
 
-    val previewColors = remember(draftDark, draftPrimary, draftSecondary, draftUseSecondColor) {
+    val previewColors = remember(
+        draftDark,
+        draftPrimary,
+        draftSecondary,
+        draftUseSecondColor,
+        draftFlowStyle,
+        draftGlowIntensity,
+        draftSurfaceStyle
+    ) {
         buildMinimalGradientFunkyColors(
             isDark = draftDark,
             primaryColor = draftPrimary,
-            secondaryColor = if (draftUseSecondColor) draftSecondary else null
+            secondaryColor = if (draftUseSecondColor) draftSecondary else null,
+            flowStyle = draftFlowStyle,
+            glowIntensity = draftGlowIntensity,
+            surfaceStyle = draftSurfaceStyle
         )
     }
 
     val animBgTop by animateColorAsState(previewColors.bgGradient.first(), tween(220), label = "bgTop")
+    val animBgMid by animateColorAsState(previewColors.bgGradient[previewColors.bgGradient.size / 2], tween(220), label = "bgMid")
     val animBgBottom by animateColorAsState(previewColors.bgGradient.last(), tween(220), label = "bgBottom")
 
     fun updateActiveSlotColor(newColor: Color) {
@@ -303,12 +337,15 @@ fun MinimalGradientThemeStudioDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        Scaffold(
-            containerColor = Color.Transparent,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(animBgTop, animBgBottom))),
-            topBar = {
+                .background(Brush.verticalGradient(listOf(animBgTop, animBgMid, animBgBottom)))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                // Clean Edge-to-Edge Studio Top Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -327,7 +364,7 @@ fun MinimalGradientThemeStudioDialog(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(previewColors.surface.copy(alpha = 0.85f))
+                                .background(previewColors.glassSurfaceColor())
                                 .border(1.dp, previewColors.line, CircleShape)
                                 .testTag("theme_studio_back_button")
                         ) {
@@ -340,23 +377,23 @@ fun MinimalGradientThemeStudioDialog(
                         }
                         Column {
                             Text(
-                                text = "Minimal Gradient",
+                                text = "Gradient Studio",
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = previewColors.ink
                             )
                             Text(
-                                text = "Yeetalk style · ${if (draftUseSecondColor) "2 / 2" else "1 / 2"} custom colors",
+                                text = "${draftFlowStyle.label} · ${if (draftUseSecondColor) "2 / 2" else "1 / 2"} colors",
                                 fontSize = 12.sp,
                                 color = previewColors.mute
                             )
                         }
                     }
 
-                    // Dark / Light instant preview switcher
+                    // Instant Dark / Light Switcher
                     Surface(
                         shape = RoundedCornerShape(100.dp),
-                        color = previewColors.surface.copy(alpha = 0.9f),
+                        color = previewColors.glassSurfaceColor(),
                         border = BorderStroke(1.dp, previewColors.line),
                         modifier = Modifier
                             .clip(RoundedCornerShape(100.dp))
@@ -366,7 +403,7 @@ fun MinimalGradientThemeStudioDialog(
                         Row(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 48.dp)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -387,10 +424,485 @@ fun MinimalGradientThemeStudioDialog(
                         }
                     }
                 }
-            },
-            bottomBar = {
+
+                // Main Scrollable Studio Body
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // 1. LIVE INTERACTIVE MULTI-SCREEN PREVIEW
+                    StudioLivePreviewCard(
+                        previewColors = previewColors,
+                        primaryColor = draftPrimary,
+                        secondaryColor = if (draftUseSecondColor) draftSecondary else null,
+                        isDark = draftDark,
+                        previewScene = previewScene,
+                        onSelectScene = { previewScene = it }
+                    )
+
+                    // 2. CURATED MINIMAL PRESETS
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Curated Gradient Presets",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = previewColors.ink
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(MinimalGradientPresets, key = { it.id }) { preset ->
+                                val pColor = Color(preset.primaryArgb)
+                                val sColor = Color(preset.secondaryArgb)
+                                val isPresetSelected = draftPrimary.toArgb() == preset.primaryArgb &&
+                                    draftUseSecondColor == preset.useSecondColor &&
+                                    (!preset.useSecondColor || draftSecondary.toArgb() == preset.secondaryArgb)
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = previewColors.glassSurfaceColor(),
+                                    border = BorderStroke(
+                                        width = if (isPresetSelected) 1.8.dp else 1.dp,
+                                        color = if (isPresetSelected) pColor else previewColors.line
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            draftPrimary = pColor
+                                            draftSecondary = sColor
+                                            draftUseSecondColor = preset.useSecondColor
+                                            draftFlowStyle = preset.flowStyle
+                                            if (!preset.useSecondColor) editingSlot = 0
+                                        }
+                                        .testTag("theme_preset_${preset.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (preset.useSecondColor) {
+                                                        Brush.linearGradient(listOf(pColor, sColor))
+                                                    } else {
+                                                        Brush.linearGradient(listOf(pColor, pColor.copy(alpha = 0.65f)))
+                                                    }
+                                                )
+                                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = preset.name,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = previewColors.ink
+                                            )
+                                            Text(
+                                                text = preset.subtitle,
+                                                fontSize = 10.5.sp,
+                                                color = previewColors.mute
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. CUSTOM COLORS CARD (MAX 2 COLORS ENFORCED)
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = previewColors.glassSurfaceColor(),
+                        border = BorderStroke(1.dp, previewColors.line),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Custom Gradient Palette",
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = previewColors.ink
+                                    )
+                                    Text(
+                                        text = "Pick 1 monochrome or 2-color blend (max 2)",
+                                        fontSize = 11.5.sp,
+                                        color = previewColors.mute
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(100.dp),
+                                    color = previewColors.soft
+                                ) {
+                                    Text(
+                                        text = if (draftUseSecondColor) "2 / 2 Colors" else "1 / 2 Color",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = previewColors.mango,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+
+                            // Slot 1 & Slot 2 Cards + Swap + Harmonize
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ColorSlotSelectorCard(
+                                    label = "Color 1",
+                                    hex = colorToHexLabel(draftPrimary),
+                                    color = draftPrimary,
+                                    isSelected = editingSlot == 0 || !draftUseSecondColor,
+                                    previewColors = previewColors,
+                                    onClick = { editingSlot = 0 },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("theme_slot_primary")
+                                )
+
+                                IconButton(
+                                    onClick = {
+                                        if (draftUseSecondColor) {
+                                            val tmp = draftPrimary
+                                            draftPrimary = draftSecondary
+                                            draftSecondary = tmp
+                                        }
+                                    },
+                                    enabled = draftUseSecondColor,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(previewColors.soft.copy(alpha = if (draftUseSecondColor) 1f else 0.4f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.SwapHoriz,
+                                        contentDescription = "Swap Colors",
+                                        tint = if (draftUseSecondColor) previewColors.ink else previewColors.mute,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                ColorSlotSelectorCard(
+                                    label = if (draftUseSecondColor) "Color 2" else "Color 2 (Off)",
+                                    hex = if (draftUseSecondColor) colorToHexLabel(draftSecondary) else "Mono",
+                                    color = if (draftUseSecondColor) draftSecondary else previewColors.mute.copy(alpha = 0.25f),
+                                    isSelected = draftUseSecondColor && editingSlot == 1,
+                                    previewColors = previewColors,
+                                    onClick = {
+                                        if (!draftUseSecondColor) {
+                                            draftUseSecondColor = true
+                                        }
+                                        editingSlot = 1
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("theme_slot_secondary")
+                                )
+                            }
+
+                            // 2nd color toggle + Auto Harmonize button
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(previewColors.bg.copy(alpha = 0.65f))
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "2nd blend color",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = previewColors.ink
+                                    )
+                                    Switch(
+                                        checked = draftUseSecondColor,
+                                        onCheckedChange = { enabled ->
+                                            draftUseSecondColor = enabled
+                                            if (!enabled) editingSlot = 0
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = previewColors.onMango,
+                                            checkedTrackColor = previewColors.mango,
+                                            uncheckedThumbColor = previewColors.mute,
+                                            uncheckedTrackColor = previewColors.line
+                                        ),
+                                        modifier = Modifier.testTag("theme_second_color_switch")
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = previewColors.soft,
+                                    border = BorderStroke(1.dp, previewColors.line),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            draftUseSecondColor = true
+                                            draftSecondary = harmonizeSecondaryFrom(draftPrimary)
+                                            editingSlot = 1
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AutoAwesome,
+                                            contentDescription = "Auto match second color",
+                                            tint = previewColors.mango,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Match",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = previewColors.ink
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "Quick swatches for ${if (editingSlot == 1 && draftUseSecondColor) "Color 2" else "Color 1"}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = previewColors.mute
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                MinimalStudioSwatches.forEach { swatch ->
+                                    val isChosen = activeSlotColor.toArgb() == swatch.color.toArgb()
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch.color)
+                                            .border(
+                                                width = if (isChosen) 2.5.dp else 1.dp,
+                                                color = if (isChosen) previewColors.ink else Color.White.copy(alpha = 0.28f),
+                                                shape = CircleShape
+                                            )
+                                            .clickable { updateActiveSlotColor(swatch.color) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isChosen) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(contrastInkFor(swatch.color))
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // HSL Fine-tune Sliders (natural height so thumb is never clipped)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                StudioSliderRow(
+                                    label = "Hue",
+                                    valueText = "${hslHue.toInt()}°",
+                                    value = hslHue,
+                                    valueRange = 0f..360f,
+                                    accentColor = activeSlotColor,
+                                    previewColors = previewColors,
+                                    onValueChange = { nextHue ->
+                                        updateActiveSlotColor(
+                                            hslToComposeColor(nextHue, hslSat.coerceAtLeast(0.18f), hslLight)
+                                        )
+                                    }
+                                )
+                                StudioSliderRow(
+                                    label = "Saturation",
+                                    valueText = "${(hslSat * 100).toInt()}%",
+                                    value = hslSat,
+                                    valueRange = 0.05f..1f,
+                                    accentColor = activeSlotColor,
+                                    previewColors = previewColors,
+                                    onValueChange = { nextSat ->
+                                        updateActiveSlotColor(hslToComposeColor(hslHue, nextSat, hslLight))
+                                    }
+                                )
+                                StudioSliderRow(
+                                    label = "Brightness",
+                                    valueText = "${(hslLight * 100).toInt()}%",
+                                    value = hslLight,
+                                    valueRange = 0.24f..0.78f,
+                                    accentColor = activeSlotColor,
+                                    previewColors = previewColors,
+                                    onValueChange = { nextLight ->
+                                        updateActiveSlotColor(hslToComposeColor(hslHue, hslSat, nextLight))
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // 4. ADVANCED ATMOSPHERE & SURFACE ENGINE
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = previewColors.glassSurfaceColor(),
+                        border = BorderStroke(1.dp, previewColors.line),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Atmosphere & Surface Engine",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = previewColors.ink
+                            )
+
+                            Text(
+                                text = "Gradient Flow",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = previewColors.mute
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GradientFlowStyle.entries.forEach { flow ->
+                                    val selected = draftFlowStyle == flow
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color.Transparent,
+                                        border = BorderStroke(
+                                            width = if (selected) 1.6.dp else 1.dp,
+                                            color = if (selected) previewColors.mango else previewColors.line
+                                        ),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { draftFlowStyle = flow }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .then(
+                                                    if (selected) Modifier.background(previewColors.accentBrush())
+                                                    else Modifier.background(previewColors.bg.copy(alpha = 0.6f))
+                                                )
+                                                .padding(horizontal = 14.dp, vertical = 9.dp)
+                                        ) {
+                                            Column {
+                                                Text(
+                                                    text = flow.label,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (selected) previewColors.onMango else previewColors.ink
+                                                )
+                                                Text(
+                                                    text = flow.subtitle,
+                                                    fontSize = 10.sp,
+                                                    color = if (selected) previewColors.onMango.copy(alpha = 0.85f) else previewColors.mute
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            StudioSliderRow(
+                                label = "Ambient Glow Intensity",
+                                valueText = "${(draftGlowIntensity * 100).toInt()}%",
+                                value = draftGlowIntensity,
+                                valueRange = 0.25f..1.0f,
+                                accentColor = previewColors.mango,
+                                previewColors = previewColors,
+                                onValueChange = { draftGlowIntensity = it }
+                            )
+
+                            Text(
+                                text = "Card Surface Style",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = previewColors.mute
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MinimalSurfaceStyle.entries.forEach { surfaceMode ->
+                                    val selected = draftSurfaceStyle == surfaceMode
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) previewColors.soft else previewColors.bg.copy(alpha = 0.6f),
+                                        border = BorderStroke(
+                                            width = if (selected) 1.6.dp else 1.dp,
+                                            color = if (selected) previewColors.mango else previewColors.line
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { draftSurfaceStyle = surfaceMode }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 42.dp)
+                                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = surfaceMode.label,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selected) previewColors.mango else previewColors.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                // Bottom Action Bar (with explicit navigationBarsPadding)
                 Surface(
-                    color = previewColors.surface.copy(alpha = 0.94f),
+                    color = previewColors.glassSurfaceColor(0.95f),
                     border = BorderStroke(1.dp, previewColors.line),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -403,7 +915,7 @@ fun MinimalGradientThemeStudioDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (activeStyle == AppThemeStyle.YEETALK_GRADIENT) {
+                        if (activeStyle == AppThemeStyle.MINIMAL_GRADIENT) {
                             OutlinedButton(
                                 onClick = {
                                     AppThemeManager.resetToClassicTheme(context, isDark = draftDark)
@@ -436,7 +948,10 @@ fun MinimalGradientThemeStudioDialog(
                                         context = context,
                                         primaryColor = draftPrimary,
                                         secondaryColor = if (draftUseSecondColor) draftSecondary else null,
-                                        isDark = draftDark
+                                        isDark = draftDark,
+                                        flowStyle = draftFlowStyle,
+                                        glowIntensity = draftGlowIntensity,
+                                        surfaceStyle = draftSurfaceStyle
                                     )
                                     Toast.makeText(
                                         context,
@@ -458,310 +973,6 @@ fun MinimalGradientThemeStudioDialog(
                     }
                 }
             }
-        ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // 1. LIVE INTERACTIVE YEETALK MINIMAL PREVIEW
-                StudioLivePreviewCard(
-                    previewColors = previewColors,
-                    primaryColor = draftPrimary,
-                    secondaryColor = if (draftUseSecondColor) draftSecondary else null,
-                    isDark = draftDark
-                )
-
-                // 2. CURATED YEETALK MINIMAL PRESETS
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Minimal Presets",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = previewColors.ink
-                    )
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(YeetalkMinimalGradientPresets, key = { it.id }) { preset ->
-                            val pColor = Color(preset.primaryArgb)
-                            val sColor = Color(preset.secondaryArgb)
-                            val isPresetSelected = draftPrimary.toArgb() == preset.primaryArgb &&
-                                draftUseSecondColor == preset.useSecondColor &&
-                                (!preset.useSecondColor || draftSecondary.toArgb() == preset.secondaryArgb)
-
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = previewColors.surface.copy(alpha = 0.88f),
-                                border = BorderStroke(
-                                    width = if (isPresetSelected) 1.8.dp else 1.dp,
-                                    color = if (isPresetSelected) pColor else previewColors.line
-                                ),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
-                                        draftPrimary = pColor
-                                        draftSecondary = sColor
-                                        draftUseSecondColor = preset.useSecondColor
-                                        if (!preset.useSecondColor) editingSlot = 0
-                                    }
-                                    .testTag("theme_preset_${preset.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (preset.useSecondColor) {
-                                                    Brush.linearGradient(listOf(pColor, sColor))
-                                                } else {
-                                                    Brush.linearGradient(listOf(pColor, pColor.copy(alpha = 0.65f)))
-                                                }
-                                            )
-                                            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = preset.name,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = previewColors.ink
-                                        )
-                                        Text(
-                                            text = preset.subtitle,
-                                            fontSize = 10.5.sp,
-                                            color = previewColors.mute
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 3. CUSTOMIZE COLORS (MAX 2 COLORS ENFORCED)
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = previewColors.surface.copy(alpha = 0.90f),
-                    border = BorderStroke(1.dp, previewColors.line),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Custom Gradient Colors",
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = previewColors.ink
-                                )
-                                Text(
-                                    text = "Pick 1 monochrome or 2-color blend (max 2)",
-                                    fontSize = 11.5.sp,
-                                    color = previewColors.mute
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(100.dp),
-                                color = previewColors.soft
-                            ) {
-                                Text(
-                                    text = if (draftUseSecondColor) "2 / 2 Colors" else "1 / 2 Color",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = previewColors.mango,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-
-                        // Slot 1 & Slot 2 Cards + Swap button
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ColorSlotSelectorCard(
-                                label = "Color 1",
-                                hex = colorToHexLabel(draftPrimary),
-                                color = draftPrimary,
-                                isSelected = editingSlot == 0 || !draftUseSecondColor,
-                                previewColors = previewColors,
-                                onClick = { editingSlot = 0 },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("theme_slot_primary")
-                            )
-
-                            IconButton(
-                                onClick = {
-                                    if (draftUseSecondColor) {
-                                        val tmp = draftPrimary
-                                        draftPrimary = draftSecondary
-                                        draftSecondary = tmp
-                                    }
-                                },
-                                enabled = draftUseSecondColor,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(previewColors.soft.copy(alpha = if (draftUseSecondColor) 1f else 0.4f))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SwapHoriz,
-                                    contentDescription = "Swap Colors",
-                                    tint = if (draftUseSecondColor) previewColors.ink else previewColors.mute,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            ColorSlotSelectorCard(
-                                label = if (draftUseSecondColor) "Color 2" else "Color 2 (Off)",
-                                hex = if (draftUseSecondColor) colorToHexLabel(draftSecondary) else "Monochrome",
-                                color = if (draftUseSecondColor) draftSecondary else previewColors.mute.copy(alpha = 0.25f),
-                                isSelected = draftUseSecondColor && editingSlot == 1,
-                                previewColors = previewColors,
-                                onClick = {
-                                    if (!draftUseSecondColor) {
-                                        draftUseSecondColor = true
-                                    }
-                                    editingSlot = 1
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("theme_slot_secondary")
-                            )
-                        }
-
-                        // Toggle 2nd Color ON / OFF (1 vs 2 colors)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(previewColors.bg.copy(alpha = 0.65f))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Use 2nd blend color",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = previewColors.ink
-                            )
-                            Switch(
-                                checked = draftUseSecondColor,
-                                onCheckedChange = { enabled ->
-                                    draftUseSecondColor = enabled
-                                    if (!enabled) editingSlot = 0
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = previewColors.onMango,
-                                    checkedTrackColor = previewColors.mango,
-                                    uncheckedThumbColor = previewColors.mute,
-                                    uncheckedTrackColor = previewColors.line
-                                ),
-                                modifier = Modifier.testTag("theme_second_color_switch")
-                            )
-                        }
-
-                        // Minimalist Swatch Palette for Active Slot
-                        Text(
-                            text = "Tap a swatch for ${if (editingSlot == 1 && draftUseSecondColor) "Color 2" else "Color 1"}",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = previewColors.mute
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            MinimalStudioSwatches.forEach { swatch ->
-                                val isChosen = activeSlotColor.toArgb() == swatch.color.toArgb()
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(swatch.color)
-                                        .border(
-                                            width = if (isChosen) 2.5.dp else 1.dp,
-                                            color = if (isChosen) previewColors.ink else Color.White.copy(alpha = 0.28f),
-                                            shape = CircleShape
-                                        )
-                                        .clickable { updateActiveSlotColor(swatch.color) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isChosen) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(contrastInkFor(swatch.color))
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Fine-tune HSL sliders for complete freedom
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StudioSliderRow(
-                                label = "Hue",
-                                valueText = "${hslHue.toInt()}°",
-                                value = hslHue,
-                                valueRange = 0f..360f,
-                                accentColor = activeSlotColor,
-                                previewColors = previewColors,
-                                onValueChange = { nextHue ->
-                                    updateActiveSlotColor(hslToComposeColor(nextHue, hslSat.coerceAtLeast(0.18f), hslLight))
-                                }
-                            )
-                            StudioSliderRow(
-                                label = "Intensity",
-                                valueText = "${(hslSat * 100).toInt()}%",
-                                value = hslSat,
-                                valueRange = 0.05f..1f,
-                                accentColor = activeSlotColor,
-                                previewColors = previewColors,
-                                onValueChange = { nextSat ->
-                                    updateActiveSlotColor(hslToComposeColor(hslHue, nextSat, hslLight))
-                                }
-                            )
-                            StudioSliderRow(
-                                label = "Brightness",
-                                valueText = "${(hslLight * 100).toInt()}%",
-                                value = hslLight,
-                                valueRange = 0.24f..0.78f,
-                                accentColor = activeSlotColor,
-                                previewColors = previewColors,
-                                onValueChange = { nextLight ->
-                                    updateActiveSlotColor(hslToComposeColor(hslHue, hslSat, nextLight))
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-            }
         }
     }
 }
@@ -771,7 +982,9 @@ private fun StudioLivePreviewCard(
     previewColors: FunkyColors,
     primaryColor: Color,
     secondaryColor: Color?,
-    isDark: Boolean
+    isDark: Boolean,
+    previewScene: Int,
+    onSelectScene: (Int) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(26.dp),
@@ -786,157 +999,238 @@ private fun StudioLivePreviewCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Mini App Top Bar
+            // Top bar + Interactive Scene Switcher
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
                         text = "Funky",
-                        fontSize = 16.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = previewColors.ink
                     )
                     Text(
                         text = "Talk",
-                        fontSize = 16.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = previewColors.mango
                     )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(100.dp),
-                    color = previewColors.surface.copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, previewColors.line)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(primaryColor)
+                    )
+                    if (secondaryColor != null) {
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(primaryColor)
-                        )
-                        if (secondaryColor != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(secondaryColor)
-                            )
-                        }
-                        Text(
-                            text = if (isDark) "Dark Minimal" else "Light Minimal",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = previewColors.ink
+                                .background(secondaryColor)
                         )
                     }
                 }
-            }
 
-            // Frosted Glass Voice Room + Mini Chat Sample
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = previewColors.surface.copy(alpha = if (isDark) 0.86f else 0.94f),
-                border = BorderStroke(1.dp, previewColors.line),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(100.dp))
+                        .background(previewColors.glassSurfaceColor())
+                        .border(1.dp, previewColors.line, RoundedCornerShape(100.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Late Night Chill Lounge",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = previewColors.ink
-                            )
-                            Text(
-                                text = "English · Japanese · 8 online",
-                                fontSize = 11.sp,
-                                color = previewColors.mute
-                            )
-                        }
-
+                    listOf("Home", "Room", "Chat").forEachIndexed { idx, title ->
+                        val active = previewScene == idx
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(100.dp))
-                                .background(previewColors.accentBrush())
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .then(
+                                    if (active) Modifier.background(previewColors.accentBrush())
+                                    else Modifier
+                                )
+                                .clickable { onSelectScene(idx) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "Join",
-                                fontSize = 11.5.sp,
+                                text = title,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = previewColors.onMango
-                            )
-                        }
-                    }
-
-                    // Mini Chat Bubbles Preview
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = previewColors.soft
-                        ) {
-                            Text(
-                                text = "Minimal & clean ✨",
-                                fontSize = 11.sp,
-                                color = previewColors.ink,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(previewColors.accentBrush())
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "Love this gradient!",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = previewColors.onMango
+                                color = if (active) previewColors.onMango else previewColors.mute
                             )
                         }
                     }
                 }
             }
 
-            // Mini Bottom Bar Pill Preview
+            // Dynamic Mini Scene Preview
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = previewColors.surface.copy(alpha = 0.90f),
+                shape = RoundedCornerShape(20.dp),
+                color = previewColors.glassSurfaceColor(),
+                border = BorderStroke(1.dp, previewColors.line),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                when (previewScene) {
+                    0 -> {
+                        // Home Mini Card
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Good Evening, Alex",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = previewColors.ink
+                                    )
+                                    Text(
+                                        text = "12 live language circles · 4 friends online",
+                                        fontSize = 11.sp,
+                                        color = previewColors.mute
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(100.dp))
+                                        .background(previewColors.accentBrush())
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "LIVE",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = previewColors.onMango
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("English", "Japanese", "Korean").forEachIndexed { idx, lang ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(100.dp))
+                                            .then(
+                                                if (idx == 0) Modifier.background(previewColors.accentBrush())
+                                                else Modifier
+                                                    .background(previewColors.soft)
+                                                    .border(0.8.dp, previewColors.line, RoundedCornerShape(100.dp))
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = lang,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (idx == 0) previewColors.onMango else previewColors.ink
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    1 -> {
+                        // Voice Room Mini Card
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Late Night Chill Lounge",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = previewColors.ink
+                                )
+                                Text(
+                                    text = "English · Japanese · 8 listening",
+                                    fontSize = 11.sp,
+                                    color = previewColors.mute
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .background(previewColors.accentBrush())
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "Join",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = previewColors.onMango
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        // Chat Bubbles Mini Preview
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = previewColors.soft
+                            ) {
+                                Text(
+                                    text = "Clean gradient vibe ✨",
+                                    fontSize = 11.sp,
+                                    color = previewColors.ink,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(previewColors.accentBrush())
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "Looks super modern!",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = previewColors.onMango
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Minimal Dock Preview
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = previewColors.glassSurfaceColor(),
                 border = BorderStroke(1.dp, previewColors.line),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(previewColors.accentBrush())
                             .padding(horizontal = 14.dp, vertical = 5.dp)
                     ) {
@@ -1020,7 +1314,7 @@ private fun StudioSliderRow(
     previewColors: FunkyColors,
     onValueChange: (Float) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1028,13 +1322,13 @@ private fun StudioSliderRow(
         ) {
             Text(
                 text = label,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = previewColors.ink
             )
             Text(
                 text = valueText,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = previewColors.mute
             )
@@ -1048,7 +1342,7 @@ private fun StudioSliderRow(
                 activeTrackColor = accentColor,
                 inactiveTrackColor = previewColors.line
             ),
-            modifier = Modifier.height(32.dp)
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }

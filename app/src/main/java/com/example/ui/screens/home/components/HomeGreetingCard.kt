@@ -3,11 +3,14 @@ package com.example.ui.screens.home.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -22,14 +25,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.UserProfile
 import com.example.ui.components.FunkySendIcon
 import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
+import com.example.ui.theme.LocalUiExperiments
 import java.util.Calendar
 
 private enum class TimeOfDay {
@@ -49,12 +56,15 @@ private data class GreetingConfig(
 @Composable
 fun HomeGreetingCard(
     currentUserProfile: UserProfile,
-    greetingText: String? = null
+    greetingText: String? = null,
+    onOpenLeaderboard: (() -> Unit)? = null,
+    onOpenSpinOffers: (() -> Unit)? = null
 ) {
     val calendar = remember { Calendar.getInstance() }
     val hour = calendar.get(Calendar.HOUR_OF_DAY)
     val isDark = LocalAppDarkTheme.current
     val funkyColors = LocalFunkyColors.current
+    val uiExperiments = LocalUiExperiments.current
 
     val config = remember(hour, isDark, funkyColors) {
         when {
@@ -107,8 +117,184 @@ fun HomeGreetingCard(
         ?: currentUserProfile.username?.ifBlank { null }
         ?: "Friend")
 
-    val cardBorder = if (funkyColors.isMinimalGradient) funkyColors.line else config.borderColor
     val effectiveAccent = if (funkyColors.isMinimalGradient) funkyColors.mango else config.accentColor
+
+    // MODERN MINIMALIST HERO GREETING + INTEGRATED QUICK STRIP
+    if (uiExperiments.useModernHome) {
+        val heroBgBrush = Brush.linearGradient(
+            listOf(
+                funkyColors.glassSurfaceColor(),
+                if (funkyColors.isMinimalGradient) {
+                    funkyColors.soft.copy(alpha = if (isDark) 0.58f else 0.72f)
+                } else {
+                    funkyColors.soft.copy(alpha = 0.55f)
+                }
+            )
+        )
+        val heroBorderBrush = if (funkyColors.isMinimalGradient) {
+            funkyColors.accentBorderBrush(0.40f)
+        } else {
+            Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(26.dp),
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, heroBorderBrush),
+            shadowElevation = if (isDark) 2.dp else 4.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .background(heroBgBrush)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(funkyColors.accentBrush()),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        TimeOfDaySymbol(
+                            timeOfDay = config.timeOfDay,
+                            color = funkyColors.onMango,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = finalGreeting,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = funkyColors.ink
+                            )
+                            Text(
+                                text = ", $displayGreetName",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = funkyColors.mango,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                        Text(
+                            text = config.subtitle,
+                            fontSize = 12.sp,
+                            color = funkyColors.mute,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (onOpenLeaderboard != null && onOpenSpinOffers != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = onOpenLeaderboard,
+                            shape = RoundedCornerShape(16.dp),
+                            color = funkyColors.surface.copy(alpha = if (isDark) 0.78f else 0.92f),
+                            border = BorderStroke(1.dp, funkyColors.line),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("home_leaderboard_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_crown_filled),
+                                    contentDescription = "Live Leaderboard",
+                                    tint = funkyColors.mango,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Leaderboard",
+                                    color = funkyColors.ink,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(funkyColors.ok)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onOpenSpinOffers,
+                            shape = RoundedCornerShape(16.dp),
+                            color = funkyColors.surface.copy(alpha = if (isDark) 0.78f else 0.92f),
+                            border = BorderStroke(1.dp, funkyColors.line),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("home_spin_offers_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_gift),
+                                    contentDescription = "Special Offers Spin",
+                                    tint = funkyColors.secondaryAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Spin Offers",
+                                    color = funkyColors.ink,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "NEW",
+                                    color = funkyColors.mango,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // CLASSIC (OLD) GREETING CARD
+    val cardBorder = if (funkyColors.isMinimalGradient) funkyColors.line else config.borderColor
     val cardBgBrush = if (funkyColors.isMinimalGradient) {
         Brush.horizontalGradient(
             colors = listOf(
@@ -138,7 +324,6 @@ fun HomeGreetingCard(
                 .padding(horizontal = 18.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Minimalist Time-of-day Icon Container
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -146,100 +331,11 @@ fun HomeGreetingCard(
                     .background(effectiveAccent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.size(28.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val center = Offset(w / 2, h / 2)
-
-                    when (config.timeOfDay) {
-                        TimeOfDay.MORNING, TimeOfDay.AFTERNOON -> {
-                            val sunRadius = w * 0.26f
-                            drawCircle(
-                                color = effectiveAccent,
-                                radius = sunRadius,
-                                center = center
-                            )
-                            val rayCount = 8
-                            val innerRay = sunRadius + 2.5.dp.toPx()
-                            val outerRay = sunRadius + 5.5.dp.toPx()
-                            for (i in 0 until rayCount) {
-                                val angle = (i * 360f / rayCount) * (Math.PI / 180f)
-                                val sx = center.x + innerRay * Math.cos(angle).toFloat()
-                                val sy = center.y + innerRay * Math.sin(angle).toFloat()
-                                val ex = center.x + outerRay * Math.cos(angle).toFloat()
-                                val ey = center.y + outerRay * Math.sin(angle).toFloat()
-                                drawLine(
-                                    color = effectiveAccent,
-                                    start = Offset(sx, sy),
-                                    end = Offset(ex, ey),
-                                    strokeWidth = 1.8.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                        }
-                        TimeOfDay.EVENING -> {
-                            val sunRadius = w * 0.28f
-                            drawArc(
-                                color = effectiveAccent,
-                                startAngle = 180f,
-                                sweepAngle = 180f,
-                                useCenter = true,
-                                topLeft = Offset(center.x - sunRadius, center.y - sunRadius),
-                                size = Size(sunRadius * 2, sunRadius * 2)
-                            )
-                            drawLine(
-                                color = effectiveAccent,
-                                start = Offset(w * 0.12f, center.y + 1.dp.toPx()),
-                                end = Offset(w * 0.88f, center.y + 1.dp.toPx()),
-                                strokeWidth = 2.dp.toPx(),
-                                cap = StrokeCap.Round
-                            )
-                            drawLine(
-                                color = effectiveAccent.copy(alpha = 0.5f),
-                                start = Offset(w * 0.25f, center.y + 5.dp.toPx()),
-                                end = Offset(w * 0.75f, center.y + 5.dp.toPx()),
-                                strokeWidth = 1.5.dp.toPx(),
-                                cap = StrokeCap.Round
-                            )
-                        }
-                        TimeOfDay.NIGHT -> {
-                            val moonPath = Path().apply {
-                                moveTo(w * 0.65f, h * 0.15f)
-                                cubicTo(
-                                    w * 0.25f, h * 0.25f,
-                                    w * 0.25f, h * 0.75f,
-                                    w * 0.65f, h * 0.85f
-                                )
-                                cubicTo(
-                                    w * 0.40f, h * 0.70f,
-                                    w * 0.40f, h * 0.30f,
-                                    w * 0.65f, h * 0.15f
-                                )
-                                close()
-                            }
-                            drawPath(
-                                path = moonPath,
-                                color = effectiveAccent
-                            )
-                            val starX = w * 0.78f
-                            val starY = h * 0.32f
-                            drawLine(
-                                color = effectiveAccent,
-                                start = Offset(starX - 2.5.dp.toPx(), starY),
-                                end = Offset(starX + 2.5.dp.toPx(), starY),
-                                strokeWidth = 1.5.dp.toPx(),
-                                cap = StrokeCap.Round
-                            )
-                            drawLine(
-                                color = effectiveAccent,
-                                start = Offset(starX, starY - 2.5.dp.toPx()),
-                                end = Offset(starX, starY + 2.5.dp.toPx()),
-                                strokeWidth = 1.5.dp.toPx(),
-                                cap = StrokeCap.Round
-                            )
-                        }
-                    }
-                }
+                TimeOfDaySymbol(
+                    timeOfDay = config.timeOfDay,
+                    color = effectiveAccent,
+                    modifier = Modifier.size(28.dp)
+                )
             }
 
             Spacer(modifier = Modifier.width(14.dp))
@@ -261,7 +357,7 @@ fun HomeGreetingCard(
                         text = ", $displayGreetName",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = config.accentColor,
+                        color = effectiveAccent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -285,14 +381,116 @@ fun HomeGreetingCard(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(config.accentColor.copy(alpha = 0.14f)),
+                    .background(effectiveAccent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 FunkySendIcon(
-                    color = config.accentColor,
+                    color = effectiveAccent,
                     modifier = Modifier
                         .size(16.dp)
                         .rotate(-35f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeOfDaySymbol(
+    timeOfDay: TimeOfDay,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val center = Offset(w / 2, h / 2)
+
+        when (timeOfDay) {
+            TimeOfDay.MORNING, TimeOfDay.AFTERNOON -> {
+                val sunRadius = w * 0.26f
+                drawCircle(
+                    color = color,
+                    radius = sunRadius,
+                    center = center
+                )
+                val rayCount = 8
+                val innerRay = sunRadius + 2.5.dp.toPx()
+                val outerRay = sunRadius + 5.5.dp.toPx()
+                for (i in 0 until rayCount) {
+                    val angle = (i * 360f / rayCount) * (Math.PI / 180f)
+                    val sx = center.x + innerRay * Math.cos(angle).toFloat()
+                    val sy = center.y + innerRay * Math.sin(angle).toFloat()
+                    val ex = center.x + outerRay * Math.cos(angle).toFloat()
+                    val ey = center.y + outerRay * Math.sin(angle).toFloat()
+                    drawLine(
+                        color = color,
+                        start = Offset(sx, sy),
+                        end = Offset(ex, ey),
+                        strokeWidth = 1.8.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            TimeOfDay.EVENING -> {
+                val sunRadius = w * 0.28f
+                drawArc(
+                    color = color,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = true,
+                    topLeft = Offset(center.x - sunRadius, center.y - sunRadius),
+                    size = Size(sunRadius * 2, sunRadius * 2)
+                )
+                drawLine(
+                    color = color,
+                    start = Offset(w * 0.12f, center.y + 1.dp.toPx()),
+                    end = Offset(w * 0.88f, center.y + 1.dp.toPx()),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = color.copy(alpha = 0.5f),
+                    start = Offset(w * 0.25f, center.y + 5.dp.toPx()),
+                    end = Offset(w * 0.75f, center.y + 5.dp.toPx()),
+                    strokeWidth = 1.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            TimeOfDay.NIGHT -> {
+                val moonPath = Path().apply {
+                    moveTo(w * 0.65f, h * 0.15f)
+                    cubicTo(
+                        w * 0.25f, h * 0.25f,
+                        w * 0.25f, h * 0.75f,
+                        w * 0.65f, h * 0.85f
+                    )
+                    cubicTo(
+                        w * 0.40f, h * 0.70f,
+                        w * 0.40f, h * 0.30f,
+                        w * 0.65f, h * 0.15f
+                    )
+                    close()
+                }
+                drawPath(
+                    path = moonPath,
+                    color = color
+                )
+                val starX = w * 0.78f
+                val starY = h * 0.32f
+                drawLine(
+                    color = color,
+                    start = Offset(starX - 2.5.dp.toPx(), starY),
+                    end = Offset(starX + 2.5.dp.toPx(), starY),
+                    strokeWidth = 1.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = color,
+                    start = Offset(starX, starY - 2.5.dp.toPx()),
+                    end = Offset(starX, starY + 2.5.dp.toPx()),
+                    strokeWidth = 1.5.dp.toPx(),
+                    cap = StrokeCap.Round
                 )
             }
         }

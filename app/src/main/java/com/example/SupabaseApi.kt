@@ -2193,6 +2193,21 @@ interface SupabaseApi {
         @Header("Authorization") auth: String,
         @Body body: NumberGameIdRequest
     ): Response<ResponseBody>
+
+    // ----------------------------------------------------
+    // GAMIFICATION (XP, LEVELS & DAILY STREAK)
+    // ----------------------------------------------------
+    @POST("rest/v1/rpc/claim_daily_checkin")
+    suspend fun claimDailyCheckinRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_my_gamification")
+    suspend fun getMyGamificationRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
 }
 
 @JsonClass(generateAdapter = true)

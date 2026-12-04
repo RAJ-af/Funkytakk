@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.components.CircleFlag
 import com.example.ui.theme.LocalFunkyColors
+import com.example.ui.theme.LocalUiExperiments
 
 @Composable
 fun LanguageFilterChips(
@@ -29,6 +30,7 @@ fun LanguageFilterChips(
     onLanguageSelected: (String) -> Unit
 ) {
     val funkyColors = LocalFunkyColors.current
+    val isModern = LocalUiExperiments.current.useModernHome
     val categories = listOf(
         "All" to "",
         "English" to "us",
@@ -42,7 +44,7 @@ fun LanguageFilterChips(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = 18.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         categories.forEach { (label, flagCode) ->
@@ -54,10 +56,17 @@ fun LanguageFilterChips(
                     selectedLanguageFilter.equals(label, ignoreCase = true)
             }
 
+            val chipBgMod = when {
+                isActive && (isModern || funkyColors.isMinimalGradient) -> Modifier.background(funkyColors.accentBrush())
+                isActive -> Modifier.background(funkyColors.mango)
+                isModern -> Modifier.background(funkyColors.glassSurfaceColor())
+                else -> Modifier.background(funkyColors.surface)
+            }
+
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(100.dp))
-                    .background(if (isActive) funkyColors.mango else funkyColors.surface)
+                    .then(chipBgMod)
                     .border(
                         width = 1.dp,
                         color = if (isActive) funkyColors.mango else funkyColors.line,
@@ -91,7 +100,7 @@ fun LanguageFilterChips(
                     }
                     Text(
                         text = label,
-                        fontSize = 13.5.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (isActive) funkyColors.onMango else funkyColors.ink
                     )

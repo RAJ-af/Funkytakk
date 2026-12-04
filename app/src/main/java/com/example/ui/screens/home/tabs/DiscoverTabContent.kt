@@ -211,6 +211,7 @@ fun DiscoverTabContent(
     val context = LocalContext.current
     val funkyColors = LocalFunkyColors.current
     val isDark = LocalAppDarkTheme.current
+    val isModernDiscover = com.example.ui.theme.LocalUiExperiments.current.useModernDiscoverAndChats
 
     // Interactive States
     var isSearchActive by remember { mutableStateOf(false) }
@@ -437,51 +438,80 @@ fun DiscoverTabContent(
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            // 1. Top Header (matching Image 2)
+            // 1. Top Header (Modern Minimalist vs Classic)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = if (isModernDiscover) 14.dp else 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Logo & Tagline
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isModernDiscover) {
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Text(
+                                text = "Discover",
+                                fontSize = 27.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = funkyColors.ink,
+                                letterSpacing = (-0.5).sp
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(funkyColors.accentBrush())
+                            )
+                        }
                         Text(
-                            text = "Funky",
-                            fontSize = 25.sp,
-                            fontWeight = FontWeight.Black,
-                            color = funkyColors.ink
-                        )
-                        Text(
-                            text = "Talk.",
-                            fontSize = 25.sp,
-                            fontWeight = FontWeight.Black,
-                            color = funkyColors.mango
+                            text = "Global speakers · Language partners",
+                            fontSize = 12.sp,
+                            color = funkyColors.mute,
+                            fontWeight = FontWeight.Medium
                         )
                     }
-                    Text(
-                        text = "Real People. Real Conversations.",
-                        fontSize = 12.sp,
-                        fontStyle = FontStyle.Italic,
-                        color = funkyColors.mute,
-                        fontWeight = FontWeight.Medium
-                    )
+                } else {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Funky",
+                                fontSize = 25.sp,
+                                fontWeight = FontWeight.Black,
+                                color = funkyColors.ink
+                            )
+                            Text(
+                                text = "Talk.",
+                                fontSize = 25.sp,
+                                fontWeight = FontWeight.Black,
+                                color = funkyColors.mango
+                            )
+                        }
+                        Text(
+                            text = "Real People. Real Conversations.",
+                            fontSize = 12.sp,
+                            fontStyle = FontStyle.Italic,
+                            color = funkyColors.mute,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
 
                 // Action Icons
+                val iconShape = if (isModernDiscover) RoundedCornerShape(16.dp) else CircleShape
+                val iconBg = if (isModernDiscover) funkyColors.glassSurfaceColor() else funkyColors.surface
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Search Button
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(funkyColors.surface)
-                            .border(1.dp, funkyColors.line, CircleShape)
+                            .size(48.dp)
+                            .clip(iconShape)
+                            .background(iconBg)
+                            .border(1.dp, funkyColors.line, iconShape)
                             .clickable { isSearchActive = !isSearchActive },
                         contentAlignment = Alignment.Center
                     ) {
@@ -491,13 +521,12 @@ fun DiscoverTabContent(
                         )
                     }
 
-                    // Filter Sliders Button
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(funkyColors.surface)
-                            .border(1.dp, funkyColors.line, CircleShape)
+                            .size(48.dp)
+                            .clip(iconShape)
+                            .background(iconBg)
+                            .border(1.dp, funkyColors.line, iconShape)
                             .clickable { showFilterSettingsSheet = true },
                         contentAlignment = Alignment.Center
                     ) {
@@ -1637,17 +1666,24 @@ private fun DiscoverFilterChip(
     trailingIcon: (@Composable () -> Unit)? = null
 ) {
     val funkyColors = LocalFunkyColors.current
+    val isModern = com.example.ui.theme.LocalUiExperiments.current.useModernDiscoverAndChats
+    val chipBgMod = when {
+        isSelected && (isModern || funkyColors.isMinimalGradient) -> Modifier.background(funkyColors.accentBrush())
+        isSelected -> Modifier.background(funkyColors.mango)
+        isModern -> Modifier.background(funkyColors.glassSurfaceColor())
+        else -> Modifier.background(funkyColors.surface)
+    }
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(if (isSelected) funkyColors.mango else funkyColors.surface)
+            .clip(RoundedCornerShape(100.dp))
+            .then(chipBgMod)
             .border(
                 width = 1.dp,
                 color = if (isSelected) funkyColors.mango else funkyColors.line,
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(100.dp)
             )
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

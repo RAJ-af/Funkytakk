@@ -121,9 +121,11 @@ fun ProfileTabContent(
     var showCoinStoreScreen by remember { mutableStateOf(false) }
     var showChatKitGalleryDebug by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
+    var settingsInitialTab by remember { mutableIntStateOf(0) }
     var showSavedMomentsScreen by remember { mutableStateOf(false) }
     var showLoggedInDevicesScreen by remember { mutableStateOf(false) }
     var isAdmin by remember { mutableStateOf(false) }
+    val isModernProfile = com.example.ui.theme.LocalUiExperiments.current.useModernProfile
 
     var activeFollowerUserId by remember { mutableStateOf<String?>(null) }
     var activeFollowersMode by remember { mutableStateOf(true) } // true = followers, false = following
@@ -292,6 +294,7 @@ fun ProfileTabContent(
     var isMomentsLoading by remember { mutableStateOf(false) }
 
     val walletBalance by GiftManager.walletBalance.collectAsState()
+    val gamificationStatus by com.example.repository.GamificationRepository.myStatus.collectAsState()
     val giftsReceived = remember(userId) {
         mutableStateListOf<GiftTransactionItem>().apply {
             cachedPayload?.gifts?.let(::addAll)
@@ -426,6 +429,9 @@ fun ProfileTabContent(
                 val feedbackJob = async {
                     runCatching { com.example.repository.FeedbackRepository.refreshMyUpdatesCount(context) }
                 }
+                val gamificationJob = async {
+                    runCatching { com.example.repository.GamificationRepository.refreshMyGamification(context) }
+                }
                 val cosmeticsJob = async {
                     val effectiveCosmeticsUid = SupabaseSessionManager.getUserId(context)
                         ?.takeIf { it.isNotBlank() } ?: userId
@@ -454,6 +460,7 @@ fun ProfileTabContent(
                 walletJob.await()
                 catalogJob.await()
                 feedbackJob.await()
+                gamificationJob.await()
                 cosmeticsJob.await()
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -629,22 +636,60 @@ fun ProfileTabContent(
                         )
                     }
 
-                    // Floating Frosted Round Actions (Share & Settings Menu) (Top Right)
+                    // Floating Frosted Round Actions (Labs, Share & Settings Menu) (Top Right)
+                    val actionBtnShape = if (isModernProfile) RoundedCornerShape(16.dp) else CircleShape
                     Row(
                         modifier = Modifier
                             .padding(end = contentMargin, top = 16.dp)
                             .align(Alignment.TopEnd),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // Quick Experiments / Labs pill when Modern Profile is active
+                        if (isModernProfile) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = funkyColors.glassSurfaceColor(),
+                                border = BorderStroke(1.dp, funkyColors.line),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        settingsInitialTab = 1
+                                        showSettingsScreen = true
+                                    }
+                                    .testTag("profile_experiments_pill_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(funkyColors.accentBrush())
+                                    )
+                                    Text(
+                                        text = "Labs",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = funkyColors.ink
+                                    )
+                                }
+                            }
+                        }
+
                         // Share Button
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .shadow(elevation = 6.dp, shape = CircleShape)
-                                .clip(CircleShape)
-                                .background(funkyColors.surface.copy(alpha = 0.88f), CircleShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                                .shadow(elevation = 6.dp, shape = actionBtnShape)
+                                .clip(actionBtnShape)
+                                .background(funkyColors.surface.copy(alpha = 0.88f), actionBtnShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), actionBtnShape)
                                 .clickable {
                                     Toast.makeText(context, "Profile link copied to clipboard!", Toast.LENGTH_SHORT).show()
                                 },
@@ -657,11 +702,14 @@ fun ProfileTabContent(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .shadow(elevation = 6.dp, shape = CircleShape)
-                                .clip(CircleShape)
-                                .background(funkyColors.surface.copy(alpha = 0.88f), CircleShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                                .clickable { showSettingsScreen = true }
+                                .shadow(elevation = 6.dp, shape = actionBtnShape)
+                                .clip(actionBtnShape)
+                                .background(funkyColors.surface.copy(alpha = 0.88f), actionBtnShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), actionBtnShape)
+                                .clickable {
+                                    settingsInitialTab = 0
+                                    showSettingsScreen = true
+                                }
                                 .testTag("profile_more_options_button"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -856,7 +904,11 @@ fun ProfileTabContent(
                                 .clip(RoundedCornerShape(100.dp))
                                 .background(
                                     if (isNetworkOnline) {
-                                        Brush.horizontalGradient(listOf(Color(0xFFFFD54F), funkyColors.mango))
+                                        if (isModernProfile || funkyColors.isMinimalGradient) {
+                                            funkyColors.accentBrush()
+                                        } else {
+                                            Brush.horizontalGradient(listOf(Color(0xFFFFD54F), funkyColors.mango))
+                                        }
                                     } else {
                                         Brush.horizontalGradient(listOf(funkyColors.soft, funkyColors.soft))
                                     }
@@ -926,6 +978,11 @@ fun ProfileTabContent(
                         }
                     }
 
+                    gamificationStatus?.let { status ->
+                        Spacer(modifier = Modifier.height(12.dp))
+                        com.example.ui.components.ProfileLevelCard(status = status)
+                    }
+
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // Chat Theme Store & Bubbles Banner Card
@@ -935,7 +992,7 @@ fun ProfileTabContent(
                             .clip(RoundedCornerShape(18.dp))
                             .clickable { showThemeStoreSheet = true },
                         shape = RoundedCornerShape(18.dp),
-                        color = funkyColors.soft,
+                        color = if (isModernProfile) funkyColors.glassSurfaceColor() else funkyColors.soft,
                         border = BorderStroke(1.dp, funkyColors.mango.copy(alpha = 0.55f)),
                         shadowElevation = 1.dp
                     ) {
@@ -955,40 +1012,44 @@ fun ProfileTabContent(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(funkyColors.mango.copy(alpha = 0.22f)),
+                                        .background(
+                                            if (isModernProfile || funkyColors.isMinimalGradient) funkyColors.accentBrush()
+                                            else Brush.linearGradient(listOf(funkyColors.mango.copy(alpha = 0.22f), funkyColors.mango.copy(alpha = 0.22f)))
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         painter = painterResource(id = com.example.R.drawable.ic_palette),
                                         contentDescription = null,
-                                        tint = Color(0xFFD97706),
+                                        tint = if (isModernProfile || funkyColors.isMinimalGradient) funkyColors.onMango else Color(0xFFD97706),
                                         modifier = Modifier.size(21.dp)
                                     )
                                 }
                                 Column {
                                     Text(
-                                        text = "Funky Theme & Cosmetics Store",
+                                        text = "Theme & Cosmetics Store",
                                         fontSize = 14.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = funkyColors.ink
                                     )
                                     Text(
-                                        text = "Customize bubbles, frames, effects & app theme",
+                                        text = "Minimal gradient themes, frames, bubbles & effects",
                                         fontSize = 11.5.sp,
                                         color = funkyColors.mute
                                     )
                                 }
                             }
-                            Surface(
-                                shape = RoundedCornerShape(100.dp),
-                                color = funkyColors.mango
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .background(funkyColors.accentBrush())
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    text = "Open Store",
+                                    text = "Store",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = funkyColors.onMango,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    color = funkyColors.onMango
                                 )
                             }
                         }
@@ -1840,7 +1901,8 @@ fun ProfileTabContent(
             onDeleteAccount = {
                 showSettingsScreen = false
                 onDeleteAccountClick()
-            }
+            },
+            initialTab = settingsInitialTab
         )
     }
 

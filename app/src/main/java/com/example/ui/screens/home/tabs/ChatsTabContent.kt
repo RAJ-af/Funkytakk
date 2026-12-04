@@ -88,6 +88,7 @@ fun ChatsTabContent(
     val context = LocalContext.current
     val funkyColors = LocalFunkyColors.current
     val isDark = funkyColors.isDark
+    val isModernChats = com.example.ui.theme.LocalUiExperiments.current.useModernDiscoverAndChats
     val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") } // "All", "Unread", "Language", "Groups"
@@ -286,45 +287,75 @@ fun ChatsTabContent(
                 .blur(if (isVaultUnlocked) 0.dp else 22.dp),
             contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
         ) {
-            // Top App Header with Brand Name and 3-dots Menu Button
+            // Top App Header with Brand/Minimal Title and Options Menu Button
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                        .padding(horizontal = 20.dp, vertical = if (isModernChats) 12.dp else 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = buildAnnotatedString {
-                            withStyle(
-                                style = SpanStyle(
+                    if (isModernChats) {
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Text(
+                                    text = "Messages",
+                                    fontSize = 27.sp,
+                                    fontWeight = FontWeight.ExtraBold,
                                     color = funkyColors.ink,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 25.sp
+                                    letterSpacing = (-0.5).sp
                                 )
-                            ) {
-                                append("Funky")
-                            }
-                            withStyle(
-                                style = SpanStyle(
-                                    color = funkyColors.mango,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 25.sp
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(funkyColors.accentBrush())
                                 )
-                            ) {
-                                append("Talk.")
                             }
+                            Text(
+                                text = "Encrypted · Direct & Groups",
+                                fontSize = 12.sp,
+                                color = funkyColors.mute,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
-                    )
+                    } else {
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(
+                                    style = SpanStyle(
+                                        color = funkyColors.ink,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 25.sp
+                                    )
+                                ) {
+                                    append("Funky")
+                                }
+                                withStyle(
+                                    style = SpanStyle(
+                                        color = funkyColors.mango,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 25.sp
+                                    )
+                                ) {
+                                    append("Talk.")
+                                }
+                            }
+                        )
+                    }
 
+                    val menuShape = if (isModernChats) RoundedCornerShape(16.dp) else CircleShape
                     Box {
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .clip(CircleShape)
-                                .background(funkyColors.surface)
-                                .border(1.dp, funkyColors.line, CircleShape)
+                                .clip(menuShape)
+                                .background(if (isModernChats) funkyColors.glassSurfaceColor() else funkyColors.surface)
+                                .border(1.dp, funkyColors.line, menuShape)
                                 .clickable { showOptionsMenu = true }
                                 .testTag("chats_options_menu_button"),
                             contentAlignment = Alignment.Center
@@ -687,8 +718,10 @@ fun ChatsTabContent(
                 }
             }
 
-            // Headline: Conversations & Subtitle with Gold Heart
+            // Headline: Conversations & Subtitle (Classic mode only; Modern mode has clean compact header above)
+            if (!isModernChats || (failureStats.failedCount > 0 && !dismissedUnreadableBanner)) {
             item {
+                if (!isModernChats) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Column(
                     modifier = Modifier
@@ -719,6 +752,13 @@ fun ChatsTabContent(
                             modifier = Modifier.size(16.dp)
                         )
                     }
+                }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                ) {
 
                     if (failureStats.failedCount > 0 && !dismissedUnreadableBanner) {
                         Spacer(modifier = Modifier.height(10.dp))
@@ -771,18 +811,19 @@ fun ChatsTabContent(
                     }
                 }
             }
+            }
 
             // Search Bar
             item {
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(if (isModernChats) 8.dp else 18.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(50.dp))
-                        .background(funkyColors.surface)
-                        .border(BorderStroke(1.dp, funkyColors.line), RoundedCornerShape(50.dp))
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(if (isModernChats) 22.dp else 50.dp))
+                        .background(if (isModernChats) funkyColors.glassSurfaceColor() else funkyColors.surface)
+                        .border(BorderStroke(1.dp, funkyColors.line), RoundedCornerShape(if (isModernChats) 22.dp else 50.dp))
                         .padding(horizontal = 18.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
@@ -824,33 +865,38 @@ fun ChatsTabContent(
 
             // Filter Chips Row ("All", "Unread", "Language", "Groups")
             item {
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(if (isModernChats) 12.dp else 18.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf("All", "Unread", "Language", "Groups").forEach { chipText ->
                         val isSelected = selectedFilter == chipText
+                        val chipBgMod = when {
+                            isSelected && (isModernChats || funkyColors.isMinimalGradient) ->
+                                Modifier.background(funkyColors.accentBrush())
+                            isSelected -> Modifier.background(funkyColors.mango)
+                            isModernChats -> Modifier.background(funkyColors.glassSurfaceColor())
+                            else -> Modifier.background(funkyColors.surface)
+                        }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50.dp))
-                                .background(
-                                    if (isSelected) funkyColors.mango else funkyColors.surface
-                                )
+                                .clip(RoundedCornerShape(100.dp))
+                                .then(chipBgMod)
                                 .border(
                                     1.dp,
                                     if (isSelected) funkyColors.mango else funkyColors.line,
-                                    RoundedCornerShape(50.dp)
+                                    RoundedCornerShape(100.dp)
                                 )
                                 .clickable { selectedFilter = chipText }
-                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                                .padding(horizontal = if (isModernChats) 16.dp else 20.dp, vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = chipText,
-                                fontSize = 14.sp,
+                                fontSize = if (isModernChats) 13.sp else 14.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) funkyColors.onMango else funkyColors.ink
                             )

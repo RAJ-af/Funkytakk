@@ -2956,6 +2956,7 @@ class AuthViewModel : ViewModel() {
             com.example.repository.InboxDrainTracker.reset()
             com.example.repository.FeedbackRepository.resetForLogout()
             com.example.store.CosmeticsManager.clearForLogout()
+            com.example.repository.GamificationRepository.resetForLogout()
             com.example.gifting.GiftManager.resetForLogout()
             com.example.ModerationManager.resetForLogout()
             com.example.realtime.VoiceRoomRealtimeManager.resetForLogout()

@@ -831,6 +831,7 @@ object PushNotificationManager : DefaultLifecycleObserver {
         try { com.example.repository.InboxDrainTracker.reset() } catch (_: Exception) {}
         try { com.example.repository.FeedbackRepository.resetForLogout() } catch (_: Exception) {}
         try { com.example.store.CosmeticsManager.clearForLogout() } catch (_: Exception) {}
+        try { com.example.repository.GamificationRepository.resetForLogout() } catch (_: Exception) {}
         try { com.example.gifting.GiftManager.resetForLogout() } catch (_: Exception) {}
         try { com.example.ModerationManager.resetForLogout() } catch (_: Exception) {}
         try { com.example.realtime.VoiceRoomRealtimeManager.resetForLogout() } catch (_: Exception) {}

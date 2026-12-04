@@ -189,6 +189,12 @@ class MainActivity : FragmentActivity() {
                             com.example.call.DirectCallManager.ensureInitialized(applicationContext)
                             com.example.realtime.VoiceRoomRealtimeManager.subscribeDmCalls(authedUid)
                             com.example.call.DirectCallManager.syncActiveCallOnStart(applicationContext)
+                            launch {
+                                com.example.repository.GamificationRepository.claimDailyCheckinOncePerStart(
+                                    applicationContext,
+                                    authedUid
+                                )
+                            }
 
                             coroutineScope {
                                 listOf(
@@ -1081,6 +1087,24 @@ class MainActivity : FragmentActivity() {
                             )
                         }
                     }
+
+                    // Daily check-in streak toast & level-up celebration (non-blocking overlays)
+                    val activeStreakToast by com.example.repository.GamificationRepository.activeStreakToast.collectAsState()
+                    val activeLevelUpEvent by com.example.repository.GamificationRepository.activeLevelUpEvent.collectAsState()
+
+                    com.example.ui.components.DailyCheckinStreakOverlay(
+                        result = activeStreakToast,
+                        onDismiss = { com.example.repository.GamificationRepository.dismissStreakToast() },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .zIndex(195f)
+                    )
+
+                    com.example.ui.components.LevelUpCelebrationOverlay(
+                        result = activeLevelUpEvent,
+                        onDismiss = { com.example.repository.GamificationRepository.dismissLevelUpEvent() },
+                        modifier = Modifier.zIndex(205f)
+                    )
 
                     // Global Connectivity Banner (Offline / 2s Back online)
                     com.example.ui.components.GlobalConnectivityBanner(

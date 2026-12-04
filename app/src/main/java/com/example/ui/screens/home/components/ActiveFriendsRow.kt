@@ -130,6 +130,7 @@ fun ActiveFriendsRow(
         ) {
             // 1. Fun Jokes circle
             item {
+                val isModern = com.example.ui.theme.LocalUiExperiments.current.useModernHome
                 val infiniteTransition = rememberInfiniteTransition(label = "joke_shimmer")
                 val shimmerScale by infiniteTransition.animateFloat(
                     initialValue = 1.0f,
@@ -140,6 +141,26 @@ fun ActiveFriendsRow(
                     ),
                     label = "jokePulse"
                 )
+
+                val ringBrush = if (isModern || funkyColors.isMinimalGradient) {
+                    Brush.sweepGradient(
+                        listOf(
+                            funkyColors.mango,
+                            funkyColors.secondaryAccent,
+                            funkyColors.mango
+                        )
+                    )
+                } else {
+                    Brush.sweepGradient(
+                        listOf(
+                            Color(0xFFFFB627),
+                            Color(0xFFFB923C),
+                            Color(0xFFF43F5E),
+                            Color(0xFF8B5CF6),
+                            Color(0xFFFFB627)
+                        )
+                    )
+                }
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -156,24 +177,14 @@ fun ActiveFriendsRow(
                                 .size(58.dp)
                                 .scale(shimmerScale)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.sweepGradient(
-                                        listOf(
-                                            Color(0xFFFFB627),
-                                            Color(0xFFFB923C),
-                                            Color(0xFFF43F5E),
-                                            Color(0xFF8B5CF6),
-                                            Color(0xFFFFB627)
-                                        )
-                                    )
-                                )
+                                .background(ringBrush)
                                 .padding(2.5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clip(CircleShape)
-                                    .background(if (isDark) funkyColors.soft else Color(0xFFFFFBEB)),
+                                    .background(if (isDark || isModern || funkyColors.isMinimalGradient) funkyColors.soft else Color(0xFFFFFBEB)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 FunkySmileyIcon(
@@ -189,7 +200,7 @@ fun ActiveFriendsRow(
                                 .size(20.dp)
                                 .align(Alignment.BottomEnd)
                                 .clip(CircleShape)
-                                .background(funkyColors.mango)
+                                .background(funkyColors.accentBrush())
                                 .border(1.5.dp, funkyColors.surface, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -215,7 +226,7 @@ fun ActiveFriendsRow(
                         text = "Tap for Laugh",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isDark) funkyColors.mango else Color(0xFFD97706),
+                        color = if (isDark || isModern || funkyColors.isMinimalGradient) funkyColors.mango else Color(0xFFD97706),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

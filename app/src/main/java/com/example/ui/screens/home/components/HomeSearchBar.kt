@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.components.FunkySearchIcon
 import com.example.ui.components.SoftFilterIcon
 import com.example.ui.theme.LocalFunkyColors
+import com.example.ui.theme.LocalUiExperiments
 
 @Composable
 fun HomeSearchBar(
@@ -29,15 +30,17 @@ fun HomeSearchBar(
     onOpenFilter: () -> Unit
 ) {
     val funkyColors = LocalFunkyColors.current
+    val uiExperiments = LocalUiExperiments.current
+    val isModern = uiExperiments.useModernHome
+    val surfaceColor = if (isModern) funkyColors.glassSurfaceColor() else funkyColors.surface
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 18.dp, vertical = if (isModern) 8.dp else 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Search bar capsule
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchQueryChange,
@@ -50,15 +53,15 @@ fun HomeSearchBar(
             },
             leadingIcon = {
                 FunkySearchIcon(
-                    color = funkyColors.mute,
+                    color = if (isModern) funkyColors.mango else funkyColors.mute,
                     modifier = Modifier.size(18.dp)
                 )
             },
             singleLine = true,
-            shape = RoundedCornerShape(100.dp),
+            shape = RoundedCornerShape(if (isModern) 22.dp else 100.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = funkyColors.surface,
-                unfocusedContainerColor = funkyColors.surface,
+                focusedContainerColor = surfaceColor,
+                unfocusedContainerColor = surfaceColor,
                 focusedBorderColor = funkyColors.mango,
                 unfocusedBorderColor = funkyColors.line,
                 focusedTextColor = funkyColors.ink,
@@ -73,19 +76,18 @@ fun HomeSearchBar(
             keyboardActions = KeyboardActions(onSearch = { /* Filter live */ })
         )
 
-        // Filter icon button
         Box(
             modifier = Modifier
                 .size(48.dp)
                 .border(1.dp, funkyColors.line, RoundedCornerShape(16.dp))
                 .clip(RoundedCornerShape(16.dp))
-                .background(funkyColors.surface)
+                .background(surfaceColor)
                 .clickable { onOpenFilter() }
                 .testTag("home_filter_button"),
             contentAlignment = Alignment.Center
         ) {
             SoftFilterIcon(
-                color = funkyColors.ink,
+                color = if (isModern) funkyColors.mango else funkyColors.ink,
                 size = 18.dp
             )
         }

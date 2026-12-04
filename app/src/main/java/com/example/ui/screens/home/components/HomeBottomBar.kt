@@ -1,5 +1,6 @@
 package com.example.ui.screens.home.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.components.*
 import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
+import com.example.ui.theme.LocalUiExperiments
 
 @Composable
 fun HomeBottomBar(
@@ -35,7 +37,129 @@ fun HomeBottomBar(
     val isMomentsTab = activeTab == "moments"
     val isAppDark = LocalAppDarkTheme.current
     val funkyColors = LocalFunkyColors.current
+    val uiExperiments = LocalUiExperiments.current
 
+    if (uiExperiments.useFloatingDock) {
+        val dockBg = funkyColors.glassSurfaceColor(if (isAppDark) 0.88f else 0.94f)
+        val activeIconColor = funkyColors.onMango
+        val inactiveIconColor = funkyColors.mute
+        val dockBorder = if (funkyColors.isMinimalGradient) {
+            funkyColors.accentBorderBrush(0.35f)
+        } else {
+            Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp),
+                shape = RoundedCornerShape(30.dp),
+                color = dockBg,
+                border = BorderStroke(1.dp, dockBorder),
+                shadowElevation = if (isAppDark) 6.dp else 10.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceAround,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BottomNavItem(
+                        label = "Home",
+                        isSelected = activeTab == "home",
+                        activePillColor = funkyColors.mango,
+                        activePillBrush = funkyColors.accentBrush(),
+                        isModernDock = true,
+                        onClick = { onTabSelected("home") },
+                        icon = {
+                            FunkyHomeIcon(
+                                color = if (activeTab == "home") activeIconColor else inactiveIconColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    )
+
+                    val isDiscoverSelected = activeTab == "discover" || activeTab == "rooms"
+                    BottomNavItem(
+                        label = "Discover",
+                        isSelected = isDiscoverSelected,
+                        activePillColor = funkyColors.mango,
+                        activePillBrush = funkyColors.accentBrush(),
+                        isModernDock = true,
+                        onClick = { onTabSelected("discover") },
+                        icon = {
+                            FunkyDiscoverIcon(
+                                color = if (isDiscoverSelected) activeIconColor else inactiveIconColor,
+                                isFilled = isDiscoverSelected,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    )
+
+                    BottomNavItem(
+                        label = "Moments",
+                        isSelected = isMomentsTab,
+                        activePillColor = funkyColors.mango,
+                        activePillBrush = funkyColors.accentBrush(),
+                        isModernDock = true,
+                        onClick = { onTabSelected("moments") },
+                        icon = {
+                            FunkyGlobeIcon(
+                                color = if (isMomentsTab) activeIconColor else inactiveIconColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    )
+
+                    BottomNavItem(
+                        label = "Chats",
+                        isSelected = activeTab == "chats",
+                        activePillColor = funkyColors.mango,
+                        activePillBrush = funkyColors.accentBrush(),
+                        isModernDock = true,
+                        onClick = { onTabSelected("chats") },
+                        badgeCount = unreadChatCount.coerceAtLeast(0),
+                        badgeBorderColor = dockBg,
+                        icon = {
+                            FunkyChatIcon(
+                                color = if (activeTab == "chats") activeIconColor else inactiveIconColor,
+                                isFilled = activeTab == "chats",
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    )
+
+                    BottomNavItem(
+                        label = "Profile",
+                        isSelected = activeTab == "profile",
+                        activePillColor = funkyColors.mango,
+                        activePillBrush = funkyColors.accentBrush(),
+                        isModernDock = true,
+                        onClick = { onTabSelected("profile") },
+                        badgeCount = profileBadgeCount.coerceAtLeast(0),
+                        badgeBorderColor = dockBg,
+                        icon = {
+                            FunkyProfileIcon(
+                                color = if (activeTab == "profile") activeIconColor else inactiveIconColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    // Classic (Old) Bottom Bar
     val barContainerColor = when {
         funkyColors.isMinimalGradient -> funkyColors.surface.copy(alpha = 0.94f)
         isAppDark -> funkyColors.surface
@@ -72,7 +196,6 @@ fun HomeBottomBar(
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. Home
                 BottomNavItem(
                     label = "Home",
                     isSelected = activeTab == "home",
@@ -87,7 +210,6 @@ fun HomeBottomBar(
                     }
                 )
 
-                // 2. Discover
                 val isDiscoverSelected = activeTab == "discover" || activeTab == "rooms"
                 BottomNavItem(
                     label = "Discover",
@@ -104,7 +226,6 @@ fun HomeBottomBar(
                     }
                 )
 
-                // 3. Moments
                 BottomNavItem(
                     label = "Moments",
                     isSelected = isMomentsTab,
@@ -119,7 +240,6 @@ fun HomeBottomBar(
                     }
                 )
 
-                // 4. Chats (real unread count; hidden when 0)
                 BottomNavItem(
                     label = "Chats",
                     isSelected = activeTab == "chats",
@@ -137,7 +257,6 @@ fun HomeBottomBar(
                     }
                 )
 
-                // 5. Profile
                 BottomNavItem(
                     label = "Profile",
                     isSelected = activeTab == "profile",
@@ -164,17 +283,19 @@ private fun BottomNavItem(
     isSelected: Boolean,
     activePillColor: Color,
     activePillBrush: Brush? = null,
+    isModernDock: Boolean = false,
     onClick: () -> Unit,
     icon: @Composable () -> Unit,
     badgeCount: Int = 0,
     badgeBorderColor: Color = Color.White
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val pillShape = RoundedCornerShape(if (isModernDock) 22.dp else 18.dp)
 
     Box(
         modifier = Modifier
-            .defaultMinSize(minWidth = 54.dp, minHeight = 48.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
+            .clip(pillShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -185,7 +306,7 @@ private fun BottomNavItem(
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(18.dp))
+                .clip(pillShape)
                 .then(
                     if (isSelected) {
                         val bgMod = if (activePillBrush != null) {
@@ -193,9 +314,12 @@ private fun BottomNavItem(
                         } else {
                             Modifier.background(activePillColor)
                         }
-                        bgMod.padding(horizontal = 18.dp, vertical = 9.dp)
+                        bgMod.padding(
+                            horizontal = if (isModernDock) 16.dp else 18.dp,
+                            vertical = if (isModernDock) 9.dp else 9.dp
+                        )
                     } else {
-                        Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                        Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
                     }
                 ),
             contentAlignment = Alignment.Center
