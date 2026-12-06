@@ -1267,22 +1267,30 @@ fun ChatBackupScreen(
                             autoBackupFreq = newFreqLabel
                             ChatBackupPreferencesManager.setAutoBackupFrequency(context, newFreqLabel.uppercase())
                             ChatBackupScheduler.updateBackupSchedule(context)
-                            if (enabled && selectedProvider == BackupProvider.CLOUD_B2 && cloudEnabled && !CloudBackupEngine.hasMasterKeyAndHeaderReady(context)) {
-                                val cachedPw = ChatBackupPreferencesManager.getCachedVaultPassword(context)
-                                if (!cachedPw.isNullOrBlank()) {
-                                    coroutineScope.launch {
-                                        try {
-                                            CloudBackupEngine.initializeCloudBackupHeader(context, cachedPw)
-                                        } catch (ce: CancellationException) {
-                                            throw ce
-                                        } catch (t: Throwable) {
-                                            Log.w("ChatBackupScreen", "Auto backup toggle init failed: ${t.javaClass.simpleName}")
-                                            userErrorMessage = mapCloudBackupInitError(t)
-                                        }
-                                    }
+                            if (enabled && selectedProvider == BackupProvider.CLOUD_B2 && cloudEnabled) {
+                                if (CloudBackupEngine.hasMasterKeyAndHeaderReady(context)) {
+                                    ChatBackupScheduler.scheduleDebouncedAutoBackup(context)
                                 } else {
-                                    passwordDialogProvider = BackupProvider.CLOUD_B2
+                                    val cachedPw = ChatBackupPreferencesManager.getCachedVaultPassword(context)
+                                    if (!cachedPw.isNullOrBlank()) {
+                                        coroutineScope.launch {
+                                            try {
+                                                CloudBackupEngine.initializeCloudBackupHeader(context, cachedPw)
+                                                ChatBackupScheduler.scheduleDebouncedAutoBackup(context)
+                                            } catch (ce: CancellationException) {
+                                                throw ce
+                                            } catch (t: Throwable) {
+                                                Log.w("ChatBackupScreen", "Auto backup toggle init failed: ${t.javaClass.simpleName}")
+                                                userErrorMessage = mapCloudBackupInitError(t)
+                                            }
+                                        }
+                                    } else {
+                                        pendingActionAfterPasswordSetup = { ChatBackupScheduler.scheduleDebouncedAutoBackup(context) }
+                                        passwordDialogProvider = BackupProvider.CLOUD_B2
+                                    }
                                 }
+                            } else if (enabled && selectedProvider == BackupProvider.GOOGLE_DRIVE && !driveAccountName.isNullOrBlank()) {
+                                ChatBackupScheduler.scheduleDebouncedAutoBackup(context)
                             }
                         },
                         modifier = Modifier.testTag("cloud_auto_backup_switch"),
@@ -1569,6 +1577,13 @@ fun ChatBackupScreen(
                                         )
                                     }
                                     ChatBackupPreferencesManager.setCachedVaultPassword(context, enteredPassword)
+                                    ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(context)
+                                    autoBackupFreq = when (ChatBackupPreferencesManager.getAutoBackupFrequency(context).uppercase()) {
+                                        "DAILY" -> "Daily"
+                                        "WEEKLY" -> "Weekly"
+                                        else -> "Off"
+                                    }
+                                    ChatBackupScheduler.updateBackupSchedule(context)
                                     passwordDialogProvider = null
                                     userErrorMessage = null
                                     pendingActionAfterPasswordSetup?.invoke()
@@ -1790,6 +1805,13 @@ fun ChatBackupScreen(
                                         )
                                     }
                                     ChatBackupPreferencesManager.setCachedVaultPassword(context, newPassword)
+                                    ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(context)
+                                    autoBackupFreq = when (ChatBackupPreferencesManager.getAutoBackupFrequency(context).uppercase()) {
+                                        "DAILY" -> "Daily"
+                                        "WEEKLY" -> "Weekly"
+                                        else -> "Off"
+                                    }
+                                    ChatBackupScheduler.updateBackupSchedule(context)
                                     passwordDialogProvider = null
                                     userErrorMessage = null
                                     pendingActionAfterPasswordSetup?.invoke()
@@ -2322,6 +2344,8 @@ internal fun mapCloudBackupInitError(t: Throwable): String {
         is CloudBackupError.QuotaExceeded,
         is CloudBackupError.StorageFull -> "Your cloud storage is full."
         is CloudBackupError.FileTooLarge -> "Backup file exceeds the maximum allowed size."
+        is CloudBackupError.UnsupportedFormat -> "Backup format not supported"
+        is CloudBackupError.DownloadFailed -> t.httpCode?.let { "Download failed ($it)" } ?: t.message
         is CloudBackupError.InvalidRequest -> "Invalid backup request (${t.code}). Please try again."
         is CloudBackupError.NetworkError,
         is IOException -> "Network error while contacting Cloud Backup. Please check your connection and try again."

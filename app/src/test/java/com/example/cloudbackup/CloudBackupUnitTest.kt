@@ -382,5 +382,113 @@ class CloudBackupUnitTest {
             "Could not initialize backup. Please try again.",
             mapCloudBackupInitError(RuntimeException("unexpected secret_token_123"))
         )
+        assertEquals(
+            "Download failed (403)",
+            mapCloudBackupInitError(CloudBackupError.DownloadFailed(403, "ExpiredToken", "Download failed (403)"))
+        )
+        assertEquals(
+            "Backup format not supported",
+            mapCloudBackupInitError(CloudBackupError.UnsupportedFormat())
+        )
+    }
+
+    @Test
+    fun freshInstall_passwordOnly_roundTripDecryptsManifestAndChunkAcrossUidVariants() = runBlocking {
+        val firebaseUid = "fb_uid_legacy_123"
+        val supabaseUuid = "supa_uuid_999"
+        val password = "MyBackupPassword#2026"
+
+        // 1. Old phone creates masterKey, encrypts a gzipped NDJSON chunk, and wraps manifest.enc LAST
+        val originalMasterKey = BackupCrypto.generateMasterKey()
+        val headerJson = BackupCrypto.wrapMasterKey(originalMasterKey, password, firebaseUid).toJson()
+        val chunkFileName = "2026-12-04_1.enc"
+        val ndjsonSample = """
+            {"type":"dm_conv","id":"dm_1","other_id":"u2","other_name":"Aria","last_msg":"Hello from cloud","last_ts":1764800000000}
+            {"type":"dm_msg","id":"m_1","conv_id":"dm_1","sender_id":"u2","recipient_id":"$firebaseUid","text":"Hello from cloud","msg_type":"text","ts":1764800000000,"outgoing":false}
+        """.trimIndent()
+
+        val chunkGzip = java.io.ByteArrayOutputStream().apply {
+            java.util.zip.GZIPOutputStream(this).use { gz ->
+                gz.write(ndjsonSample.toByteArray(Charsets.UTF_8))
+            }
+        }.toByteArray()
+        val encryptedChunkBytes = BackupCrypto.encryptChunk(chunkGzip, chunkFileName, originalMasterKey)
+
+        val manifest = CloudBackupManifest(
+            version = 2,
+            updatedAt = 1764800001000L,
+            chatChunks = listOf(
+                CloudChatChunkEntry(
+                    objectKey = "backups/$firebaseUid/chats/dm_1/$chunkFileName",
+                    chatId = "dm_1",
+                    sanitizedChatId = "dm_1",
+                    fileName = chunkFileName,
+                    dateTag = "2026-12-04",
+                    sequence = 1,
+                    sha256 = "sha_dummy",
+                    sizeBytes = encryptedChunkBytes.size.toLong(),
+                    minTs = 1764800000000L,
+                    maxTs = 1764800000000L,
+                    messageCount = 1
+                )
+            ),
+            mediaMap = emptyMap(),
+            headerJson = headerJson
+        )
+        val encryptedManifestBytes = BackupCrypto.encryptChunk(
+            manifest.toJson().toByteArray(Charsets.UTF_8),
+            "manifest.enc",
+            originalMasterKey
+        )
+        val wireManifestBytes = CloudManifestEnvelope.pack(headerJson, encryptedManifestBytes)
+
+        // 2. Fresh phone (zero local keys/vault state, Supabase UUID active alongside Firebase UID) restores from bytes + password alone
+        val unpacked = CloudManifestEnvelope.unpack(wireManifestBytes)
+        val restoredMasterKey = BackupCrypto.unwrapMasterKeyForAnyUid(
+            unpacked.headerJson,
+            password,
+            listOf(supabaseUuid, firebaseUid)
+        )
+        assertArrayEquals(originalMasterKey, restoredMasterKey)
+
+        val restoredManifestJson = String(
+            BackupCrypto.decryptChunk(unpacked.encryptedManifestBytes, "manifest.enc", restoredMasterKey),
+            Charsets.UTF_8
+        )
+        val restoredManifest = CloudBackupManifest.fromJson(restoredManifestJson)
+        assertEquals(1, restoredManifest.chatChunks.size)
+
+        val chunkEntry = restoredManifest.chatChunks.first()
+        val decryptedChunkGz = BackupCrypto.decryptChunk(encryptedChunkBytes, chunkEntry.fileName, restoredMasterKey)
+        val restoredNdjson = java.util.zip.GZIPInputStream(decryptedChunkGz.inputStream())
+            .bufferedReader(Charsets.UTF_8)
+            .readText()
+        assertTrue(restoredNdjson.contains("Hello from cloud"))
+        assertTrue(restoredNdjson.contains("\"id\":\"m_1\""))
+
+        // 3. Different account UID must still fail cleanly
+        try {
+            BackupCrypto.unwrapMasterKeyForAnyUid(unpacked.headerJson, password, listOf("other_user_uid"))
+            fail("Different user UID must be rejected")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message?.contains("another FunkyTalk account", ignoreCase = true) == true)
+        }
+    }
+
+    @Test
+    fun b2XmlParser_and_envelopeVersionValidation_workCleanly() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <Error><Code>ExpiredToken</Code><Message>The provided token has expired.</Message></Error>
+        """.trimIndent()
+        assertEquals("ExpiredToken", CloudBackupApi.parseB2XmlErrorCode(xml))
+        assertNull(CloudBackupApi.parseB2XmlErrorCode("plain text error"))
+
+        try {
+            CloudManifestEnvelope.unpack("""{"format":99,"header":{},"manifest_enc":"YQ=="}""".toByteArray())
+            fail("Unsupported envelope format must throw UnsupportedFormat")
+        } catch (_: CloudBackupError.UnsupportedFormat) {
+            // Expected
+        }
     }
 }

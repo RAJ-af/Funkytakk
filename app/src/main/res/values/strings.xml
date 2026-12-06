@@ -1,3 +1,36 @@
 <resources>
     <string name="app_name">FunkyTalk</string>
+    <string name="daily_missions_title">Today\u2019s missions</string>
+    <string name="daily_missions_reset_hint">New missions at midnight</string>
+    <string name="mission_claimed">Claimed</string>
+    <string name="claim">Claim</string>
+    <string name="retry">Retry</string>
+    <string name="collect">Collect</string>
+    <string name="tier_locked">Locked</string>
+    <string name="language_pass_title">Language Pass</string>
+    <string name="language_pass_live_subtitle">Complete daily missions to earn Pass XP and unlock rewards.</string>
+    <string name="language_pass_ended_grace_banner">Season ended. You can still claim your rewards for a few days.</string>
+    <string name="language_pass_inactive_title">No active season right now</string>
+    <string name="language_pass_inactive_subtitle">Check back soon for the next Language Pass season.</string>
+    <string name="language_pass_load_error_title">Could not load Language Pass</string>
+    <string name="language_pass_load_error_sub">Please check your connection and try again.</string>
+    <string name="language_pass_reward_added">Added to your account.</string>
+    <string name="cd_daily_missions_badge">Daily missions badge</string>
+    <string name="cd_mission_claimed">Mission claimed</string>
+    <string name="cd_tier_claimed">Tier claimed</string>
+    <string name="cd_tier_locked">Tier locked</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_refresh">Refresh</string>
+    <string name="daily_streak_continue">Continue</string>
+    <string name="daily_streak_title_format">Day %1$d Streak!</string>
+    <string name="daily_streak_bonus_badge">7-Day Streak Bonus!</string>
+    <string name="daily_streak_xp_format">+%1$d XP earned</string>
+    <string name="daily_streak_day_label">DAYS</string>
+    <string name="room_translate">Translate</string>
+    <string name="room_show_original">Show original</string>
+    <string name="room_apply_seat">Apply</string>
+    <string name="room_requested_seat">Requested</string>
+    <string name="room_more_options">Room Options</string>
+    <string name="room_theme_section">Room Theme</string>
+    <string name="room_system_notification">System Notification</string>
 </resources>

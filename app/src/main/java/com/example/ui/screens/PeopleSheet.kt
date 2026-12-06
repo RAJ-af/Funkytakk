@@ -62,6 +62,18 @@ fun PeopleBottomSheetContent(
     val totalCount = 1 + visibleSpeakerSeats.size + visibleListeners.size
     val speakingCount = 1 + visibleSpeakerSeats.size
     val listeningCount = visibleListeners.size
+    val sheetContext = androidx.compose.ui.platform.LocalContext.current
+
+    LaunchedEffect(hostSeat.userId, visibleSpeakerSeats, visibleListeners) {
+        val ids = buildList {
+            if (hostSeat.userId.isNotBlank()) add(hostSeat.userId)
+            visibleSpeakerSeats.forEach { if (it.userId.isNotBlank()) add(it.userId) }
+            visibleListeners.forEach { if (it.second.isNotBlank()) add(it.second) }
+        }
+        if (ids.isNotEmpty()) {
+            com.example.repository.LevelRepository.prefetchLevels(sheetContext, ids)
+        }
+    }
 
     var selectedUserForAction by remember {
         mutableStateOf<ModerationTargetUser?>(null)
@@ -921,6 +933,17 @@ fun PeopleSheetSpeakerItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        val speakerLevelInfo = com.example.ui.components.rememberUserLevelInfo(userId)
+        if (speakerLevelInfo != null) {
+            Text(
+                text = speakerLevelInfo.title,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isDarkMode) Color.White.copy(alpha = 0.62f) else Color(0xFF64748B),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         Spacer(modifier = Modifier.height(5.dp))
         Box(
             modifier = Modifier
@@ -985,6 +1008,17 @@ fun PeopleSheetListenerItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        val listenerLevelInfo = com.example.ui.components.rememberUserLevelInfo(userId)
+        if (listenerLevelInfo != null) {
+            Text(
+                text = listenerLevelInfo.title,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isDarkMode) Color.White.copy(alpha = 0.60f) else Color(0xFF64748B),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

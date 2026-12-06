@@ -49,6 +49,16 @@ sealed class CloudBackupError(
         message: String = "Backup service temporarily unavailable."
     ) : CloudBackupError(code, httpCode, message)
 
+    class DownloadFailed(
+        httpCode: Int,
+        val b2Code: String? = null,
+        message: String = "Download failed ($httpCode)"
+    ) : CloudBackupError(b2Code ?: CODE_DOWNLOAD_FAILED, httpCode, message)
+
+    class UnsupportedFormat(
+        message: String = "Backup format not supported"
+    ) : CloudBackupError(CODE_UNSUPPORTED_FORMAT, null, message)
+
     class NetworkError(
         cause: Throwable? = null,
         message: String = "Network error while communicating with backup storage."
@@ -69,6 +79,8 @@ sealed class CloudBackupError(
         const val CODE_UNAUTHENTICATED = "unauthenticated"
         const val CODE_B2_NOT_CONFIGURED = "b2_not_configured"
         const val CODE_BACKUP_SERVICE_ERROR = "backup_service_error"
+        const val CODE_DOWNLOAD_FAILED = "download_failed"
+        const val CODE_UNSUPPORTED_FORMAT = "unsupported_format"
         const val CODE_NETWORK_ERROR = "network_error"
         const val CODE_UNKNOWN = "unknown"
     }

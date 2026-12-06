@@ -28,6 +28,11 @@ class ChatBackupWorker(
     override suspend fun doWork(): Result {
         Log.d(TAG, "Starting ChatBackupWorker task...")
 
+        if (com.example.ActiveUserManager.getActiveUid(appContext) == null) {
+            Log.d(TAG, "No active authenticated user. Skipping worker run.")
+            return Result.success()
+        }
+
         val autoFreq = ChatBackupPreferencesManager.getAutoBackupFrequency(appContext)
         val isManual = inputData.getBoolean(KEY_IS_MANUAL, false)
 
@@ -36,15 +41,16 @@ class ChatBackupWorker(
             return Result.success()
         }
 
+        AppFlagsRepository.init(appContext)
+        if (!AppFlagsRepository.flags.value.cloudBackupEnabled) {
+            AppFlagsRepository.refresh(appContext)
+        }
         val cloudEnabled = AppFlagsRepository.flags.value.cloudBackupEnabled
         val selectedProvider = ChatBackupPreferencesManager.resolveActiveProvider(appContext, cloudEnabled)
 
         if (selectedProvider == BackupProvider.CLOUD_B2 && !cloudEnabled) {
-            AppFlagsRepository.refresh(appContext)
-            if (!AppFlagsRepository.flags.value.cloudBackupEnabled) {
-                ChatBackupScheduler.cancelBackup(appContext)
-                return Result.success()
-            }
+            ChatBackupScheduler.cancelBackup(appContext)
+            return Result.success()
         }
 
         return try {

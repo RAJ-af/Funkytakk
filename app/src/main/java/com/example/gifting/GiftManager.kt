@@ -310,14 +310,18 @@ object GiftManager {
         context: Context,
         profileId: String
     ): List<GiftTransactionItem> = withContext(Dispatchers.IO) {
+        if (!SupabaseSessionManager.isValidUuid(profileId)) {
+            return@withContext emptyList()
+        }
         try {
+            SupabaseSessionManager.ensureActiveSession(context)
             val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-            val authHeader = if (!token.isNullOrBlank()) token else "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
+                ?: return@withContext emptyList()
 
             val resp = SupabaseClient.api.getGiftTransactions(
                 apiKey = BuildConfig.SUPABASE_ANON_KEY,
-                auth = authHeader,
-                recipientIdFilter = "eq.$profileId"
+                auth = token,
+                recipientIdFilter = "eq.${profileId.trim()}"
             )
             if (resp.isSuccessful && resp.body() != null) {
                 val transactions = resp.body()!!
@@ -344,14 +348,16 @@ object GiftManager {
      * Fetches user's gift transaction history (sent or received).
      */
     suspend fun fetchMyGiftHistory(context: Context): List<GiftTransactionItem> = withContext(Dispatchers.IO) {
-        val myId = SupabaseSessionManager.getUserId(context) ?: return@withContext emptyList()
-        val received = fetchGiftsReceived(context, myId)
+        val myId = SupabaseSessionManager.getUserId(context)
+        if (!SupabaseSessionManager.isValidUuid(myId)) return@withContext emptyList()
+        val validUid = myId!!.trim()
+        val received = fetchGiftsReceived(context, validUid)
         try {
             val token = SupabaseSessionManager.getAuthenticatedBearerToken(context) ?: return@withContext received
             val resp = SupabaseClient.api.getGiftTransactions(
                 apiKey = BuildConfig.SUPABASE_ANON_KEY,
                 auth = token,
-                senderIdFilter = "eq.$myId"
+                senderIdFilter = "eq.$validUid"
             )
             if (resp.isSuccessful && resp.body() != null) {
                 val sent = resp.body()!!

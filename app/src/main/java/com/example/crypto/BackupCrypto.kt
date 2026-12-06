@@ -109,25 +109,42 @@ object BackupCrypto {
         headerJson: String,
         password: String,
         firebaseUid: String
+    ): ByteArray = unwrapMasterKeyForAnyUid(headerJson, password, listOf(firebaseUid))
+
+    suspend fun unwrapMasterKeyForAnyUid(
+        headerJson: String,
+        password: String,
+        allowedUids: List<String>
     ): ByteArray = withContext(Dispatchers.Default) {
         val header = BackupHeader.fromJson(headerJson)
-        if (header.uid != firebaseUid) {
+        val cleanAllowed = allowedUids.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleanAllowed.isEmpty() || header.uid !in cleanAllowed) {
             throw IllegalArgumentException("This backup belongs to another FunkyTalk account")
         }
 
         val salt = Base64.getDecoder().decode(header.saltBase64)
         val nonce = Base64.getDecoder().decode(header.nonceBase64)
         val wrappedKey = Base64.getDecoder().decode(header.wrappedKeyBase64)
+        val aad = "funkytalk-backup-v1:${header.uid}".toByteArray(Charsets.UTF_8)
 
-        val kek = deriveKek(password.toCharArray(), salt, header.iterations)
+        suspend fun attemptDecrypt(candidatePassword: String): ByteArray {
+            val kek = deriveKek(candidatePassword.toCharArray(), salt, header.iterations)
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, kek, GCMParameterSpec(GCM_TAG_LENGTH_BITS, nonce))
+            cipher.updateAAD(aad)
+            return cipher.doFinal(wrappedKey)
+        }
 
-        val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, kek, GCMParameterSpec(GCM_TAG_LENGTH_BITS, nonce))
-
-        val aad = "funkytalk-backup-v1:$firebaseUid".toByteArray(Charsets.UTF_8)
-        cipher.updateAAD(aad)
-
-        cipher.doFinal(wrappedKey)
+        try {
+            attemptDecrypt(password)
+        } catch (badTag: javax.crypto.AEADBadTagException) {
+            val normalized = java.text.Normalizer.normalize(password, java.text.Normalizer.Form.NFC)
+            if (normalized != password) {
+                attemptDecrypt(normalized)
+            } else {
+                throw badTag
+            }
+        }
     }
 
     /**

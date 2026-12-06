@@ -18,8 +18,11 @@ object BadgeManager {
     private const val TAG = "BadgeManager"
 
     suspend fun getBadgesForUser(userId: String): List<ProfileBadge> = withContext(Dispatchers.IO) {
+        if (!SupabaseSessionManager.isValidUuid(userId)) {
+            return@withContext emptyList()
+        }
         try {
-            val res = SupabaseClient.api.getUserBadges(userIdEq = "eq.$userId")
+            val res = SupabaseClient.api.getUserBadges(userIdEq = "eq.${userId.trim()}")
             if (res.isSuccessful) {
                 val list = res.body() ?: emptyList()
                 return@withContext list.mapNotNull { item ->

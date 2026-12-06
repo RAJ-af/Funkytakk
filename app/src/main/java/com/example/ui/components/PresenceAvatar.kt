@@ -57,6 +57,7 @@ fun PresenceAvatar(
     enableFrameAnimation: Boolean = false,
     showFlagBadge: Boolean = false,
     reserveOuterSpace: Boolean = true,
+    showLevelOverlay: Boolean = true,
     onClick: (() -> Unit)? = null
 ) {
     val finalCountryCode = (flagCountryCode ?: countryCode)?.trim()?.ifBlank { null }
@@ -65,6 +66,8 @@ fun PresenceAvatar(
         isOnline -> "Online"
         else -> "Offline"
     }
+    val userLevelInfo = if (showLevelOverlay) rememberUserLevelInfo(userId) else null
+    val hasLevelBadge = showLevelOverlay && (userLevelInfo?.level ?: 1) >= 2
 
     // Resolve equipped avatar frame for this user (or fallback safely without crashing)
     val userCosmeticsMap by com.example.store.CosmeticsManager.userCosmeticsMap.collectAsState()
@@ -95,10 +98,12 @@ fun PresenceAvatar(
             .semantics { contentDescription = effectiveStatus },
         contentAlignment = Alignment.Center
     ) {
-        // Core Avatar Box of exact photo size (flag badge anchors to photo circle, not frame canvas)
-        Box(
-            modifier = Modifier.size(size),
-            contentAlignment = Alignment.Center
+        // Core Avatar Box wrapped in reusable LevelAvatar (draws server glow_color halo + Lv 2+ badge)
+        LevelAvatar(
+            userId = userId,
+            avatarSize = size,
+            showGlow = showLevelOverlay,
+            showLevelBadge = showLevelOverlay
         ) {
             // 1. Speaking State: Animated expanding ripple rings
             if (isSpeaking) {
@@ -152,14 +157,14 @@ fun PresenceAvatar(
                 )
             }
 
-            // Country Flag Badge Overlay only if explicitly requested (Bottom-Right corner, zIndex 6f)
+            // Country Flag Badge Overlay; moves to BottomStart when Lv 2+ occupies BottomEnd
             if (showFlagBadge && !finalCountryCode.isNullOrBlank()) {
                 val flagBadgeSize = (size.value * 0.32f).dp.coerceAtLeast(15.dp)
                 val surfaceColor = com.example.ui.theme.LocalFunkyColors.current.surface
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset(x = 2.dp, y = 2.dp)
+                        .align(if (hasLevelBadge) Alignment.BottomStart else Alignment.BottomEnd)
+                        .offset(x = if (hasLevelBadge) (-2).dp else 2.dp, y = 2.dp)
                         .zIndex(6f)
                         .size(flagBadgeSize)
                         .background(surfaceColor, CircleShape)

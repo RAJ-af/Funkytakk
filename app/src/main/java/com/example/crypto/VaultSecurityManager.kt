@@ -384,6 +384,7 @@ object VaultSecurityManager {
             activeVaultKey = unwrapped
             activeKeyUid = uid
             _vaultStatus.value = VaultStatus.UNLOCKED
+            BackupCrypto.saveVaultKeyToKeystore(context, unwrapped, uid)
             ChatLockManager.markUnlockedTimestamp(context, uid)
             ChatLockManager.refreshState(context, uid)
             if (BuildConfig.DEBUG) {

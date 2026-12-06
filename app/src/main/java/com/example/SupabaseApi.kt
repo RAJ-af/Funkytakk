@@ -616,6 +616,7 @@ interface SupabaseApi {
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String,
         @Header("Prefer") prefer: String = "resolution=merge-duplicates",
+        @Query("on_conflict") onConflict: String = "room_id,user_id",
         @Body participant: SupabaseRoomParticipant
     ): Response<Unit>
 
@@ -641,7 +642,8 @@ interface SupabaseApi {
     suspend fun createSpeakerRequest(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String,
-        @Header("Prefer") prefer: String = "return=representation",
+        @Header("Prefer") prefer: String = "resolution=ignore-duplicates,return=representation",
+        @Query("on_conflict") onConflict: String = "room_id,user_id",
         @Body body: SpeakerRequestInsert
     ): Response<ResponseBody>
 
@@ -2208,6 +2210,83 @@ interface SupabaseApi {
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String
     ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_user_levels")
+    suspend fun getUserLevelsRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: GetUserLevelsRequest
+    ): Response<ResponseBody>
+
+    // ----------------------------------------------------
+    // GAMIFICATION STEP 2 (BADGES, CHESTS & REFERRAL)
+    // ----------------------------------------------------
+    @POST("rest/v1/rpc/check_achievements")
+    suspend fun checkAchievementsRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_my_badges")
+    suspend fun getMyBadgesRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_my_chests")
+    suspend fun getMyChestsRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/open_chest")
+    suspend fun openChestRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: OpenChestRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_my_referral")
+    suspend fun getMyReferralRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/redeem_referral")
+    suspend fun redeemReferralRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: RedeemReferralRequest
+    ): Response<ResponseBody>
+
+    // ----------------------------------------------------
+    // GAMIFICATION STEP 3 (DAILY MISSIONS & LANGUAGE PASS)
+    // ----------------------------------------------------
+    @POST("rest/v1/rpc/get_daily_missions")
+    suspend fun getDailyMissionsRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/claim_mission")
+    suspend fun claimMissionRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: ClaimMissionRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_language_pass")
+    suspend fun getLanguagePassRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/claim_pass_tier")
+    suspend fun claimPassTierRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: ClaimPassTierRequest
+    ): Response<ResponseBody>
 }
 
 @JsonClass(generateAdapter = true)
@@ -3536,4 +3615,29 @@ data class SubmitNumberGuessRequest(
 data class GetLeaderboardRequest(
     val p_board_id: Long,
     val p_limit: Int = 50
+)
+
+@JsonClass(generateAdapter = true)
+data class GetUserLevelsRequest(
+    val p_user_ids: List<String>
+)
+
+@JsonClass(generateAdapter = true)
+data class OpenChestRequest(
+    val p_chest_id: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class RedeemReferralRequest(
+    val p_code: String
+)
+
+@JsonClass(generateAdapter = true)
+data class ClaimMissionRequest(
+    val p_code: String
+)
+
+@JsonClass(generateAdapter = true)
+data class ClaimPassTierRequest(
+    val p_tier: Int
 )

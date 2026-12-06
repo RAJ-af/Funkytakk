@@ -45,12 +45,14 @@ object RoomMigrationManager {
         try {
             log("Starting Firestore to Supabase Voice Rooms migration...")
             val firestore = FirebaseFirestore.getInstance()
-            val bearerToken = SupabaseSessionManager.getBearerToken(context)
+            SupabaseSessionManager.ensureActiveSession(context)
+            val bearerToken = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                ?: throw IllegalStateException("Authenticated session required for migration")
 
             // 1. Fetch Supabase profiles to build lookup table
             log("Fetching Supabase profiles for user identity matching...")
             val profilesRes = SupabaseClient.api.getProfile(
-                auth = "Bearer ${BuildConfig.SUPABASE_ANON_KEY}",
+                auth = bearerToken,
                 authUserIdEq = "neq.00000000-0000-0000-0000-000000000000"
             )
             val supabaseProfiles = profilesRes.body() ?: emptyList()

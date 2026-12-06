@@ -175,10 +175,12 @@ fun EditProfileScreen(
             viewModel?.fetchProfileEditLimits(context)
         }
         try {
+            com.example.SupabaseSessionManager.ensureActiveSession(context)
             val supaUid = com.example.SupabaseSessionManager.getUserId(context) ?: currentUserProfile.uid
-            val bearerAuth = com.example.SupabaseSessionManager.getBearerToken(context)
-            val res = com.example.SupabaseClient.api.getProfile(auth = bearerAuth, authUserIdEq = "eq.$supaUid")
-            if (res.isSuccessful) {
+            val bearerAuth = com.example.SupabaseSessionManager.getAuthenticatedBearerToken(context)
+            if (!bearerAuth.isNullOrBlank() && com.example.SupabaseSessionManager.isValidUuid(supaUid)) {
+                val res = com.example.SupabaseClient.api.getProfile(auth = bearerAuth, authUserIdEq = "eq.$supaUid")
+                if (res.isSuccessful) {
                 val p = res.body()?.firstOrNull()
                 if (p != null) {
                     val serverUsername = (p.username ?: currentUserProfile.username.orEmpty()).trim().lowercase()
@@ -265,6 +267,7 @@ fun EditProfileScreen(
                         hobbies = selectedInterests.toList()
                     )
                 }
+            }
             }
         } catch (e: Exception) {
             Log.e("EditProfileScreen", "Failed to load profile data from Supabase", e)

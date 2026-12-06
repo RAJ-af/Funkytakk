@@ -38,6 +38,7 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import com.example.R
 import com.example.ui.components.CircleFlag
+import com.example.ui.components.LevelAvatar
 import com.example.ui.components.SoftHeadsetIcon
 import com.example.ui.screens.home.models.CustomRoom
 import com.example.ui.theme.LocalAppDarkTheme
@@ -239,6 +240,8 @@ fun LiveVoiceRoomCard(
                             val avatarContext = LocalContext.current
                             val avatarSizePx = with(LocalDensity.current) { 28.dp.roundToPx() }.coerceIn(48, 128)
                             room.avatars.take(3).forEachIndexed { idx, url ->
+                                val avatarUid = room.avatarUserIds.getOrNull(idx)
+                                    ?: if (idx == 0) room.hostId.takeIf { it.isNotBlank() } else null
                                 val req = androidx.compose.runtime.remember(url, avatarSizePx) {
                                     ImageRequest.Builder(avatarContext)
                                         .data(url)
@@ -250,16 +253,21 @@ fun LiveVoiceRoomCard(
                                         .error(R.drawable.male_avatar_1781324792347)
                                         .build()
                                 }
-                                AsyncImage(
-                                    model = req,
-                                    contentDescription = "Participant avatar",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .offset(x = (-(idx * 9)).dp)
-                                        .size(28.dp)
-                                        .border(1.5.dp, funkyColors.surface, CircleShape)
-                                        .clip(CircleShape)
-                                )
+                                LevelAvatar(
+                                    userId = avatarUid,
+                                    avatarSize = 28.dp,
+                                    modifier = Modifier.offset(x = (-(idx * 9)).dp)
+                                ) {
+                                    AsyncImage(
+                                        model = req,
+                                        contentDescription = "Participant avatar",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .border(1.5.dp, funkyColors.surface, CircleShape)
+                                            .clip(CircleShape)
+                                    )
+                                }
                             }
                             Box(
                                 modifier = Modifier
@@ -480,6 +488,8 @@ fun LiveVoiceRoomCard(
                         val avatarContext = LocalContext.current
                         val avatarSizePx = with(LocalDensity.current) { 28.dp.roundToPx() }.coerceIn(48, 128)
                         room.avatars.take(3).forEachIndexed { idx, url ->
+                            val avatarUid = room.avatarUserIds.getOrNull(idx)
+                                ?: if (idx == 0) room.hostId.takeIf { it.isNotBlank() } else null
                             val req = androidx.compose.runtime.remember(url, avatarSizePx) {
                                 ImageRequest.Builder(avatarContext)
                                     .data(url)
@@ -491,16 +501,21 @@ fun LiveVoiceRoomCard(
                                     .error(R.drawable.male_avatar_1781324792347)
                                     .build()
                             }
-                            AsyncImage(
-                                model = req,
-                                contentDescription = "Participant avatar",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .offset(x = (-(idx * 10)).dp)
-                                    .size(28.dp)
-                                    .border(1.5.dp, funkyColors.surface, CircleShape)
-                                    .clip(CircleShape)
-                            )
+                            LevelAvatar(
+                                userId = avatarUid,
+                                avatarSize = 28.dp,
+                                modifier = Modifier.offset(x = (-(idx * 10)).dp)
+                            ) {
+                                AsyncImage(
+                                    model = req,
+                                    contentDescription = "Participant avatar",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .border(1.5.dp, funkyColors.surface, CircleShape)
+                                        .clip(CircleShape)
+                                )
+                            }
                         }
                         Box(
                             modifier = Modifier

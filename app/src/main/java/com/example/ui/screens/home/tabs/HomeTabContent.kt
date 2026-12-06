@@ -11,6 +11,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -20,13 +23,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.UserProfile
+import com.example.repository.MissionsAndPassParser
+import com.example.repository.MissionsAndPassRepository
 import com.example.ui.components.FriendlyErrorRetryCard
 import com.example.ui.components.HomeFeedSkeleton
+import com.example.ui.screens.gamification.DailyMissionsCard
+import com.example.ui.screens.gamification.LanguagePassEntryCard
 import com.example.ui.screens.home.components.*
 import com.example.ui.screens.home.models.CustomRoom
 import com.example.ui.screens.home.models.FollowedFriend
 import com.example.ui.theme.LocalFunkyColors
 import com.example.util.UiState
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeTabContent(
@@ -44,6 +52,7 @@ fun HomeTabContent(
     hasActiveEvents: Boolean = false,
     onOpenEvents: () -> Unit,
     onOpenNotifications: () -> Unit = {},
+    onOpenChests: () -> Unit = {},
     onOpenLeaderboard: () -> Unit = {},
     onOpenSpinOffers: () -> Unit = {},
     onCreateRoom: () -> Unit,
@@ -54,14 +63,35 @@ fun HomeTabContent(
     isOnline: Boolean = true,
     homeLoadError: String? = null,
     onRetryLoad: () -> Unit = {},
-    onFriendClick: (FollowedFriend) -> Unit = {}
+    onFriendClick: (FollowedFriend) -> Unit = {},
+    onOpenLanguagePass: () -> Unit = {}
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     val funkyColors = LocalFunkyColors.current
     val uiExperiments = com.example.ui.theme.LocalUiExperiments.current
+    val missionsState by MissionsAndPassRepository.missionsState.collectAsState()
+    val missionsLoading by MissionsAndPassRepository.missionsLoading.collectAsState()
+    val missionsError by MissionsAndPassRepository.missionsError.collectAsState()
+    val claimingMissionCodes by MissionsAndPassRepository.claimingMissionCodes.collectAsState()
+    val passState by MissionsAndPassRepository.passState.collectAsState()
     val chipSelectedLanguage = when (selectedLanguageFilters.size) {
         0 -> "All"
         1 -> selectedLanguageFilters.first()
         else -> ""
+    }
+
+    androidx.compose.runtime.LaunchedEffect(roomsList, activeFriendsList) {
+        val ids = buildList {
+            activeFriendsList.forEach { if (it.id.isNotBlank()) add(it.id) }
+            roomsList.forEach { room ->
+                if (room.hostId.isNotBlank()) add(room.hostId)
+                addAll(room.avatarUserIds)
+            }
+        }
+        if (ids.isNotEmpty()) {
+            com.example.repository.LevelRepository.prefetchLevels(context, ids)
+        }
     }
 
     LazyColumn(
@@ -75,6 +105,7 @@ fun HomeTabContent(
                 isOnline = isOnline,
                 onOpenEvents = onOpenEvents,
                 onOpenNotifications = onOpenNotifications,
+                onOpenChests = onOpenChests,
                 onCreateRoom = onCreateRoom,
                 onJoinWithCode = onJoinWithCode
             )
@@ -95,6 +126,49 @@ fun HomeTabContent(
                 HomeQuickAccessStrip(
                     onOpenLeaderboard = onOpenLeaderboard,
                     onOpenSpinOffers = onOpenSpinOffers
+                )
+            }
+        }
+
+        // 2.3 DAILY MISSIONS & LANGUAGE PASS
+        item {
+            DailyMissionsCard(
+                missionsState = missionsState,
+                isLoading = missionsLoading,
+                errorMessage = missionsError,
+                claimingCodes = claimingMissionCodes,
+                onClaimMission = { mission ->
+                    scope.launch {
+                        val outcome = MissionsAndPassRepository.claimMission(context, mission.code)
+                        if (outcome.ok) {
+                            val msg = if (outcome.passXp > 0) {
+                                "+${outcome.xp} XP · +${outcome.passXp} Pass XP"
+                            } else {
+                                "+${outcome.xp} XP"
+                            }
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        } else if (!outcome.errorCode.equals("not_completed", ignoreCase = true)) {
+                            android.widget.Toast.makeText(
+                                context,
+                                MissionsAndPassParser.genericClaimErrorMessage(),
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                },
+                onRetry = {
+                    scope.launch {
+                        MissionsAndPassRepository.refreshDailyMissions(context)
+                    }
+                }
+            )
+        }
+
+        if (passState?.active == true) {
+            item {
+                LanguagePassEntryCard(
+                    passState = passState,
+                    onClick = onOpenLanguagePass
                 )
             }
         }

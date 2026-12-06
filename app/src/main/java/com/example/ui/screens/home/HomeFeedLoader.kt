@@ -230,10 +230,22 @@ object HomeFeedLoader {
                 realListeningCount = realListening
             )
             val rawAvatars = r.preview_avatars.orEmpty()
-            val roomAvatars = if (rawAvatars.isNotEmpty()) {
-                rawAvatars
+            val roomAvatarUserIds: List<String>
+            val roomAvatars: List<String>
+            if (rawAvatars.isNotEmpty()) {
+                roomAvatars = rawAvatars
+                roomAvatarUserIds = roomParts
+                    .sortedByDescending { it.user_id == r.host_id }
+                    .mapNotNull { it.user_id?.takeIf { uid -> uid.isNotBlank() } }
+                    .ifEmpty { listOfNotNull(r.host_id?.takeIf { it.isNotBlank() }) }
+                    .distinct()
+                    .take(3)
             } else {
-                supabaseProfiles.take(3).mapNotNull { it.avatar?.takeIf { a -> a.isNotBlank() } }
+                val fallbackProfiles = supabaseProfiles
+                    .filter { !it.avatar.isNullOrBlank() }
+                    .take(3)
+                roomAvatars = fallbackProfiles.mapNotNull { it.avatar }
+                roomAvatarUserIds = fallbackProfiles.mapNotNull { it.uid.takeIf { id -> id.isNotBlank() } }
             }
             val hostProfile = supabaseProfiles.find { it.uid == r.host_id }
             val hostNatives = listOfNotNull(hostProfile?.nativeLanguage?.takeIf { it.isNotBlank() })
@@ -257,6 +269,7 @@ object HomeFeedLoader {
                 imageUrl = r.banner_image_url.orEmpty().ifBlank { "drawable://img_anime_banner_sakura_station_1794610601752" },
                 badgeText = decidedTag,
                 avatars = roomAvatars,
+                avatarUserIds = roomAvatarUserIds,
                 hostId = r.host_id ?: "",
                 hostNativeLanguages = hostNatives,
                 hostLearningLanguages = hostLearnings
@@ -292,6 +305,7 @@ object HomeFeedLoader {
             badgeText = badgeText,
             badgeColor = getBadgeColor(badgeText),
             avatars = avatars,
+            avatarUserIds = avatarUserIds,
             hostId = hostId,
             hostNativeLanguages = hostNativeLanguages,
             hostLearningLanguages = hostLearningLanguages
@@ -310,6 +324,7 @@ object HomeFeedLoader {
         imageUrl = imageUrl,
         badgeText = badgeText,
         avatars = avatars,
+        avatarUserIds = avatarUserIds,
         hostId = hostId,
         hostNativeLanguages = hostNativeLanguages,
         hostLearningLanguages = hostLearningLanguages

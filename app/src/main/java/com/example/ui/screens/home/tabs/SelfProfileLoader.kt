@@ -56,18 +56,55 @@ object SelfProfileLoader {
         try {
             val result = withLoadingTimeout {
                 coroutineScope {
+                    SupabaseSessionManager.ensureActiveSession(context)
                     val supaUid = SupabaseSessionManager.getUserId(context) ?: userId
                     val effectiveUid = supaUid.takeIf { SupabaseSessionManager.isValidUuid(it) }
-                        ?: (if (SupabaseSessionManager.isValidUuid(userId)) userId else supaUid)
+                        ?: (if (SupabaseSessionManager.isValidUuid(userId)) userId else null)
+
+                    if (effectiveUid == null) {
+                        val fallbackPayload = existingPayload ?: SelfProfileCachePayload(
+                            userId = userId,
+                            displayName = fallbackProfile.displayName ?: fallbackProfile.username ?: "FunkyTalk User",
+                            username = fallbackProfile.username ?: "user",
+                            avatarUrl = fallbackProfile.avatar.orEmpty(),
+                            coverUrl = fallbackProfile.coverUrl.orEmpty(),
+                            bio = fallbackProfile.bio.orEmpty(),
+                            country = fallbackProfile.country.orEmpty(),
+                            countryCode = fallbackProfile.countryCode.orEmpty(),
+                            city = fallbackProfile.city.orEmpty(),
+                            age = fallbackProfile.age ?: 0,
+                            gender = fallbackProfile.gender.orEmpty(),
+                            nativeLanguage = fallbackProfile.nativeLanguage.orEmpty(),
+                            learningLanguage = fallbackProfile.learningLanguage.orEmpty(),
+                            isVerified = fallbackProfile.isEmailVerified,
+                            isOnline = false,
+                            joinedText = "Joined recently",
+                            postsCount = 0,
+                            followersCount = 0,
+                            followingCount = 0,
+                            badges = emptyList(),
+                            gifts = emptyList(),
+                            moments = emptyList()
+                        )
+                        return@coroutineScope SelfProfileFetchResult(
+                            payload = fallbackPayload,
+                            posts = fallbackPayload.moments.map { it.toFeedPost() }
+                        )
+                    }
 
                     val profileDeferred = async {
                         StartupTimingTracker.measure("profile_get_profile") {
-                            ErrorMapper.executeWithSingle401Retry(context) { auth ->
-                                SupabaseClient.api.getProfile(
-                                    apiKey = BuildConfig.SUPABASE_ANON_KEY,
-                                    auth = auth,
-                                    authUserIdEq = "eq.$effectiveUid"
-                                )
+                            val authed = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                            if (authed.isNullOrBlank()) {
+                                Result.failure(MappedErrorException(ErrorMapper.MSG_UNAUTHORIZED, 401))
+                            } else {
+                                ErrorMapper.executeWithSingle401Retry(context) { auth ->
+                                    SupabaseClient.api.getProfile(
+                                        apiKey = BuildConfig.SUPABASE_ANON_KEY,
+                                        auth = auth,
+                                        authUserIdEq = "eq.$effectiveUid"
+                                    )
+                                }
                             }
                         }
                     }

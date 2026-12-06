@@ -1275,6 +1275,7 @@ object EncryptedChatRepository {
             status = LocalMessageStatus.SENT
         )
         db.messageDao().insertMessage(localMsg)
+        com.example.service.ChatBackupScheduler.onLocalChatDataChanged(context)
 
         val isChatOpen = com.example.service.PushNotificationManager.isChatOpenInForeground(
             conversationId = conversationId,
@@ -1648,6 +1649,7 @@ object EncryptedChatRepository {
                 return@launch
             }
             db.messageDao().insertMessage(optimisticMsg)
+            com.example.service.ChatBackupScheduler.onLocalChatDataChanged(appContext)
             removeOptimisticOverlay(clientId)
             upsertConversationPreview(
                 context = appContext,
@@ -1744,6 +1746,7 @@ object EncryptedChatRepository {
                 return@launch
             }
             db.messageDao().insertMessage(optimisticMsg)
+            com.example.service.ChatBackupScheduler.onLocalChatDataChanged(appContext)
             removeOptimisticOverlay(clientId)
             upsertConversationPreview(
                 context = appContext,
@@ -2331,26 +2334,28 @@ object EncryptedChatRepository {
             return@withContext inputIdOrName
         }
 
-        // 1. Ensure active session and token
+        // 1. Ensure active session and authenticated token (never query /rest/v1/profiles with ANON_KEY)
         SupabaseSessionManager.ensureActiveSession(context)
         val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-            ?: SupabaseSessionManager.getBearerToken(context)
+            ?: return@withContext null
 
-        // 2. Look up profile by auth_user_id or profile_name / username / email
-        try {
-            val profileRes = SupabaseClient.api.getProfile(
-                apiKey = BuildConfig.SUPABASE_ANON_KEY,
-                auth = token,
-                authUserIdEq = "eq.$inputIdOrName"
-            )
-            if (profileRes.isSuccessful && !profileRes.body().isNullOrEmpty()) {
-                val p = profileRes.body()!!.first()
-                if (!p.auth_user_id.isNullOrBlank()) {
-                    resolvedUserIdCache[inputIdOrName] = p.auth_user_id
-                    return@withContext p.auth_user_id
+        // 2. Look up profile by auth_user_id (if UUID) or profile_name / username / email
+        if (SupabaseSessionManager.isValidUuid(inputIdOrName)) {
+            try {
+                val profileRes = SupabaseClient.api.getProfile(
+                    apiKey = BuildConfig.SUPABASE_ANON_KEY,
+                    auth = token,
+                    authUserIdEq = "eq.$inputIdOrName"
+                )
+                if (profileRes.isSuccessful && !profileRes.body().isNullOrEmpty()) {
+                    val p = profileRes.body()!!.first()
+                    if (!p.auth_user_id.isNullOrBlank()) {
+                        resolvedUserIdCache[inputIdOrName] = p.auth_user_id
+                        return@withContext p.auth_user_id
+                    }
                 }
-            }
-        } catch (_: Exception) {}
+            } catch (_: Exception) {}
+        }
 
         try {
             val allProfilesRes = SupabaseClient.api.getAllProfiles(
@@ -2491,8 +2496,11 @@ object EncryptedChatRepository {
 
     private suspend fun fetchSenderProfileInfo(context: Context, senderId: String): Triple<String, String?, String?> {
         return try {
+            if (!SupabaseSessionManager.isValidUuid(senderId)) {
+                return Triple("FunkyTalk User", null, null)
+            }
             val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                ?: SupabaseSessionManager.getBearerToken(context)
+                ?: return Triple("FunkyTalk User", null, null)
             val resp = SupabaseClient.api.getProfile(
                 apiKey = com.example.BuildConfig.SUPABASE_ANON_KEY,
                 auth = token,

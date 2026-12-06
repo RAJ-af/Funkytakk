@@ -136,6 +136,16 @@ fun ChatsTabContent(
         }
     }
 
+    LaunchedEffect(dbConversations, conversationsList) {
+        val peerIds = buildList {
+            dbConversations.forEach { if (it.otherUserId.isNotBlank()) add(it.otherUserId) }
+            conversationsList.forEach { if (it.id.isNotBlank()) add(it.id) }
+        }
+        if (peerIds.isNotEmpty()) {
+            com.example.repository.LevelRepository.prefetchLevels(context, peerIds)
+        }
+    }
+
     // Merge real encrypted conversations from Room DB, all groups (joined/invited/requested), and active partner chats
     val mergedConversations = remember(conversationsList, dbConversations, joinedGroups, allMyGroups, customGroups, pinnedChats, mutedChats, blockedUsers, repoBlockedUsers, deletedChats, unreadOverrides, supabaseProfiles) {
         val dbMapped = dbConversations.map { conv ->

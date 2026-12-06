@@ -132,10 +132,11 @@ object VoiceRoomProfileManager {
         userId: String,
         authViewModel: AuthViewModel?
     ) = withContext(Dispatchers.IO) {
+        if (!SupabaseSessionManager.isValidUuid(userId)) return@withContext
         // Step 1: Ensure valid authenticated session
         SupabaseSessionManager.ensureActiveSession(context)
         var token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-            ?: SupabaseSessionManager.getBearerToken(context)
+            ?: return@withContext
 
         Log.d(TAG, "Fetching profile for user $userId using authenticated token (prefix=${token.take(15)}...)")
         var resp = try {
@@ -211,12 +212,14 @@ object VoiceRoomProfileManager {
         userIds: List<String>,
         authViewModel: AuthViewModel?
     ) = withContext(Dispatchers.IO) {
+        val validIds = userIds.map { it.trim() }.filter { SupabaseSessionManager.isValidUuid(it) }.distinct()
+        if (validIds.isEmpty()) return@withContext
         SupabaseSessionManager.ensureActiveSession(context)
         var token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-            ?: SupabaseSessionManager.getBearerToken(context)
+            ?: return@withContext
 
-        val inQuery = "in.(${userIds.joinToString(",")})"
-        Log.d(TAG, "Batch fetching profiles for ${userIds.size} users: $inQuery")
+        val inQuery = "in.(${validIds.joinToString(",")})"
+        Log.d(TAG, "Batch fetching profiles for ${validIds.size} users: $inQuery")
 
         var resp = try {
             SupabaseClient.api.getProfilesIn(

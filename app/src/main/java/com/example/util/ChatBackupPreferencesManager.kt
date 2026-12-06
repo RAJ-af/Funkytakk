@@ -282,12 +282,26 @@ object ChatBackupPreferencesManager {
         getPrefs(context)?.edit()?.putLong(KEY_LAST_BACKUP_SIZE, size)?.apply()
     }
 
+    fun hasExplicitAutoBackupFrequency(context: Context): Boolean {
+        return getPrefs(context)?.contains(KEY_AUTO_BACKUP_FREQ) == true
+    }
+
     fun getAutoBackupFrequency(context: Context): String {
         return getPrefs(context)?.getString(KEY_AUTO_BACKUP_FREQ, "OFF") ?: "OFF"
     }
 
     fun setAutoBackupFrequency(context: Context, freq: String) {
         getPrefs(context)?.edit()?.putString(KEY_AUTO_BACKUP_FREQ, freq)?.apply()
+    }
+
+    /**
+     * Enables DAILY auto-backup only when the user has never explicitly chosen a frequency
+     * (preserves explicit "OFF" choices).
+     */
+    fun ensureDefaultDailyAutoBackupIfUnset(context: Context) {
+        if (!hasExplicitAutoBackupFrequency(context)) {
+            setAutoBackupFrequency(context, "DAILY")
+        }
     }
 
     fun getIncludeMedia(context: Context): Boolean {

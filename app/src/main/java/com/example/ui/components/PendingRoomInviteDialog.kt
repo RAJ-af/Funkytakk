@@ -45,16 +45,19 @@ object RoomInviteOverlayManager {
     fun checkAndShowPendingInvite(context: Context) {
         if (!com.example.ui.components.AppNetworkManager.isOnline.value) return
         val uid = SupabaseSessionManager.getUserId(context) ?: return
-        val token = SupabaseSessionManager.getBearerToken(context)
+        if (!SupabaseSessionManager.isValidUuid(uid)) return
         kotlinx.coroutines.CoroutineScope(
             Dispatchers.IO + com.example.util.networkOnlyExceptionHandler("RoomInviteOverlay")
         ).launch {
             try {
+                SupabaseSessionManager.ensureActiveSession(context)
+                val token = SupabaseSessionManager.getAuthenticatedBearerToken(context) ?: return@launch
                 val res = SupabaseClient.api.getPendingRoomInvites(auth = token, inviteeIdEq = "eq.$uid")
                 if (res.isSuccessful && !res.body().isNullOrEmpty()) {
                     val newest = res.body()!!.first()
-                    val inviterRes = SupabaseClient.api.getProfile(auth = token, authUserIdEq = "eq.${newest.inviter_id}")
-                    val inviterProfile = inviterRes.body()?.firstOrNull()
+                    val inviterProfile = if (SupabaseSessionManager.isValidUuid(newest.inviter_id)) {
+                        SupabaseClient.api.getProfile(auth = token, authUserIdEq = "eq.${newest.inviter_id}").body()?.firstOrNull()
+                    } else null
                     val roomRes = SupabaseClient.api.getVoiceRooms(auth = token)
                     val roomObj = roomRes.body()?.find { it.id == newest.room_id && it.is_live == true }
                     if (roomObj != null) {

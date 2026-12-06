@@ -276,11 +276,20 @@ object CloudBackupApi {
 
                 b2TransferClient.newCall(putBuilder.build()).execute().use { resp ->
                     if (resp.isSuccessful) {
+                        Log.i(TAG, "B2 PUT ok category=$category http=${resp.code} bytes=$fileSize")
                         return@withContext ticket
                     }
                     val httpCode = resp.code
-                    Log.w(TAG, "B2 PUT failed category=$category http=$httpCode attempt=${attempt + 1}")
-                    lastError = mapB2TransferHttpError(httpCode)
+                    val errSnippet = runCatching { resp.body?.string()?.take(2048) }.getOrNull()
+                    val b2XmlCode = parseB2XmlErrorCode(errSnippet)
+                    Log.w(
+                        TAG,
+                        "B2 PUT failed category=$category http=$httpCode b2Code=${b2XmlCode ?: "none"} attempt=${attempt + 1}"
+                    )
+                    lastError = mapB2TransferHttpError(httpCode, b2XmlCode, isUpload = true)
+                    if (httpCode == 400 || httpCode == 404) {
+                        throw lastError!!
+                    }
                 }
             } catch (e: IOException) {
                 Log.w(TAG, "B2 PUT IO error category=$category error=${e.javaClass.simpleName} attempt=${attempt + 1}")
@@ -294,17 +303,22 @@ object CloudBackupApi {
     /**
      * Requests a presigned B2 download URL and streams encrypted bytes to a temporary file
      * before atomically moving it to [targetFile].
+     *
+     * Verifies HTTP status, logs B2 XML `<Code>` on error (never URLs), and checks downloaded
+     * byte count against [expectedSizeBytes] when provided.
      */
     suspend fun downloadEncrypted(
         context: Context,
         objectKey: String,
-        targetFile: File
+        targetFile: File,
+        expectedSizeBytes: Long? = null
     ): File = withContext(Dispatchers.IO) {
         val parent = targetFile.parentFile
         if (parent != null && !parent.exists()) {
             parent.mkdirs()
         }
 
+        val safeLabel = objectKey.substringAfterLast('/')
         var lastError: CloudBackupError? = null
 
         for (attempt in 0 until MAX_TRANSFER_ATTEMPTS) {
@@ -316,6 +330,7 @@ object CloudBackupApi {
             val tempFile = File(parent ?: context.cacheDir, "${targetFile.name}.${UUID.randomUUID()}.tmp")
 
             try {
+                Log.i(TAG, "B2 GET start object=$safeLabel expectedSize=${expectedSizeBytes ?: -1L} attempt=${attempt + 1}")
                 val getReq = Request.Builder()
                     .url(ticket.downloadUrl)
                     .get()
@@ -324,15 +339,24 @@ object CloudBackupApi {
                 b2TransferClient.newCall(getReq).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         val httpCode = resp.code
-                        Log.w(TAG, "B2 GET failed http=$httpCode attempt=${attempt + 1}")
-                        lastError = mapB2TransferHttpError(httpCode)
+                        val errSnippet = runCatching { resp.body?.string()?.take(2048) }.getOrNull()
+                        val b2XmlCode = parseB2XmlErrorCode(errSnippet)
+                        Log.w(
+                            TAG,
+                            "B2 GET failed object=$safeLabel http=$httpCode b2Code=${b2XmlCode ?: "none"} attempt=${attempt + 1}"
+                        )
+                        lastError = mapB2TransferHttpError(httpCode, b2XmlCode, isUpload = false)
                         tempFile.delete()
+                        if (httpCode == 404) {
+                            throw lastError!!
+                        }
                         continue
                     }
 
                     val body = resp.body
                     if (body == null) {
-                        lastError = CloudBackupError.Unknown(resp.code, message = "Empty B2 download body")
+                        Log.w(TAG, "B2 GET empty body object=$safeLabel http=${resp.code} attempt=${attempt + 1}")
+                        lastError = CloudBackupError.DownloadFailed(resp.code, "empty_body", "Download failed (${resp.code})")
                         tempFile.delete()
                         continue
                     }
@@ -348,6 +372,26 @@ object CloudBackupApi {
                         }
                     }
 
+                    val actualBytes = tempFile.length()
+                    Log.i(
+                        TAG,
+                        "B2 GET finished object=$safeLabel http=${resp.code} downloaded=$actualBytes expected=${expectedSizeBytes ?: -1L}"
+                    )
+
+                    if (actualBytes <= 0L || (expectedSizeBytes != null && expectedSizeBytes > 0L && actualBytes != expectedSizeBytes)) {
+                        Log.w(
+                            TAG,
+                            "B2 GET size mismatch object=$safeLabel downloaded=$actualBytes expected=${expectedSizeBytes ?: -1L} attempt=${attempt + 1}"
+                        )
+                        tempFile.delete()
+                        lastError = CloudBackupError.DownloadFailed(
+                            httpCode = resp.code,
+                            b2Code = "size_mismatch",
+                            message = "Download failed (${resp.code})"
+                        )
+                        continue
+                    }
+
                     if (targetFile.exists()) {
                         targetFile.delete()
                     }
@@ -357,17 +401,23 @@ object CloudBackupApi {
                     }
                     return@withContext targetFile
                 }
-            } catch (e: IOException) {
-                Log.w(TAG, "B2 GET IO error=${e.javaClass.simpleName} attempt=${attempt + 1}")
+            } catch (ce: CancellationException) {
                 tempFile.delete()
-                lastError = CloudBackupError.NetworkError(e)
+                throw ce
+            } catch (e: CloudBackupError) {
+                tempFile.delete()
+                throw e
+            } catch (e: IOException) {
+                Log.w(TAG, "B2 GET IO error object=$safeLabel err=${e.javaClass.simpleName} msg=${e.message} attempt=${attempt + 1}")
+                tempFile.delete()
+                lastError = CloudBackupError.NetworkError(e, message = "Download failed (network)")
             } catch (t: Throwable) {
                 tempFile.delete()
                 throw t
             }
         }
 
-        throw (lastError ?: CloudBackupError.Unknown(null, message = "Download failed after retries"))
+        throw (lastError ?: CloudBackupError.Unknown(null, message = "Download failed"))
     }
 
     private fun <T> executeEdgeRequest(
@@ -436,13 +486,34 @@ object CloudBackupApi {
         }
     }
 
-    private fun mapB2TransferHttpError(httpCode: Int): CloudBackupError {
+    internal fun parseB2XmlErrorCode(rawBody: String?): String? {
+        if (rawBody.isNullOrBlank()) return null
+        val match = Regex("<Code>\\s*([^<\\s]+)\\s*</Code>", RegexOption.IGNORE_CASE).find(rawBody)
+        return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun mapB2TransferHttpError(
+        httpCode: Int,
+        b2XmlCode: String? = null,
+        isUpload: Boolean = false
+    ): CloudBackupError {
+        if (!isUpload) {
+            return CloudBackupError.DownloadFailed(
+                httpCode = httpCode,
+                b2Code = b2XmlCode,
+                message = "Download failed ($httpCode)"
+            )
+        }
         return when (httpCode) {
             429 -> CloudBackupError.RateLimited(httpCode)
             507 -> CloudBackupError.StorageFull(httpCode)
             502, 503, 504 -> CloudBackupError.ServiceUnavailable(CloudBackupError.CODE_BACKUP_SERVICE_ERROR, httpCode)
-            403 -> CloudBackupError.ServiceUnavailable("b2_signature_or_forbidden", httpCode)
-            else -> CloudBackupError.Unknown(httpCode, message = "Storage transfer failed with HTTP $httpCode")
+            403 -> CloudBackupError.ServiceUnavailable(b2XmlCode ?: "b2_signature_or_forbidden", httpCode)
+            else -> CloudBackupError.Unknown(
+                httpCode = httpCode,
+                code = b2XmlCode ?: CloudBackupError.CODE_UNKNOWN,
+                message = "Storage transfer failed with HTTP $httpCode"
+            )
         }
     }
 

@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.ui.graphics.Color
+import com.example.repository.DailyCheckinResult
 import com.example.repository.GamificationJsonParser
 import com.example.repository.GamificationNextLevel
 import com.example.repository.GamificationStatus
@@ -148,5 +149,36 @@ class GamificationUnitTest {
             nextLevel = null
         )
         assertEquals(1f, GamificationJsonParser.computeProgressFraction(max), 0.001f)
+    }
+
+    @Test
+    fun `daily streak guard prevents showing celebration twice on same IST day`() {
+        val claimedResult = DailyCheckinResult(
+            ok = true,
+            claimed = true,
+            xpGained = 20,
+            streakBonus = false,
+            leveledUp = false,
+            coinsReward = 0,
+            status = GamificationStatus(streakDays = 4, claimedToday = true)
+        )
+        val today = "2026-12-05"
+        assertTrue(com.example.repository.DailyStreakGuard.shouldCheckServerToday(null, today))
+        assertTrue(com.example.repository.DailyStreakGuard.shouldCheckServerToday("2026-12-04", today))
+        assertFalse(com.example.repository.DailyStreakGuard.shouldCheckServerToday(today, today))
+
+        // First claim of today shows celebration
+        assertTrue(com.example.repository.DailyStreakGuard.shouldShowStreakCelebration(claimedResult, null, today))
+        assertTrue(com.example.repository.DailyStreakGuard.shouldShowStreakCelebration(claimedResult, "2026-12-04", today))
+        // Already shown today -> never shows again
+        assertFalse(com.example.repository.DailyStreakGuard.shouldShowStreakCelebration(claimedResult, today, today))
+        // Server says claimed=false (already claimed earlier on another device/session) -> never shows
+        assertFalse(
+            com.example.repository.DailyStreakGuard.shouldShowStreakCelebration(
+                claimedResult.copy(claimed = false),
+                null,
+                today
+            )
+        )
     }
 }

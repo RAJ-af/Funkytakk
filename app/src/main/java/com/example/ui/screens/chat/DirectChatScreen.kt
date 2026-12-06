@@ -365,40 +365,44 @@ fun DirectChatScreen(
     LaunchedEffect(partnerUserId) {
         if (partnerUserId.isNotBlank()) {
             try {
-                val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                    ?: SupabaseSessionManager.getBearerToken(context)
-                    ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
+                SupabaseSessionManager.ensureActiveSession(context)
+                val authedToken = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                val discAuth = authedToken ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
 
-                val discResp = SupabaseClient.api.getDiscoverableProfiles(
-                    apiKey = BuildConfig.SUPABASE_ANON_KEY,
-                    auth = token,
-                    options = emptyMap()
-                )
-                if (discResp.isSuccessful) {
-                    val dp = discResp.body()?.find { it.auth_user_id == partnerUserId }
-                    if (dp != null) {
-                        if (!dp.avatar_url.isNullOrBlank()) resolvedAvatarUrl = dp.avatar_url
-                        if (!dp.country_code.isNullOrBlank()) resolvedCountryCode = dp.country_code
-                        if (!dp.country.isNullOrBlank()) resolvedCountryName = dp.country
-                        resolvedIsOnline = dp.is_online == true
+                if (SupabaseSessionManager.isValidUuid(partnerUserId)) {
+                    val discResp = SupabaseClient.api.getDiscoverableProfiles(
+                        apiKey = BuildConfig.SUPABASE_ANON_KEY,
+                        auth = discAuth,
+                        options = mapOf("auth_user_id" to "eq.$partnerUserId")
+                    )
+                    if (discResp.isSuccessful) {
+                        val dp = discResp.body()?.firstOrNull { it.auth_user_id == partnerUserId }
+                        if (dp != null) {
+                            if (!dp.avatar_url.isNullOrBlank()) resolvedAvatarUrl = dp.avatar_url
+                            if (!dp.country_code.isNullOrBlank()) resolvedCountryCode = dp.country_code
+                            if (!dp.country.isNullOrBlank()) resolvedCountryName = dp.country
+                            resolvedIsOnline = dp.is_online == true
+                        }
                     }
-                }
 
-                val profileRes = SupabaseClient.api.getProfile(
-                    apiKey = BuildConfig.SUPABASE_ANON_KEY,
-                    auth = token,
-                    authUserIdEq = "eq.$partnerUserId"
-                )
-                if (profileRes.isSuccessful) {
-                    val p = profileRes.body()?.firstOrNull()
-                    if (p != null) {
-                        if (!p.avatar_url.isNullOrBlank()) resolvedAvatarUrl = p.avatar_url
-                        if (!p.country_code.isNullOrBlank()) resolvedCountryCode = p.country_code
-                        if (!p.country.isNullOrBlank()) resolvedCountryName = p.country
+                    if (!authedToken.isNullOrBlank()) {
+                        val profileRes = SupabaseClient.api.getProfile(
+                            apiKey = BuildConfig.SUPABASE_ANON_KEY,
+                            auth = authedToken,
+                            authUserIdEq = "eq.$partnerUserId"
+                        )
+                        if (profileRes.isSuccessful) {
+                            val p = profileRes.body()?.firstOrNull()
+                            if (p != null) {
+                                if (!p.avatar_url.isNullOrBlank()) resolvedAvatarUrl = p.avatar_url
+                                if (!p.country_code.isNullOrBlank()) resolvedCountryCode = p.country_code
+                                if (!p.country.isNullOrBlank()) resolvedCountryName = p.country
+                            }
+                        }
                     }
+                    // Fetch partner's equipped cosmetics for real-time display
+                    com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, listOf(partnerUserId))
                 }
-                // Fetch partner's equipped cosmetics for real-time display
-                com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, listOf(partnerUserId))
             } catch (e: Exception) {
                 android.util.Log.e("DirectChatScreen", "Error resolving partner profile", e)
             }

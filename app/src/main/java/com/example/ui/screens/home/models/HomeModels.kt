@@ -146,6 +146,7 @@ data class CustomRoom(
     val badgeText: String,
     val badgeColor: Color,
     val avatars: List<String>,
+    val avatarUserIds: List<String> = emptyList(),
     val hostId: String = "",
     val hostNativeLanguages: List<String> = emptyList(),
     val hostLearningLanguages: List<String> = emptyList()

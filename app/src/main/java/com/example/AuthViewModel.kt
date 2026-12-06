@@ -813,11 +813,25 @@ class AuthViewModel : ViewModel() {
         val myAvatar = myProfile?.avatar?.ifBlank { null }
             ?: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400"
 
-        val token = SupabaseSessionManager.getBearerToken(context)
         viewModelScope.launch(safeIoContext) {
             try {
+                SupabaseSessionManager.ensureActiveSession(context)
+                val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                val validUid = SupabaseSessionManager.getUserId(context) ?: uid
+                if (token.isNullOrBlank() ||
+                    !SupabaseSessionManager.isValidUuid(validUid) ||
+                    !SupabaseSessionManager.isValidUuid(roomId)
+                ) {
+                    withContext(Dispatchers.Main) {
+                        onResult?.invoke(false, "Please sign in to request a speaker seat.")
+                    }
+                    return@launch
+                }
+
                 var reqId = "req_${System.currentTimeMillis()}"
                 var isSuccess = false
+                var rpcHandledWithError = false
+                var rpcErrorMessage: String? = null
 
                 // 1. Try atomic request_speaker_seat RPC first (which resets any stale records)
                 try {
@@ -835,20 +849,26 @@ class AuthViewModel : ViewModel() {
                                 if (!idFromObj.isNullOrBlank()) reqId = idFromObj
                             } catch (_: Exception) {}
                         }
+                    } else if (rpcRes.code() == 409) {
+                        isSuccess = true
+                    } else if (rpcRes.code() != 404 && rpcRes.code() < 500) {
+                        rpcHandledWithError = true
+                        val errStr = rpcRes.errorBody()?.string().orEmpty()
+                        rpcErrorMessage = com.example.util.ErrorMapper.mapHttp(rpcRes.code(), errStr)
                     }
                 } catch (_: Exception) {}
 
-                // 2. Fallback to direct table insert if RPC was not handled
-                if (!isSuccess) {
+                // 2. Fallback to direct table insert only if RPC was missing (404) or unreachable
+                if (!isSuccess && !rpcHandledWithError) {
                     val res = SupabaseClient.api.createSpeakerRequest(
                         auth = token,
                         body = SpeakerRequestInsert(
                             room_id = roomId,
-                            user_id = uid,
+                            user_id = validUid,
                             status = "pending"
                         )
                     )
-                    if (res.isSuccessful) {
+                    if (res.isSuccessful || res.code() == 409) {
                         isSuccess = true
                         try {
                             val rawBody = res.body()?.string()
@@ -878,24 +898,21 @@ class AuthViewModel : ViewModel() {
                         com.example.realtime.VoiceRoomRealtimeManager.broadcastSpeakerRequest(
                             roomId = roomId,
                             requestId = reqId,
-                            userId = uid,
+                            userId = validUid,
                             action = "requested",
                             status = "pending",
                             userName = myName,
                             userAvatar = myAvatar
                         )
-
-                        onResult?.invoke(true, "Request to join as speaker sent to host!")
+                        onResult?.invoke(true, "Request to speak sent to host!")
                     } else {
-                        // Query backend state in case constraint treated it as duplicate
-                        checkMySpeakerRequest(roomId, context)
-                        onResult?.invoke(false, "Could not submit speaker request. Please try again.")
+                        onResult?.invoke(false, rpcErrorMessage ?: "Could not submit speaker request.")
                     }
                 }
             } catch (e: Exception) {
-                Log.e("AuthViewModel", "Error creating speaker request", e)
+                Log.e("AuthViewModel", "Error in requestSpeakerSeat", e)
                 withContext(Dispatchers.Main) {
-                    onResult?.invoke(false, "Error submitting speaker request. Please try again.")
+                    onResult?.invoke(false, com.example.util.ErrorMapper.map(e))
                 }
             }
         }
@@ -1193,11 +1210,24 @@ class AuthViewModel : ViewModel() {
 
         viewModelScope.launch(safeIoContext) {
             try {
+                if (ctx != null) {
+                    SupabaseSessionManager.ensureActiveSession(ctx)
+                }
+                val authedToken = ctx?.let { SupabaseSessionManager.getAuthenticatedBearerToken(it) }
+                val effectiveUid = ctx?.let { SupabaseSessionManager.getUserId(it) } ?: uid
+                if (authedToken.isNullOrBlank() ||
+                    !SupabaseSessionManager.isValidUuid(effectiveUid) ||
+                    !SupabaseSessionManager.isValidUuid(roomId)
+                ) {
+                    Log.w("AuthViewModel", "Skipping joinRoom Supabase persistence: invalid session or UUID (roomId=$roomId)")
+                    return@launch
+                }
+
                 // Resolve hostId from DB if not known yet
                 var effectiveHostId = hostId ?: _activeRoomHostId.value
                 if (effectiveHostId == null) {
                     try {
-                        val roomRes = SupabaseClient.api.getVoiceRoomById(auth = token, idEq = "eq.$roomId")
+                        val roomRes = SupabaseClient.api.getVoiceRoomById(auth = authedToken, idEq = "eq.$roomId")
                         if (roomRes.isSuccessful) {
                             effectiveHostId = roomRes.body()?.firstOrNull()?.host_id
                             if (effectiveHostId != null) {
@@ -1207,7 +1237,7 @@ class AuthViewModel : ViewModel() {
                     } catch (_: Exception) {}
                 }
 
-                val isHost = (uid == effectiveHostId)
+                val isHost = (effectiveUid == effectiveHostId)
                 Log.i("VoiceRoomLifecycle", "joinRoom executed: roomId=$roomId, role=$role, isHost=$isHost")
 
                 // If Host rejoins, cancel the 3-minute grace period and restore host
@@ -1215,7 +1245,7 @@ class AuthViewModel : ViewModel() {
                     try {
                         Log.i("VoiceRoomLifecycle", "RPC host_rejoin_voice_room: roomId=$roomId, trigger=join_room, isHost=true")
                         val rejoinRes = SupabaseClient.api.hostRejoinVoiceRoom(
-                            auth = token,
+                            auth = authedToken,
                             body = mapOf("p_room_id" to roomId)
                         )
                         Log.i("VoiceRoomLifecycle", "host_rejoin_voice_room status: ${rejoinRes.code()}")
@@ -1225,7 +1255,7 @@ class AuthViewModel : ViewModel() {
 
                     try {
                         SupabaseClient.api.updateVoiceRoom(
-                            auth = token,
+                            auth = authedToken,
                             idEq = "eq.$roomId",
                             updates = UpdateVoiceRoomRequest(host_left_at = null)
                         )
@@ -1239,16 +1269,28 @@ class AuthViewModel : ViewModel() {
                     } catch (_: Exception) {}
                 }
 
-                SupabaseClient.api.joinRoomParticipant(
-                    auth = token,
+                val joinRes = SupabaseClient.api.joinRoomParticipant(
+                    auth = authedToken,
                     participant = SupabaseRoomParticipant(
                         room_id = roomId,
-                        user_id = uid,
+                        user_id = effectiveUid,
                         role = if (isHost) "host" else role,
                         is_mic_enabled = (role == "speaker" || isHost)
                     )
                 )
-                Log.d("AuthViewModel", "User $uid joined room $roomId as ${if (isHost) "host" else role} via Supabase room_participants")
+                if (!joinRes.isSuccessful && joinRes.code() != 409) {
+                    val err = joinRes.errorBody()?.string().orEmpty()
+                    Log.w("AuthViewModel", "joinRoomParticipant failed (${joinRes.code()}): $err; skipping join message")
+                    return@launch
+                }
+
+                Log.d("AuthViewModel", "User $effectiveUid joined room $roomId as ${if (isHost) "host" else role} via Supabase room_participants")
+                if (ctx != null) {
+                    viewModelScope.launch(safeIoContext) {
+                        com.example.repository.AchievementsChestReferralRepository.checkAchievements(ctx.applicationContext)
+                        com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(ctx.applicationContext)
+                    }
+                }
                 
                 // Send a system message that the user has joined, so everyone in the room sees it
                 val userObj = (authState.value as? AuthState.Success)?.user
@@ -1259,7 +1301,7 @@ class AuthViewModel : ViewModel() {
                 try {
                     VoiceRoomRealtimeManager.broadcastParticipantUpdate(
                         roomId = roomId,
-                        userId = uid,
+                        userId = effectiveUid,
                         action = "joined",
                         role = role,
                         isMicEnabled = (role == "speaker"),
@@ -1275,7 +1317,7 @@ class AuthViewModel : ViewModel() {
                     VoiceRoomRealtimeManager.broadcastRoomMessage(
                         roomId = roomId,
                         message = "$username joined the room",
-                        userId = uid,
+                        userId = effectiveUid,
                         senderName = "System",
                         senderAvatar = avatar.ifBlank { "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200" },
                         messageId = "sys_${System.currentTimeMillis()}"
@@ -1284,17 +1326,20 @@ class AuthViewModel : ViewModel() {
                     Log.e("AuthViewModel", "Error broadcasting join message", bEx)
                 }
 
-                // 3. Persist to Postgres room_messages table via REST API
+                // 3. Persist to Postgres room_messages table via REST API only after participant join succeeded
                 try {
-                    SupabaseClient.api.sendRoomMessage(
-                        auth = token,
+                    val msgRes = SupabaseClient.api.sendRoomMessage(
+                        auth = authedToken,
                         request = SendRoomMessageRequest(
                             room_id = roomId,
-                            user_id = uid,
+                            user_id = effectiveUid,
                             message = "$username joined the room",
                             message_type = "system"
                         )
                     )
+                    if (!msgRes.isSuccessful) {
+                        Log.w("AuthViewModel", "System join message rejected (${msgRes.code()})")
+                    }
                 } catch (msgEx: Exception) {
                     Log.e("AuthViewModel", "Error sending system join message", msgEx)
                 }
@@ -1457,6 +1502,10 @@ class AuthViewModel : ViewModel() {
                         Log.e("VoiceRoomLifecycle", "Error leaving room $roomId in Supabase", e)
                     }
                 }
+                if (ctx != null) {
+                    com.example.repository.AchievementsChestReferralRepository.checkAchievements(ctx.applicationContext)
+                    com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(ctx.applicationContext)
+                }
             }
         }
     }
@@ -1530,6 +1579,11 @@ class AuthViewModel : ViewModel() {
                         updates = UpdateVoiceRoomRequest(host_left_at = nowIso)
                     )
                 } catch (_: Exception) {}
+
+                if (ctx != null) {
+                    com.example.repository.AchievementsChestReferralRepository.checkAchievements(ctx.applicationContext)
+                    com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(ctx.applicationContext)
+                }
             }
         }
         onComplete?.invoke()
@@ -1605,6 +1659,10 @@ class AuthViewModel : ViewModel() {
                         )
                     )
                 } catch (_: Exception) {}
+
+                if (ctx != null) {
+                    com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(ctx.applicationContext)
+                }
             }
         }
         onComplete?.invoke()
@@ -3596,28 +3654,38 @@ class AuthViewModel : ViewModel() {
 
         viewModelScope.launch(safeMainExceptionHandler) {
             try {
-                var bearerToken = if (!explicitAccessToken.isNullOrBlank()) {
+                if (explicitAccessToken.isNullOrBlank()) {
+                    SupabaseSessionManager.ensureActiveSession(context)
+                }
+                val initialBearerToken = if (!explicitAccessToken.isNullOrBlank()) {
                     "Bearer $explicitAccessToken"
                 } else {
                     SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                        ?: SupabaseSessionManager.getBearerToken(context)
                 }
                 val supaUid = SupabaseSessionManager.getUserId(context)
                 val queryUid = if (supaUid != null && SupabaseSessionManager.isValidUuid(supaUid)) supaUid else userId
+                if (initialBearerToken.isNullOrBlank() || !SupabaseSessionManager.isValidUuid(queryUid)) {
+                    if (!canUseCached) {
+                        _authState.value = AuthState.Success(mergedProfile)
+                        onComplete(mergedProfile)
+                    }
+                    return@launch
+                }
                 var response = com.example.util.StartupTimingTracker.measure("get_profile") {
                     SupabaseClient.api.getProfile(
-                        auth = bearerToken,
+                        auth = initialBearerToken,
                         authUserIdEq = "eq.$queryUid"
                     )
                 }
                 if (response.code() == 401) {
                     SupabaseSessionManager.forceRefreshSession(context)
-                    bearerToken = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                        ?: SupabaseSessionManager.getBearerToken(context)
-                    response = SupabaseClient.api.getProfile(
-                        auth = bearerToken,
-                        authUserIdEq = "eq.$queryUid"
-                    )
+                    val refreshedToken = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                    if (!refreshedToken.isNullOrBlank()) {
+                        response = SupabaseClient.api.getProfile(
+                            auth = refreshedToken,
+                            authUserIdEq = "eq.$queryUid"
+                        )
+                    }
                 }
                 if (response.isSuccessful) {
                     val supaProfiles = response.body()
@@ -3707,68 +3775,70 @@ class AuthViewModel : ViewModel() {
                     return@launch
                 }
                 val resolvedUserId = currentUserId ?: (_authState.value as? AuthState.Success)?.user?.uid
-                
-                // 1. Check Supabase users table by username (primary table for registered users)
-                val userRes = withContext(Dispatchers.IO) {
-                    try {
-                        SupabaseClient.api.getUserByUsername(usernameEq = "ilike.$trimmedUsername")
-                    } catch (e: Exception) {
-                        null
+                val appContext = com.example.FunkyTalkApplication.appContext
+                val authedToken = appContext?.let {
+                    withContext(Dispatchers.IO) {
+                        SupabaseSessionManager.ensureActiveSession(it)
+                        SupabaseSessionManager.getAuthenticatedBearerToken(it)
                     }
-                }
-                
-                if (userRes != null && userRes.isSuccessful) {
-                    val users = userRes.body() ?: emptyList()
-                    val conflict = users.any { it.uid != resolvedUserId }
-                    callback(!conflict)
-                    return@launch
                 }
 
-                // Retry with eq on users table if ilike failed
-                val userEqRes = withContext(Dispatchers.IO) {
-                    try {
-                        SupabaseClient.api.getUserByUsername(usernameEq = "eq.$trimmedUsername")
-                    } catch (e: Exception) {
-                        null
+                // 1. Check profiles table when authenticated (users.username column no longer exists)
+                if (!authedToken.isNullOrBlank()) {
+                    val profileRes = withContext(Dispatchers.IO) {
+                        try {
+                            SupabaseClient.api.getProfileByUsername(
+                                auth = authedToken,
+                                usernameEq = "ilike.$trimmedUsername"
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
                     }
-                }
-                if (userEqRes != null && userEqRes.isSuccessful) {
-                    val users = userEqRes.body() ?: emptyList()
-                    val conflict = users.any { it.uid != resolvedUserId }
-                    callback(!conflict)
-                    return@launch
+                    if (profileRes != null && profileRes.isSuccessful) {
+                        val profiles = profileRes.body() ?: emptyList()
+                        val conflict = profiles.any { it.auth_user_id != resolvedUserId }
+                        callback(!conflict)
+                        return@launch
+                    }
+
+                    val profileEqRes = withContext(Dispatchers.IO) {
+                        try {
+                            SupabaseClient.api.getProfileByUsername(
+                                auth = authedToken,
+                                usernameEq = "eq.$trimmedUsername"
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    if (profileEqRes != null && profileEqRes.isSuccessful) {
+                        val profiles = profileEqRes.body() ?: emptyList()
+                        val conflict = profiles.any { it.auth_user_id != resolvedUserId }
+                        callback(!conflict)
+                        return@launch
+                    }
                 }
 
-                // 2. Fallback to profiles table
-                val profileRes = withContext(Dispatchers.IO) {
+                // 2. Fallback to discoverable_profiles (safe both authenticated and pre-auth)
+                val discAuth = authedToken ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
+                val discRes = withContext(Dispatchers.IO) {
                     try {
-                        SupabaseClient.api.getProfileByUsername(usernameEq = "ilike.$trimmedUsername")
-                    } catch (e: Exception) {
+                        SupabaseClient.api.getDiscoverableProfiles(
+                            auth = discAuth,
+                            options = mapOf("username" to "ilike.$trimmedUsername")
+                        )
+                    } catch (_: Exception) {
                         null
                     }
                 }
-                if (profileRes != null && profileRes.isSuccessful) {
-                    val profiles = profileRes.body() ?: emptyList()
+                if (discRes != null && discRes.isSuccessful) {
+                    val profiles = discRes.body() ?: emptyList()
                     val conflict = profiles.any { it.auth_user_id != resolvedUserId }
                     callback(!conflict)
                     return@launch
                 }
 
-                val profileEqRes = withContext(Dispatchers.IO) {
-                    try {
-                        SupabaseClient.api.getProfileByUsername(usernameEq = "eq.$trimmedUsername")
-                    } catch (e: Exception) {
-                        null
-                    }
-                }
-                if (profileEqRes != null && profileEqRes.isSuccessful) {
-                    val profiles = profileEqRes.body() ?: emptyList()
-                    val conflict = profiles.any { it.auth_user_id != resolvedUserId }
-                    callback(!conflict)
-                    return@launch
-                }
-
-                // If remote query could not find any conflict or backend does not have the column yet, allow proceeding
                 Log.d("AuthViewModel", "checkUsernameUnique: No existing conflict found or allowed by default")
                 callback(true)
             } catch (e: Exception) {
@@ -3804,10 +3874,10 @@ class AuthViewModel : ViewModel() {
     fun fetchSupabaseProfiles(context: Context) {
         viewModelScope.launch(safeMainExceptionHandler) {
             try {
-                // Ensure active authenticated session
+                // Ensure active authenticated session; never query /rest/v1/profiles with ANON_KEY
                 SupabaseSessionManager.ensureActiveSession(context)
                 var token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                    ?: SupabaseSessionManager.getBearerToken(context)
+                    ?: return@launch
 
                 var response = withContext(Dispatchers.IO) {
                     try {
@@ -3827,7 +3897,7 @@ class AuthViewModel : ViewModel() {
                     Log.e("AuthViewModel", "GET /rest/v1/profiles returned 401: $errBody. Refreshing session and retrying...")
                     SupabaseSessionManager.forceRefreshSession(context)
                     token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                        ?: SupabaseSessionManager.getBearerToken(context)
+                        ?: return@launch
                     response = withContext(Dispatchers.IO) {
                         try {
                             SupabaseClient.api.getAllProfiles(

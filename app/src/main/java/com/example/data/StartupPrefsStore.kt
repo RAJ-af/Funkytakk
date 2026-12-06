@@ -208,21 +208,54 @@ object StartupPrefsStore {
 
     /**
      * Determines whether backup restore gate should be shown without touching UI thread DB work.
+     * On fresh sign-in/reinstall when local chats are empty, checks Cloud Backup (`list-backups`)
+     * once so users with an existing `manifest.enc` are automatically prompted for their backup password.
      */
     suspend fun shouldShowBackupRestore(context: Context): Boolean = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
-        val hasSkipped = ChatBackupPreferencesManager.hasSkippedRestore(appCtx)
-        if (hasSkipped) return@withContext false
+        if (ChatBackupPreferencesManager.hasSkippedRestore(appCtx)) return@withContext false
+
         val isVaultConfigured = com.example.crypto.VaultSecurityManager.isVaultConfigured(appCtx)
-        if (!isVaultConfigured) return@withContext true
-        val activeKey = com.example.crypto.VaultSecurityManager.getActiveVaultKey() ?: return@withContext false
-        return@withContext try {
-            val db = com.example.db.EncryptedChatDatabase.getInstance(appCtx, activeKey)
-            db.conversationDao().getAllConversationsList().isEmpty() &&
-                db.groupConversationDao().getAllJoinedGroupsList().isEmpty()
-        } catch (_: Exception) {
-            false
+        val localChatsEmpty = if (!isVaultConfigured) {
+            true
+        } else {
+            val activeKey = com.example.crypto.VaultSecurityManager.getVaultKeyForBackgroundBackup(appCtx)
+                ?: return@withContext false
+            try {
+                val db = com.example.db.EncryptedChatDatabase.getInstance(appCtx, activeKey)
+                db.conversationDao().getAllConversationsList().isEmpty() &&
+                    db.groupConversationDao().getAllJoinedGroupsList().isEmpty()
+            } catch (_: Exception) {
+                false
+            }
         }
+        if (!localChatsEmpty) return@withContext false
+
+        com.example.AppFlagsRepository.init(appCtx)
+        if (!com.example.AppFlagsRepository.flags.value.cloudBackupEnabled) {
+            kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                com.example.AppFlagsRepository.refresh(appCtx)
+            }
+        }
+
+        if (com.example.AppFlagsRepository.flags.value.cloudBackupEnabled) {
+            val hasCloudManifest = kotlinx.coroutines.withTimeoutOrNull(4000L) {
+                try {
+                    val listing = com.example.cloudbackup.CloudBackupApi.listBackups(appCtx)
+                    listing.objects.any {
+                        it.objectKey.endsWith("/manifest.enc") || it.objectKey == "manifest.enc"
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    android.util.Log.w("StartupPrefsStore", "Auto-restore list-backups check failed: ${e.javaClass.simpleName}")
+                    false
+                }
+            } ?: false
+            if (hasCloudManifest) return@withContext true
+        }
+
+        return@withContext !ChatBackupPreferencesManager.getDriveAccountName(appCtx).isNullOrBlank()
     }
 
     private fun syncFastMirror(

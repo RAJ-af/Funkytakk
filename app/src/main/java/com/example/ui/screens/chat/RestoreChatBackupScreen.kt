@@ -64,11 +64,13 @@ import androidx.compose.ui.unit.sp
 import com.example.ActiveUserManager
 import com.example.AppFlagsRepository
 import com.example.cloudbackup.CloudBackupEngine
+import com.example.cloudbackup.CloudBackupProbeResult
 import com.example.cloudbackup.CloudBackupSummary
 import com.example.crypto.BackupCrypto
 import com.example.crypto.DriveBackupEngine
 import com.example.crypto.DriveBackupInfo
 import com.example.crypto.VaultSecurityManager
+import com.example.service.ChatBackupScheduler
 import com.example.service.ChatRestoreWorker
 import com.example.service.RestoreProgressTracker
 import com.example.ui.components.GroupLockIcon
@@ -113,6 +115,7 @@ fun RestoreChatBackupScreen(
     var isCheckingCloud by remember { mutableStateOf(false) }
     var cloudSummary by remember { mutableStateOf<CloudBackupSummary?>(null) }
     var noCloudBackupFound by remember { mutableStateOf(false) }
+    var cloudProbeError by remember { mutableStateOf<String?>(null) }
 
     // Google Drive probe state
     var googleAccountName by remember {
@@ -128,6 +131,9 @@ fun RestoreChatBackupScreen(
     var isVerifyingPassword by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    var pendingLocalVaultResetRestore by remember { mutableStateOf<Pair<BackupProvider, ByteArray>?>(null) }
+    var showForgotBackupResetDialog by remember { mutableStateOf(false) }
+
     var failedAttemptsCount by remember { mutableIntStateOf(0) }
     var lockoutSecondsRemaining by remember { mutableIntStateOf(0) }
 
@@ -135,6 +141,13 @@ fun RestoreChatBackupScreen(
 
     BackHandler(enabled = !restoreState.isRestoring && !isVerifyingPassword) {
         onSkipRestore()
+    }
+
+    LaunchedEffect(Unit) {
+        AppFlagsRepository.init(context)
+        if (!AppFlagsRepository.flags.value.cloudBackupEnabled) {
+            AppFlagsRepository.refresh(context)
+        }
     }
 
     LaunchedEffect(lockoutSecondsRemaining) {
@@ -149,21 +162,31 @@ fun RestoreChatBackupScreen(
         coroutineScope.launch {
             isCheckingCloud = true
             errorMessage = null
+            cloudProbeError = null
             noCloudBackupFound = false
             cloudSummary = null
             try {
-                val summary = CloudBackupEngine.checkCloudBackup(context)
-                if (summary != null && summary.hasBackup && !summary.headerJson.isNullOrBlank()) {
-                    cloudSummary = summary
-                    noCloudBackupFound = false
-                } else {
-                    cloudSummary = null
-                    noCloudBackupFound = true
+                when (val result = CloudBackupEngine.probeCloudBackup(context)) {
+                    is CloudBackupProbeResult.Found -> {
+                        cloudSummary = result.summary
+                        noCloudBackupFound = false
+                        cloudProbeError = null
+                    }
+                    is CloudBackupProbeResult.NotFound -> {
+                        cloudSummary = null
+                        noCloudBackupFound = true
+                        cloudProbeError = null
+                    }
+                    is CloudBackupProbeResult.Error -> {
+                        cloudSummary = null
+                        noCloudBackupFound = false
+                        cloudProbeError = result.message
+                    }
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
-                noCloudBackupFound = true
+            } catch (t: Throwable) {
+                cloudProbeError = t.message?.takeIf { it.isNotBlank() } ?: "Download failed"
             } finally {
                 isCheckingCloud = false
             }
@@ -198,7 +221,7 @@ fun RestoreChatBackupScreen(
     LaunchedEffect(selectedProvider, cloudEnabled, googleAccountName) {
         if (restoreState.isRestoring || restoreState.isComplete) return@LaunchedEffect
         if (selectedProvider == BackupProvider.CLOUD_B2 && cloudEnabled) {
-            if (cloudSummary == null && !noCloudBackupFound && !isCheckingCloud) {
+            if (cloudSummary == null && !noCloudBackupFound && cloudProbeError == null && !isCheckingCloud) {
                 probeCloudBackup()
             }
         } else if (selectedProvider == BackupProvider.GOOGLE_DRIVE) {
@@ -237,19 +260,26 @@ fun RestoreChatBackupScreen(
         googleSignInLauncher.launch(client.signInIntent)
     }
 
+    fun enqueueValidatedRestore(provider: BackupProvider, masterKey: ByteArray) {
+        BackupCrypto.saveMasterKeyToKeystore(context, masterKey)
+        ChatBackupPreferencesManager.setCachedVaultPassword(context, vaultPasswordInput)
+        ChatBackupPreferencesManager.setHasSkippedRestore(context, false)
+        if (cloudEnabled) {
+            ChatBackupPreferencesManager.setSelectedProvider(context, provider)
+        }
+        ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(context)
+        ChatBackupScheduler.updateBackupSchedule(context)
+        ChatRestoreWorker.enqueueRestore(context, vaultPasswordInput, provider)
+    }
+
     fun startRestore(provider: BackupProvider, headerJson: String?) {
         if (lockoutSecondsRemaining > 0) return
         if (vaultPasswordInput.isBlank()) {
             errorMessage = "Please enter your backup password."
             return
         }
-        val headerUid = if (provider == BackupProvider.CLOUD_B2) {
-            FirebaseAuth.getInstance().currentUser?.uid?.takeIf { it.isNotBlank() }
-                ?: ActiveUserManager.getActiveUid(context)
-        } else {
-            FirebaseAuth.getInstance().currentUser?.uid
-        }
-        if (headerUid.isNullOrBlank()) {
+        val candidateUids = CloudBackupEngine.resolveCandidateUids(context)
+        if (candidateUids.isEmpty()) {
             errorMessage = "User not authenticated."
             return
         }
@@ -264,31 +294,37 @@ fun RestoreChatBackupScreen(
 
             try {
                 val masterKey = try {
-                    BackupCrypto.unwrapMasterKey(headerJson, vaultPasswordInput, headerUid)
+                    BackupCrypto.unwrapMasterKeyForAnyUid(headerJson, vaultPasswordInput, candidateUids)
                 } catch (e: IllegalArgumentException) {
                     if (e.message?.contains("another FunkyTalk account", ignoreCase = true) == true) {
                         throw IllegalArgumentException("This backup belongs to another FunkyTalk account")
                     }
-                    throw IllegalArgumentException("Wrong password")
+                    throw IllegalArgumentException("Wrong password or damaged backup")
                 } catch (_: javax.crypto.AEADBadTagException) {
-                    throw IllegalArgumentException("Wrong password")
+                    throw IllegalArgumentException("Wrong password or damaged backup")
                 } catch (e: Exception) {
                     val msg = e.message.orEmpty()
                     if (msg.contains("another FunkyTalk account", ignoreCase = true)) {
                         throw IllegalArgumentException("This backup belongs to another FunkyTalk account")
                     }
-                    throw IllegalArgumentException("Wrong password")
+                    throw IllegalArgumentException("Wrong password or damaged backup")
                 }
 
                 BackupCrypto.saveMasterKeyToKeystore(context, masterKey)
-                if (!VaultSecurityManager.isVaultConfigured(context)) {
-                    VaultSecurityManager.setupVaultWithPassword(context, vaultPasswordInput)
+                val localVaultReady = if (!VaultSecurityManager.isVaultConfigured(context)) {
+                    VaultSecurityManager.setupVaultWithPassword(context, vaultPasswordInput).isSuccess
+                } else if (VaultSecurityManager.getVaultKeyForBackgroundBackup(context) != null) {
+                    true
                 } else {
-                    VaultSecurityManager.unlockWithPassword(context, vaultPasswordInput)
+                    VaultSecurityManager.unlockWithPassword(context, vaultPasswordInput).isSuccess
                 }
-                ChatBackupPreferencesManager.setCachedVaultPassword(context, vaultPasswordInput)
 
-                ChatRestoreWorker.enqueueRestore(context, vaultPasswordInput, provider)
+                if (!localVaultReady) {
+                    pendingLocalVaultResetRestore = provider to masterKey
+                    return@launch
+                }
+
+                enqueueValidatedRestore(provider, masterKey)
             } catch (e: IllegalArgumentException) {
                 if (e.message == "This backup belongs to another FunkyTalk account") {
                     errorMessage = "This backup belongs to another FunkyTalk account"
@@ -302,9 +338,9 @@ fun RestoreChatBackupScreen(
                     }
                     lockoutSecondsRemaining = lockout
                     errorMessage = if (lockout > 0) {
-                        "Wrong password. Please wait $lockout seconds."
+                        "Wrong password or damaged backup. Please wait $lockout seconds."
                     } else {
-                        "Wrong password"
+                        "Wrong password or damaged backup"
                     }
                 }
             } catch (e: Exception) {
@@ -545,8 +581,70 @@ fun RestoreChatBackupScreen(
                         onSkipClick = {
                             ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
                             onSkipRestore()
-                        }
+                        },
+                        onForgotPasswordClick = { showForgotBackupResetDialog = true }
                     )
+                } else if (cloudProbeError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = funkyColors.surface,
+                        border = BorderStroke(1.dp, funkyColors.danger.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = cloudProbeError!!,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = funkyColors.danger
+                            )
+                            Text(
+                                text = "Your cloud backup is untouched. Check your connection and try downloading again.",
+                                fontSize = 12.sp,
+                                color = funkyColors.mute,
+                                lineHeight = 16.sp
+                            )
+
+                            Button(
+                                onClick = { probeCloudBackup() },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = funkyColors.mango,
+                                    contentColor = funkyColors.onMango
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("restore_cloud_retry_button")
+                            ) {
+                                Text("Retry", fontWeight = FontWeight.Bold)
+                            }
+
+                            OutlinedButton(
+                                onClick = { selectedProvider = BackupProvider.GOOGLE_DRIVE },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, funkyColors.line),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Check Google Drive instead", color = funkyColors.ink, fontWeight = FontWeight.SemiBold)
+                            }
+
+                            TextButton(
+                                onClick = {
+                                    ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+                                    onSkipRestore()
+                                }
+                            ) {
+                                Text("Skip for now", color = funkyColors.mute)
+                            }
+                        }
+                    }
                 } else {
                     // No Cloud Backup found
                     Surface(
@@ -734,9 +832,101 @@ fun RestoreChatBackupScreen(
                     onSkipClick = {
                         ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
                         onSkipRestore()
-                    }
+                    },
+                    onForgotPasswordClick = { showForgotBackupResetDialog = true }
                 )
             }
+        }
+
+        val resetPair = pendingLocalVaultResetRestore
+        if (resetPair != null) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { pendingLocalVaultResetRestore = null },
+                containerColor = funkyColors.surface,
+                title = {
+                    Text(
+                        text = "Reset Local Chat Lock?",
+                        fontWeight = FontWeight.Bold,
+                        color = funkyColors.ink
+                    )
+                },
+                text = {
+                    Text(
+                        text = "Your backup password is correct, but the local chat lock on this device uses an older password. Reset local lock and restore your cloud backup with this password?",
+                        fontSize = 13.sp,
+                        color = funkyColors.mute,
+                        lineHeight = 18.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val (provider, masterKey) = resetPair
+                            pendingLocalVaultResetRestore = null
+                            coroutineScope.launch {
+                                isVerifyingPassword = true
+                                try {
+                                    VaultSecurityManager.resetVault(context)
+                                    VaultSecurityManager.setupVaultWithPassword(context, vaultPasswordInput).getOrThrow()
+                                    enqueueValidatedRestore(provider, masterKey)
+                                } catch (e: Exception) {
+                                    errorMessage = "Could not reset local chat lock: ${e.message}"
+                                } finally {
+                                    isVerifyingPassword = false
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = funkyColors.mango)
+                    ) {
+                        Text("Reset & Restore", color = funkyColors.onMango, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingLocalVaultResetRestore = null }) {
+                        Text("Cancel", color = funkyColors.mute)
+                    }
+                }
+            )
+        }
+
+        if (showForgotBackupResetDialog) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showForgotBackupResetDialog = false },
+                containerColor = funkyColors.surface,
+                title = {
+                    Text(
+                        text = "Reset Chat Vault?",
+                        fontWeight = FontWeight.Bold,
+                        color = funkyColors.danger
+                    )
+                },
+                text = {
+                    Text(
+                        text = "If you cannot remember your backup password, resetting starts fresh on this device. Your cloud backup file is not deleted if you remember it later.",
+                        fontSize = 13.sp,
+                        color = funkyColors.mute,
+                        lineHeight = 18.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showForgotBackupResetDialog = false
+                            VaultSecurityManager.resetVault(context)
+                            ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+                            onSkipRestore()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = funkyColors.danger)
+                    ) {
+                        Text("Reset & Start Fresh", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showForgotBackupResetDialog = false }) {
+                        Text("Cancel", color = funkyColors.mute)
+                    }
+                }
+            )
         }
     }
 }
@@ -791,7 +981,8 @@ private fun RestorePasswordFormCard(
     lockoutSecondsRemaining: Int,
     errorMessage: String?,
     onRestoreClick: () -> Unit,
-    onSkipClick: () -> Unit
+    onSkipClick: () -> Unit,
+    onForgotPasswordClick: () -> Unit
 ) {
     val funkyColors = LocalFunkyColors.current
     Surface(
@@ -901,6 +1092,19 @@ private fun RestorePasswordFormCard(
                     .testTag("restore_skip_button")
             ) {
                 Text("Skip for now", color = funkyColors.mute)
+            }
+
+            TextButton(
+                onClick = onForgotPasswordClick,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .testTag("restore_forgot_reset_button")
+            ) {
+                Text(
+                    text = "Forgot password? Reset & start fresh",
+                    fontSize = 12.sp,
+                    color = funkyColors.danger
+                )
             }
         }
     }

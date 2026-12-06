@@ -133,6 +133,8 @@ fun HomeScreen(
 
     // Live Leaderboard & Special Offers Spin UI
     var showLeaderboardScreen by remember { mutableStateOf(false) }
+    var showMysteryChestScreen by remember { mutableStateOf(false) }
+    var showLanguagePassScreen by remember { mutableStateOf(false) }
     var showSpinOfferDialog by remember { mutableStateOf(false) }
     var inspectedLeaderboardEntry by remember { mutableStateOf<com.example.leaderboard.LeaderboardEntry?>(null) }
 
@@ -323,6 +325,9 @@ fun HomeScreen(
                         viewModel.fetchSupabaseProfiles(context)
                         com.example.NotificationsManager.fetchNotifications(context)
                         refreshRoomsAndFriends()
+                        if (currentUserId.isNotBlank() && currentUserId != "guest") {
+                            com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(context)
+                        }
                     }
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -335,6 +340,9 @@ fun HomeScreen(
                     viewModel.fetchSupabaseProfiles(context)
                     com.example.NotificationsManager.fetchNotifications(context)
                     refreshRoomsAndFriends()
+                    if (currentUserId.isNotBlank() && currentUserId != "guest") {
+                        com.example.repository.GamificationRepository.claimDailyCheckinOncePerStart(context, currentUserId)
+                    }
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
@@ -581,6 +589,8 @@ fun HomeScreen(
         inspectedFriendProfile,
         inspectedLeaderboardEntry,
         showLeaderboardScreen,
+        showMysteryChestScreen,
+        showLanguagePassScreen,
         showSpinOfferDialog,
         showCreateRoomBottomSheet,
         showFilterDialog,
@@ -601,6 +611,8 @@ fun HomeScreen(
             inspectedFriendProfile != null ||
             inspectedLeaderboardEntry != null ||
             showLeaderboardScreen ||
+            showMysteryChestScreen ||
+            showLanguagePassScreen ||
             showSpinOfferDialog ||
             showCreateRoomBottomSheet ||
             showFilterDialog ||
@@ -665,6 +677,7 @@ fun HomeScreen(
                                 showAmusementEventsDialog = true
                             },
                             onOpenNotifications = onOpenNotifications,
+                            onOpenChests = { showMysteryChestScreen = true },
                             onOpenLeaderboard = { showLeaderboardScreen = true },
                             onOpenSpinOffers = { showSpinOfferDialog = true },
                             onCreateRoom = {
@@ -706,7 +719,8 @@ fun HomeScreen(
                                 if (friend.id.isNotBlank()) {
                                     inspectedFriendProfile = friend
                                 }
-                            }
+                            },
+                            onOpenLanguagePass = { showLanguagePassScreen = true }
                         )
                     }
                     "discover", "rooms" -> {
@@ -874,6 +888,55 @@ fun HomeScreen(
             )
         }
 
+        if (showMysteryChestScreen) {
+            com.example.ui.screens.gamification.MysteryChestScreen(
+                onBack = { showMysteryChestScreen = false }
+            )
+        }
+
+        if (showLanguagePassScreen) {
+            com.example.ui.screens.gamification.LanguagePassScreen(
+                onBack = { showLanguagePassScreen = false }
+            )
+        }
+
+        // First-time post-onboarding referral prompt when enabled & eligible
+        val referralInfo by com.example.repository.AchievementsChestReferralRepository.referralInfo.collectAsState()
+        var referralPromptDismissedInSession by remember(currentUserId) { mutableStateOf(false) }
+        LaunchedEffect(currentUserId) {
+            if (currentUserId.isNotBlank() && currentUserId != "guest") {
+                com.example.repository.AchievementsChestReferralRepository.refreshMyReferral(context)
+                com.example.repository.AchievementsChestReferralRepository.refreshMyChests(context)
+                com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(context)
+            }
+        }
+        LaunchedEffect(activeTab, currentUserId) {
+            if (activeTab == "home" && currentUserId.isNotBlank() && currentUserId != "guest") {
+                com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(context)
+            }
+        }
+        val showOnboardingReferralPrompt = currentUserId.isNotBlank() &&
+            currentUserId != "guest" &&
+            !referralPromptDismissedInSession &&
+            referralInfo?.enabled == true &&
+            referralInfo?.canEnterCode == true &&
+            !com.example.repository.AchievementsChestReferralRepository.hasDismissedOnboardingReferralPrompt(
+                context,
+                currentUserId
+            )
+
+        if (showOnboardingReferralPrompt) {
+            com.example.ui.screens.gamification.OnboardingReferralPromptDialog(
+                onDismissOrSkip = {
+                    referralPromptDismissedInSession = true
+                    com.example.repository.AchievementsChestReferralRepository.markOnboardingReferralPromptDismissed(
+                        context,
+                        currentUserId
+                    )
+                }
+            )
+        }
+
         val hasHomeOverlayOpen = selectedAmusementEvent != null ||
             showAmusementEventsDialog ||
             showFilterDialog ||
@@ -885,6 +948,8 @@ fun HomeScreen(
             inspectedFriendProfile != null ||
             inspectedLeaderboardEntry != null ||
             showLeaderboardScreen ||
+            showMysteryChestScreen ||
+            showLanguagePassScreen ||
             showSpinOfferDialog ||
             activeGroupChat != null ||
             activeChatWindowContact != null
@@ -915,6 +980,8 @@ fun HomeScreen(
                 }
                 inspectedLeaderboardEntry != null -> inspectedLeaderboardEntry = null
                 showLeaderboardScreen -> showLeaderboardScreen = false
+                showMysteryChestScreen -> showMysteryChestScreen = false
+                showLanguagePassScreen -> showLanguagePassScreen = false
                 showSpinOfferDialog -> showSpinOfferDialog = false
                 inspectedFriendProfile != null -> inspectedFriendProfile = null
                 activeGroupChat != null -> activeGroupChat = null

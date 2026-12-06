@@ -185,10 +185,12 @@ fun CreateGroupBottomSheet(
         isLoadingContacts = true
         withContext(Dispatchers.IO) {
             try {
+                SupabaseSessionManager.ensureActiveSession(context)
                 val supaUid = SupabaseSessionManager.getUserId(context).orEmpty()
                 val fbUid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
                 val currentUserId = if (supaUid.isNotBlank()) supaUid else fbUid
-                val token = SupabaseSessionManager.getBearerToken(context)
+                val authedToken = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                val token = authedToken ?: SupabaseSessionManager.getBearerToken(context)
 
                 val eligibleIds = mutableSetOf<String>()
                 val contactMap = mutableMapOf<String, EligibleContact>()
@@ -215,7 +217,7 @@ fun CreateGroupBottomSheet(
                 }
 
                 // 2. Following users (people the user follows)
-                val searchUserIds = listOfNotNull(supaUid.takeIf { it.isNotBlank() }, fbUid.takeIf { it.isNotBlank() }).distinct()
+                val searchUserIds = listOfNotNull(supaUid.takeIf { SupabaseSessionManager.isValidUuid(it) }).distinct()
                 for (uid in searchUserIds) {
                     try {
                         val followingRes = SupabaseClient.api.getFollowers(
@@ -305,13 +307,14 @@ fun CreateGroupBottomSheet(
                     android.util.Log.w("CreateGroup", "Error reading discoverable profiles: ${e.message}")
                 }
 
-                try {
-                    val allProfilesRes = SupabaseClient.api.getAllProfiles(
-                        apiKey = BuildConfig.SUPABASE_ANON_KEY,
-                        auth = token
-                    )
-                    if (allProfilesRes.isSuccessful) {
-                        allProfilesRes.body().orEmpty().forEach { p ->
+                if (!authedToken.isNullOrBlank()) {
+                    try {
+                        val allProfilesRes = SupabaseClient.api.getAllProfiles(
+                            apiKey = BuildConfig.SUPABASE_ANON_KEY,
+                            auth = authedToken
+                        )
+                        if (allProfilesRes.isSuccessful) {
+                            allProfilesRes.body().orEmpty().forEach { p ->
                             val pUid = p.auth_user_id ?: p.id.toString()
                             if (eligibleIds.contains(pUid)) {
                                 val existing = contactMap[pUid]
@@ -336,6 +339,7 @@ fun CreateGroupBottomSheet(
                     }
                 } catch (e: Exception) {
                     android.util.Log.w("CreateGroup", "Error reading profiles: ${e.message}")
+                }
                 }
 
                 withContext(Dispatchers.Main) {

@@ -22,30 +22,33 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.SpeakerRequestInsert
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
-import com.example.ui.components.SoftCrownIcon
-import com.example.ui.components.SoftPersonIcon
-import com.example.ui.components.SoftPlusIcon
 import com.example.ui.screens.voiceroom.SeatPositionRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private sealed interface YeetalkStageSlot {
+    data class Occupied(val seatNumber: Int, val speaker: ChillRoomSpeaker) : YeetalkStageSlot
+    data object ApplyMic : YeetalkStageSlot
+}
 
 @Composable
 fun SpeakerSeatsGrid(
@@ -67,8 +70,16 @@ fun SpeakerSeatsGrid(
     compactForKeyboard: Boolean = false
 ) {
     val context = LocalContext.current
-    val speakerIdsKey = remember(hostSeat.userId, speakerSeats) {
-        (listOf(hostSeat.userId) + speakerSeats.map { it.userId })
+
+    val allSpeakers = remember(hostSeat, speakerSeats) {
+        val uniqueOthers = speakerSeats.filter { sp ->
+            sp.userId.isBlank() || sp.userId != hostSeat.userId
+        }
+        listOf(hostSeat) + uniqueOthers
+    }
+
+    val speakerIdsKey = remember(allSpeakers) {
+        allSpeakers.map { it.userId }
             .filter { it.isNotBlank() }
             .distinct()
             .sorted()
@@ -76,6 +87,9 @@ fun SpeakerSeatsGrid(
     val fetchedCosmeticUids = remember { mutableSetOf<String>() }
 
     LaunchedEffect(speakerIdsKey) {
+        if (speakerIdsKey.isNotEmpty()) {
+            com.example.repository.LevelRepository.prefetchLevels(context, speakerIdsKey)
+        }
         val missing = speakerIdsKey.filter { it !in fetchedCosmeticUids }
         if (missing.isNotEmpty()) {
             fetchedCosmeticUids.addAll(missing)
@@ -83,168 +97,165 @@ fun SpeakerSeatsGrid(
         }
     }
 
-    val handleSlotRequest = {
+    val handleSlotRequest: () -> Unit = {
         if (onRequestSpeakerSeat != {}) {
             onRequestSpeakerSeat()
         } else {
             scope.launch(Dispatchers.IO) {
+                var success = false
+                var toastMsg = "Could not submit speaker request."
                 try {
-                    val token = SupabaseSessionManager.getBearerToken(context)
+                    SupabaseSessionManager.ensureActiveSession(context)
+                    val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
                     val uid = SupabaseSessionManager.getUserId(context) ?: currentUserId
-                    SupabaseClient.api.createSpeakerRequest(
-                        auth = token,
-                        body = SpeakerRequestInsert(
-                            room_id = activeRoomId,
-                            user_id = uid,
-                            status = "pending"
-                        )
-                    )
-                } catch (_: Exception) {}
+                    if (token.isNullOrBlank() ||
+                        !SupabaseSessionManager.isValidUuid(uid) ||
+                        !SupabaseSessionManager.isValidUuid(activeRoomId)
+                    ) {
+                        toastMsg = "Please sign in to request a speaker seat."
+                    } else {
+                        var rpcHandledError = false
+                        try {
+                            val rpcRes = SupabaseClient.api.requestSpeakerSeat(
+                                auth = token,
+                                body = mapOf("p_room_id" to activeRoomId)
+                            )
+                            if (rpcRes.isSuccessful || rpcRes.code() == 409) {
+                                success = true
+                            } else if (rpcRes.code() != 404 && rpcRes.code() < 500) {
+                                rpcHandledError = true
+                                val errStr = rpcRes.errorBody()?.string().orEmpty()
+                                toastMsg = com.example.util.ErrorMapper.mapHttp(rpcRes.code(), errStr)
+                            }
+                        } catch (_: Exception) {}
+
+                        if (!success && !rpcHandledError) {
+                            val res = SupabaseClient.api.createSpeakerRequest(
+                                auth = token,
+                                body = SpeakerRequestInsert(
+                                    room_id = activeRoomId,
+                                    user_id = uid,
+                                    status = "pending"
+                                )
+                            )
+                            if (res.isSuccessful || res.code() == 409) {
+                                success = true
+                            }
+                        }
+                        if (success) {
+                            toastMsg = "Requested to join as speaker!"
+                        }
+                    }
+                } catch (_: Exception) {
+                    toastMsg = "Error sending request to speak"
+                }
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                }
             }
-            Toast.makeText(context, "Requested to join as speaker!", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    // Dynamic YeeTalk stage:
+    // - 1 user -> ONLY 1 centered speaker (no empty placeholder circles!)
+    // - 2..8 speakers -> dynamic rows of 4, plus at most 1 compact "Apply" mic circle when listener can apply
+    val stageSlots = remember(allSpeakers, isCurrentUserSpeakerOrHost) {
+        buildList {
+            allSpeakers.forEachIndexed { idx, speaker ->
+                add(YeetalkStageSlot.Occupied(seatNumber = idx + 1, speaker = speaker))
+            }
+            if (allSpeakers.size in 2..7 && !isCurrentUserSpeakerOrHost) {
+                add(YeetalkStageSlot.ApplyMic)
+            }
+        }
+    }
+
+    val isSoloStage = allSpeakers.size == 1 && stageSlots.size == 1
+    val avatarSize = when {
+        compactForKeyboard -> 50.dp
+        isSoloStage -> 78.dp
+        else -> 60.dp
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp, horizontal = 12.dp),
+            .padding(
+                vertical = if (compactForKeyboard) 4.dp else if (isSoloStage) 18.dp else 8.dp,
+                horizontal = 12.dp
+            )
+            .testTag("room_speaker_stage"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compactForKeyboard) 8.dp else 14.dp)
     ) {
-        // First Row - Seat 1 (Host), Seat 2 (Speaker 1), Seat 3 (Speaker 2)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            // Seat 1: Host
+        if (isSoloStage) {
+            val solo = allSpeakers.first()
             VoiceSpeakerItem(
-                speaker = hostSeat,
-                reactions = speakerReactions[hostSeat.name] ?: emptyList(),
+                speaker = solo,
+                seatNumber = 1,
+                avatarSize = avatarSize,
+                reactions = speakerReactions[solo.name] ?: emptyList(),
                 theme = currentTheme,
                 isDarkMode = isRoomDarkMode,
-                modifier = Modifier.weight(1f),
                 onReactionComplete = { rid ->
-                    speakerReactions[hostSeat.name] = (speakerReactions[hostSeat.name] ?: emptyList()).filter { it.id != rid }
+                    speakerReactions[solo.name] = (speakerReactions[solo.name] ?: emptyList()).filter { it.id != rid }
                 },
                 onClick = onHostClick
             )
-
-            // Seat 2: Speaker 1 or Empty / Request
-            val sp1 = speakerSeats.getOrNull(0)
-            if (sp1 != null) {
-                VoiceSpeakerItem(
-                    speaker = sp1,
-                    reactions = speakerReactions[sp1.name] ?: emptyList(),
-                    theme = currentTheme,
-                    isDarkMode = isRoomDarkMode,
-                    modifier = Modifier.weight(1f),
-                    onReactionComplete = { rid ->
-                        speakerReactions[sp1.name] = (speakerReactions[sp1.name] ?: emptyList()).filter { it.id != rid }
-                    },
-                    onClick = { onSpeakerClick(0, sp1) }
-                )
-            } else {
-                EmptySpeakerSeatItem(
-                    theme = currentTheme,
-                    isDarkMode = isRoomDarkMode,
-                    isSpeakerRequestPending = isSpeakerRequestPending,
-                    isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost,
-                    isCurrentUserHostOrModerator = isCurrentUserHostOrModerator,
-                    modifier = Modifier.weight(1f),
-                    onHostInviteSeatClick = onHostInviteSeatClick,
-                    onRequestSlot = handleSlotRequest
-                )
+        } else {
+            val rows = remember(stageSlots, compactForKeyboard) {
+                val chunked = stageSlots.chunked(4)
+                if (compactForKeyboard) listOfNotNull(chunked.firstOrNull()) else chunked
             }
-
-            // Seat 3: Speaker 2 or Empty / Request
-            val sp2 = speakerSeats.getOrNull(1)
-            if (sp2 != null) {
-                VoiceSpeakerItem(
-                    speaker = sp2,
-                    reactions = speakerReactions[sp2.name] ?: emptyList(),
-                    theme = currentTheme,
-                    isDarkMode = isRoomDarkMode,
-                    modifier = Modifier.weight(1f),
-                    onReactionComplete = { rid ->
-                        speakerReactions[sp2.name] = (speakerReactions[sp2.name] ?: emptyList()).filter { it.id != rid }
-                    },
-                    onClick = { onSpeakerClick(1, sp2) }
-                )
-            } else {
-                EmptySpeakerSeatItem(
-                    theme = currentTheme,
-                    isDarkMode = isRoomDarkMode,
-                    isSpeakerRequestPending = isSpeakerRequestPending,
-                    isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost,
-                    isCurrentUserHostOrModerator = isCurrentUserHostOrModerator,
-                    modifier = Modifier.weight(1f),
-                    onHostInviteSeatClick = onHostInviteSeatClick,
-                    onRequestSlot = handleSlotRequest
-                )
-            }
-        }
-
-        if (!compactForKeyboard) {
-            // Second Row - Seat 4 (Speaker 3), Seat 5 (Speaker 4)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                val sp3 = speakerSeats.getOrNull(2)
-                if (sp3 != null) {
-                    VoiceSpeakerItem(
-                        speaker = sp3,
-                        reactions = speakerReactions[sp3.name] ?: emptyList(),
-                        theme = currentTheme,
-                        isDarkMode = isRoomDarkMode,
-                        modifier = Modifier.weight(1f),
-                        onReactionComplete = { rid ->
-                            speakerReactions[sp3.name] = (speakerReactions[sp3.name] ?: emptyList()).filter { it.id != rid }
-                        },
-                        onClick = { onSpeakerClick(2, sp3) }
-                    )
-                } else {
-                    EmptySpeakerSeatItem(
-                        theme = currentTheme,
-                        isDarkMode = isRoomDarkMode,
-                        isSpeakerRequestPending = isSpeakerRequestPending,
-                        isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost,
-                        isCurrentUserHostOrModerator = isCurrentUserHostOrModerator,
-                        modifier = Modifier.weight(1f),
-                        onHostInviteSeatClick = onHostInviteSeatClick,
-                        onRequestSlot = handleSlotRequest
-                    )
-                }
-
-                val sp4 = speakerSeats.getOrNull(3)
-                if (sp4 != null) {
-                    VoiceSpeakerItem(
-                        speaker = sp4,
-                        reactions = speakerReactions[sp4.name] ?: emptyList(),
-                        theme = currentTheme,
-                        isDarkMode = isRoomDarkMode,
-                        modifier = Modifier.weight(1f),
-                        onReactionComplete = { rid ->
-                            speakerReactions[sp4.name] = (speakerReactions[sp4.name] ?: emptyList()).filter { it.id != rid }
-                        },
-                        onClick = { onSpeakerClick(3, sp4) }
-                    )
-                } else {
-                    EmptySpeakerSeatItem(
-                        theme = currentTheme,
-                        isDarkMode = isRoomDarkMode,
-                        isSpeakerRequestPending = isSpeakerRequestPending,
-                        isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost,
-                        isCurrentUserHostOrModerator = isCurrentUserHostOrModerator,
-                        modifier = Modifier.weight(1f),
-                        onHostInviteSeatClick = onHostInviteSeatClick,
-                        onRequestSlot = handleSlotRequest
-                    )
+            rows.forEach { rowSlots ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    rowSlots.forEach { slot ->
+                        when (slot) {
+                            is YeetalkStageSlot.Occupied -> {
+                                val sp = slot.speaker
+                                VoiceSpeakerItem(
+                                    speaker = sp,
+                                    seatNumber = slot.seatNumber,
+                                    avatarSize = avatarSize,
+                                    reactions = speakerReactions[sp.name] ?: emptyList(),
+                                    theme = currentTheme,
+                                    isDarkMode = isRoomDarkMode,
+                                    modifier = Modifier.widthIn(min = 72.dp, max = 86.dp),
+                                    onReactionComplete = { rid ->
+                                        speakerReactions[sp.name] = (speakerReactions[sp.name] ?: emptyList()).filter { it.id != rid }
+                                    },
+                                    onClick = {
+                                        if (sp.isHost) onHostClick()
+                                        else onSpeakerClick((slot.seatNumber - 2).coerceAtLeast(0), sp)
+                                    }
+                                )
+                            }
+                            YeetalkStageSlot.ApplyMic -> {
+                                YeetalkApplySeatItem(
+                                    avatarSize = avatarSize,
+                                    theme = currentTheme,
+                                    isDarkMode = isRoomDarkMode,
+                                    isSpeakerRequestPending = isSpeakerRequestPending,
+                                    modifier = Modifier.widthIn(min = 72.dp, max = 86.dp),
+                                    onClick = {
+                                        if (isSpeakerRequestPending) {
+                                            Toast.makeText(
+                                                context,
+                                                "Your request to speak is pending host approval",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            handleSlotRequest()
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -252,143 +263,71 @@ fun SpeakerSeatsGrid(
 }
 
 @Composable
-private fun EmptySpeakerSeatItem(
+private fun YeetalkApplySeatItem(
+    avatarSize: Dp,
     theme: RoomTheme,
-    isDarkMode: Boolean = theme.isDark,
+    isDarkMode: Boolean,
     isSpeakerRequestPending: Boolean,
-    isCurrentUserSpeakerOrHost: Boolean,
-    isCurrentUserHostOrModerator: Boolean = false,
     modifier: Modifier = Modifier,
-    onHostInviteSeatClick: () -> Unit = {},
-    onRequestSlot: () -> Unit = {}
+    onClick: () -> Unit
 ) {
-    val context = LocalContext.current
-    val accentColor = theme.accentColor
-    val secondaryText = theme.secondaryTextColor
-
-    val podFillBrush = remember(isDarkMode, isSpeakerRequestPending, isCurrentUserSpeakerOrHost, accentColor) {
-        val coreColor = when {
-            isSpeakerRequestPending -> ChillGoldIcon.copy(alpha = if (isDarkMode) 0.16f else 0.18f)
-            isCurrentUserSpeakerOrHost -> if (isDarkMode) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.45f)
-            else -> accentColor.copy(alpha = if (isDarkMode) 0.14f else 0.12f)
-        }
-        val edgeColor = if (isDarkMode) Color(0xFF0F172A).copy(alpha = 0.48f) else Color.White.copy(alpha = 0.65f)
-        Brush.radialGradient(colors = listOf(coreColor, edgeColor))
+    val circleBg = when {
+        isSpeakerRequestPending -> Color(0xFFF59E0B).copy(alpha = if (isDarkMode) 0.24f else 0.18f)
+        isDarkMode -> Color.White.copy(alpha = 0.14f)
+        else -> Color.Black.copy(alpha = 0.08f)
     }
-
-    val ringColor = when {
-        isSpeakerRequestPending -> ChillGoldIcon.copy(alpha = 0.85f)
-        isCurrentUserSpeakerOrHost -> secondaryText.copy(alpha = 0.24f)
-        else -> accentColor.copy(alpha = 0.55f)
+    val circleBorder = when {
+        isSpeakerRequestPending -> Color(0xFFFBBF24).copy(alpha = 0.65f)
+        isDarkMode -> Color.White.copy(alpha = 0.18f)
+        else -> Color.Black.copy(alpha = 0.10f)
     }
-
-    val pillBg = if (isDarkMode) Color(0xFF0F172A).copy(alpha = 0.58f) else Color.White.copy(alpha = 0.72f)
-    val pillBorder = when {
-        isSpeakerRequestPending -> ChillGoldIcon.copy(alpha = 0.4f)
-        isDarkMode -> Color.White.copy(alpha = 0.12f)
-        else -> Color.White.copy(alpha = 0.9f)
+    val iconTint = when {
+        isSpeakerRequestPending -> Color(0xFFFBBF24)
+        isDarkMode -> Color.White.copy(alpha = 0.90f)
+        else -> theme.primaryTextColor.copy(alpha = 0.78f)
     }
+    val labelText = stringResource(
+        if (isSpeakerRequestPending) R.string.room_requested_seat else R.string.room_apply_seat
+    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.widthIn(min = 84.dp)
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .padding(vertical = 4.dp, horizontal = 2.dp)
+            .testTag("room_apply_seat_button")
     ) {
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(avatarSize)
                 .clip(CircleShape)
-                .background(podFillBrush)
-                .drawBehind {
-                    drawCircle(
-                        color = ringColor,
-                        style = Stroke(
-                            width = 1.4.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(11f, 9f), 0f)
-                        )
-                    )
-                }
-                .clickable {
-                    when {
-                        isCurrentUserHostOrModerator -> {
-                            onHostInviteSeatClick()
-                        }
-                        isCurrentUserSpeakerOrHost -> {
-                            Toast.makeText(context, "You are already a speaker in this room.", Toast.LENGTH_SHORT).show()
-                        }
-                        isSpeakerRequestPending -> {
-                            Toast.makeText(context, "Your request to speak is pending host approval", Toast.LENGTH_SHORT).show()
-                        }
-                        else -> {
-                            onRequestSlot()
-                        }
-                    }
-                },
+                .background(circleBg)
+                .border(1.dp, circleBorder, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            isSpeakerRequestPending -> ChillGoldIcon.copy(alpha = 0.18f)
-                            isCurrentUserSpeakerOrHost -> secondaryText.copy(alpha = 0.10f)
-                            else -> accentColor.copy(alpha = 0.16f)
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                when {
-                    isSpeakerRequestPending -> {
-                        CustomPendingHourglassIcon(
-                            tint = ChillGoldIcon,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    isCurrentUserSpeakerOrHost -> {
-                        SoftPersonIcon(
-                            size = 18.dp,
-                            color = secondaryText.copy(alpha = 0.45f)
-                        )
-                    }
-                    else -> {
-                        SoftPlusIcon(
-                            size = 19.dp,
-                            color = accentColor
-                        )
-                    }
-                }
+            if (isSpeakerRequestPending) {
+                CustomPendingHourglassIcon(
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            } else {
+                CustomMicIcon(
+                    tint = iconTint,
+                    isMuted = false,
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
-
-        Spacer(modifier = Modifier.height(7.dp))
-
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(pillBg)
-                .border(0.8.dp, pillBorder, RoundedCornerShape(10.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = when {
-                    isCurrentUserHostOrModerator -> "Invite"
-                    isCurrentUserSpeakerOrHost -> "Available"
-                    isSpeakerRequestPending -> "Requested"
-                    else -> "Join Mic"
-                },
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = when {
-                    isSpeakerRequestPending -> ChillGoldIcon
-                    isCurrentUserSpeakerOrHost -> secondaryText.copy(alpha = 0.72f)
-                    else -> accentColor
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = labelText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (isSpeakerRequestPending) Color(0xFFFBBF24) else theme.secondaryTextColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -398,52 +337,52 @@ fun VoiceSpeakerItem(
     reactions: List<FloatingEmojiId> = emptyList(),
     theme: RoomTheme? = null,
     isDarkMode: Boolean = false,
+    seatNumber: Int = 1,
+    avatarSize: Dp = if (speaker.isCenter) 74.dp else 60.dp,
     modifier: Modifier = Modifier,
     onReactionComplete: (Long) -> Unit = {},
     onClick: () -> Unit = {}
 ) {
-    val size = if (speaker.isCenter) 74.dp else 66.dp
     val effectiveDark = theme?.isDark ?: isDarkMode
     val primaryTextColor = theme?.primaryTextColor ?: (if (effectiveDark) Color.White else Color(0xFF0F172A))
     val micIconTint = theme?.accentColor ?: ChillPurpleAccent
 
     val infiniteTransition = rememberInfiniteTransition(label = "speakerWave")
     val speakPulse by infiniteTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.13f,
+        initialValue = 0.97f,
+        targetValue = 1.12f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "speakPulse"
     )
     val haloAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.42f,
-        targetValue = 0.08f,
+        initialValue = 0.45f,
+        targetValue = 0.10f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "haloAlpha"
     )
 
-    val plateBg = if (effectiveDark) {
-        Color(0xFF0F172A).copy(alpha = 0.62f)
-    } else {
-        Color.White.copy(alpha = 0.84f)
+    val seatBadgeBg = when {
+        speaker.isHost -> Color(0xFFFACC15)
+        speaker.isSpeaking && !speaker.isMuted -> Color(0xFFFACC15)
+        effectiveDark -> Color.White.copy(alpha = 0.22f)
+        else -> Color(0xFF0F172A).copy(alpha = 0.16f)
     }
-    val plateBorder = when {
-        speaker.isSpeaking -> micIconTint.copy(alpha = 0.55f)
-        speaker.isHost -> ChillGoldIcon.copy(alpha = 0.48f)
-        effectiveDark -> Color.White.copy(alpha = 0.14f)
-        else -> Color.White.copy(alpha = 0.95f)
+    val seatBadgeText = when {
+        speaker.isHost || (speaker.isSpeaking && !speaker.isMuted) -> Color(0xFF1E1B18)
+        effectiveDark -> Color.White
+        else -> Color(0xFF0F172A)
     }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .widthIn(min = if (speaker.isCenter) 94.dp else 84.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .onGloballyPositioned { coords ->
                 if (speaker.userId.isNotBlank()) {
                     SeatPositionRegistry.updatePosition(speaker.userId, coords)
@@ -454,32 +393,20 @@ fun VoiceSpeakerItem(
             }
             .clickable { onClick() }
             .padding(vertical = 4.dp, horizontal = 2.dp)
+            .testTag("room_speaker_seat_${seatNumber}")
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (speaker.isSpeaking && !speaker.isMuted && !speaker.isHostAway) {
                 Box(
                     modifier = Modifier
-                        .size(size + 14.dp)
+                        .size(avatarSize + 12.dp)
                         .scale(speakPulse)
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    micIconTint.copy(alpha = haloAlpha),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                )
-            } else if (speaker.isHost) {
-                Box(
-                    modifier = Modifier
-                        .size(size + 10.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    ChillGoldIcon.copy(alpha = 0.24f),
+                                    Color(0xFF5EEAD4).copy(alpha = haloAlpha),
+                                    micIconTint.copy(alpha = haloAlpha * 0.6f),
                                     Color.Transparent
                                 )
                             )
@@ -489,59 +416,29 @@ fun VoiceSpeakerItem(
 
             com.example.ui.components.PresenceAvatar(
                 avatarUrl = speaker.imageUrl,
-                size = size,
-                isSpeaking = speaker.isSpeaking,
+                size = avatarSize,
+                isSpeaking = speaker.isSpeaking && !speaker.isMuted && !speaker.isHostAway,
                 isOnline = !speaker.isHostAway,
                 countryCode = speaker.flagCode.ifBlank { null },
                 userId = speaker.userId,
+                showFlagBadge = true,
                 enableFrameAnimation = true
             )
 
-            // Host Crown Badge
-            if (speaker.isHost) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset(x = (-3).dp, y = (-3).dp)
-                        .shadow(3.dp, RoundedCornerShape(10.dp))
-                        .background(
-                            Brush.linearGradient(listOf(Color(0xFFFFE066), Color(0xFFFFB300))),
-                            RoundedCornerShape(10.dp)
-                        )
-                        .border(0.8.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.5.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        SoftCrownIcon(size = 10.dp, color = Color(0xFF1E1B18))
-                        Text(
-                            text = "HOST",
-                            color = Color(0xFF1E1B18),
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.4.sp
-                        )
-                    }
-                }
-            }
-
-            // Host Away badge
             if (speaker.isHost && speaker.isHostAway) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 3.dp, y = (-3).dp)
-                        .shadow(2.dp, RoundedCornerShape(10.dp))
-                        .background(Color(0xFFF59E0B), RoundedCornerShape(10.dp))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                        .offset(x = 2.dp, y = (-2).dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFF59E0B))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
                 ) {
                     Text(
                         text = "AWAY",
                         color = Color(0xFF1E1B18),
-                        fontSize = 8.sp,
+                        fontSize = 7.5.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
@@ -555,55 +452,49 @@ fun VoiceSpeakerItem(
             }
         }
 
-        Spacer(modifier = Modifier.height(7.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Compact Frosted Name + Mic Plate
+        // YeeTalk-style single minimalist line: [Seat #] Name [tiny muted mic]
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .widthIn(max = 104.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(plateBg)
-                .border(0.8.dp, plateBorder, RoundedCornerShape(12.dp))
-                .padding(horizontal = 8.dp, vertical = 3.5.dp)
+            modifier = Modifier.widthIn(max = 112.dp)
         ) {
-            if (speaker.isSpeaking && !speaker.isMuted && !speaker.isHostAway) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(LiveGreen)
+            Box(
+                modifier = Modifier
+                    .size(15.dp)
+                    .clip(CircleShape)
+                    .background(seatBadgeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "$seatNumber",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = seatBadgeText,
+                    lineHeight = 9.sp
                 )
-                Spacer(modifier = Modifier.width(4.dp))
             }
+            Spacer(modifier = Modifier.width(4.dp))
             Box(modifier = Modifier.weight(1f, fill = false)) {
                 com.example.store.DecoratedUserName(
                     userId = speaker.userId,
                     name = speaker.name,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                     defaultColor = primaryTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.width(4.dp))
-            CustomMicIcon(
-                tint = if (speaker.isMuted || speaker.isHostAway) Color(0xFF94A3B8) else micIconTint,
-                isMuted = speaker.isMuted || speaker.isHostAway,
-                modifier = Modifier.size(11.dp)
-            )
-        }
-
-        if (speaker.isHost && speaker.isHostAway) {
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = "Host Away",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFF59E0B)
-            )
+            if (speaker.isMuted || speaker.isHostAway) {
+                Spacer(modifier = Modifier.width(3.dp))
+                CustomMicIcon(
+                    tint = if (effectiveDark) Color.White.copy(alpha = 0.65f) else Color(0xFF64748B),
+                    isMuted = true,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
         }
     }
 }

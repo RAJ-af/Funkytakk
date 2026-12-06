@@ -39,10 +39,12 @@ fun HomeHeader(
     isOnline: Boolean = true,
     onOpenEvents: () -> Unit,
     onOpenNotifications: () -> Unit = {},
+    onOpenChests: () -> Unit = {},
     onCreateRoom: () -> Unit,
     onJoinWithCode: () -> Unit
 ) {
     val unreadNotifications by NotificationsManager.unreadCount.collectAsState()
+    val chestsState by com.example.repository.AchievementsChestReferralRepository.chestsState.collectAsState()
     val funkyColors = LocalFunkyColors.current
     val uiExperiments = LocalUiExperiments.current
     val isModern = uiExperiments.useModernHome
@@ -119,6 +121,42 @@ fun HomeHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val iconShape = if (isModern) RoundedCornerShape(16.dp) else CircleShape
+
+            if (chestsState.unopenedCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(iconShape)
+                        .background(pillBg)
+                        .border(1.dp, funkyColors.mango.copy(alpha = 0.55f), iconShape)
+                        .clickable { onOpenChests() }
+                        .semantics { contentDescription = "Mystery chests" }
+                        .testTag("home_mystery_chest_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.example.ui.components.SoftGiftBoxIcon(
+                        size = 20.dp,
+                        color = funkyColors.mango
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = (-3).dp, y = 3.dp)
+                            .clip(CircleShape)
+                            .background(funkyColors.mango)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .heightIn(min = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (chestsState.unopenedCount > 99) "99+" else "${chestsState.unopenedCount}",
+                            color = funkyColors.onMango,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+            }
 
             // Notification Bell
             Box(

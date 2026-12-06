@@ -2035,6 +2035,7 @@ object GroupChatRepository {
                 optimisticMsg
             }
             db.groupMessageDao().insertMessage(persisted)
+            com.example.service.ChatBackupScheduler.onLocalChatDataChanged(appContext)
             removeOptimisticGroupOverlay(clientId)
             db.groupConversationDao().updateLastMessage(
                 groupId = cleanGroupId,
@@ -2861,6 +2862,7 @@ object GroupChatRepository {
                 }
             } else {
                 db.groupMessageDao().insertMessage(localMsg)
+                com.example.service.ChatBackupScheduler.onLocalChatDataChanged(context)
                 shouldUpdateUnreadOrNotify = true
                 db.groupConversationDao().updateLastMessage(
                     groupId = groupId,

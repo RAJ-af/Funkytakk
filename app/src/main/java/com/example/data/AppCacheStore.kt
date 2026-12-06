@@ -35,6 +35,7 @@ data class CachedRoomItem(
     val imageUrl: String,
     val badgeText: String,
     val avatars: List<String>,
+    val avatarUserIds: List<String> = emptyList(),
     val hostId: String = "",
     val hostNativeLanguages: List<String> = emptyList(),
     val hostLearningLanguages: List<String> = emptyList()

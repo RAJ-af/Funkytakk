@@ -71,6 +71,7 @@ fun SettingsScreen(
     onOpenSavedMoments: () -> Unit = {},
     onOpenChatAppearance: () -> Unit,
     onOpenLoggedInDevices: () -> Unit = {},
+    onOpenInviteFriends: () -> Unit = {},
     onOpenDebugGallery: () -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
@@ -90,6 +91,11 @@ fun SettingsScreen(
     val helpTotalBadge = supportUnread + feedbackUpdates
     val appFlags by com.example.AppFlagsRepository.flags.collectAsState()
     val capturedDiagnostics by com.example.diagnostics.CrashAndErrorReporter.issues.collectAsState()
+    val referralInfo by com.example.repository.AchievementsChestReferralRepository.referralInfo.collectAsState()
+
+    LaunchedEffect(Unit) {
+        com.example.repository.AchievementsChestReferralRepository.refreshMyReferral(context)
+    }
 
     BackHandler(enabled = !showMinimalGradientStudio) { onBack() }
 
@@ -394,6 +400,22 @@ fun SettingsScreen(
                         },
                         onClick = onOpenLoggedInDevices
                     )
+                    if (referralInfo?.enabled == true) {
+                        HorizontalDivider(color = funkyColors.line, modifier = Modifier.padding(horizontal = 16.dp))
+                        val joined = referralInfo?.referredCount ?: 0
+                        SettingsRowItem(
+                            title = "Invite friends",
+                            subtitle = if (joined > 0) "$joined friends joined" else "Share your code & get mystery chests",
+                            iconBg = Color(0xFFFEF3C7),
+                            iconContent = {
+                                com.example.ui.components.SoftGiftBoxIcon(
+                                    size = 20.dp,
+                                    color = Color(0xFFD97706)
+                                )
+                            },
+                            onClick = onOpenInviteFriends
+                        )
+                    }
                     HorizontalDivider(color = funkyColors.line, modifier = Modifier.padding(horizontal = 16.dp))
                     val activeBackupProvider = com.example.util.ChatBackupPreferencesManager.resolveActiveProvider(
                         context,

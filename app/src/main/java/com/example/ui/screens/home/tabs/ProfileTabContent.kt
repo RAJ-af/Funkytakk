@@ -124,6 +124,10 @@ fun ProfileTabContent(
     var settingsInitialTab by remember { mutableIntStateOf(0) }
     var showSavedMomentsScreen by remember { mutableStateOf(false) }
     var showLoggedInDevicesScreen by remember { mutableStateOf(false) }
+    var showBadgesScreen by remember { mutableStateOf(false) }
+    var showMysteryChestScreen by remember { mutableStateOf(false) }
+    var showLanguagePassScreen by remember { mutableStateOf(false) }
+    var showInviteFriendsScreen by remember { mutableStateOf(false) }
     var isAdmin by remember { mutableStateOf(false) }
     val isModernProfile = com.example.ui.theme.LocalUiExperiments.current.useModernProfile
 
@@ -135,6 +139,10 @@ fun ProfileTabContent(
         showSettingsScreen ||
         showSavedMomentsScreen ||
         showLoggedInDevicesScreen ||
+        showBadgesScreen ||
+        showMysteryChestScreen ||
+        showLanguagePassScreen ||
+        showInviteFriendsScreen ||
         showModerationDialog ||
         showBlockedUsersSheet ||
         showBlockedGroupsSheet ||
@@ -295,6 +303,9 @@ fun ProfileTabContent(
 
     val walletBalance by GiftManager.walletBalance.collectAsState()
     val gamificationStatus by com.example.repository.GamificationRepository.myStatus.collectAsState()
+    val chestsState by com.example.repository.AchievementsChestReferralRepository.chestsState.collectAsState()
+    val step2Badges by com.example.repository.AchievementsChestReferralRepository.badges.collectAsState()
+    val languagePassState by com.example.repository.MissionsAndPassRepository.passState.collectAsState()
     val giftsReceived = remember(userId) {
         mutableStateListOf<GiftTransactionItem>().apply {
             cachedPayload?.gifts?.let(::addAll)
@@ -431,6 +442,10 @@ fun ProfileTabContent(
                 }
                 val gamificationJob = async {
                     runCatching { com.example.repository.GamificationRepository.refreshMyGamification(context) }
+                    runCatching { com.example.repository.AchievementsChestReferralRepository.refreshMyChests(context) }
+                    runCatching { com.example.repository.AchievementsChestReferralRepository.refreshMyBadges(context) }
+                    runCatching { com.example.repository.AchievementsChestReferralRepository.refreshMyReferral(context) }
+                    runCatching { com.example.repository.MissionsAndPassRepository.refreshLanguagePass(context) }
                 }
                 val cosmeticsJob = async {
                     val effectiveCosmeticsUid = SupabaseSessionManager.getUserId(context)
@@ -785,13 +800,29 @@ fun ProfileTabContent(
 
                     Spacer(modifier = Modifier.height(2.dp))
 
-                    // Handle
-                    Text(
-                        text = "@${profileUsername.ifBlank { "user" }}",
-                        fontSize = 13.sp,
-                        color = funkyColors.mute,
-                        fontWeight = FontWeight.Medium
-                    )
+                    // Handle + level title
+                    val ownLevelInfo = gamificationStatus
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "@${profileUsername.ifBlank { "user" }}",
+                            fontSize = 13.sp,
+                            color = funkyColors.mute,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (ownLevelInfo != null) {
+                            Text(
+                                text = "· Lv ${ownLevelInfo.level} ${ownLevelInfo.title}",
+                                fontSize = 12.5.sp,
+                                color = funkyColors.mute,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(8.dp))
 
@@ -981,6 +1012,153 @@ fun ProfileTabContent(
                     gamificationStatus?.let { status ->
                         Spacer(modifier = Modifier.height(12.dp))
                         com.example.ui.components.ProfileLevelCard(status = status)
+                    }
+
+                    if (languagePassState?.active == true) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        com.example.ui.screens.gamification.LanguagePassEntryCard(
+                            passState = languagePassState,
+                            onClick = { showLanguagePassScreen = true },
+                            horizontalPadding = false
+                        )
+                    }
+
+                    if (chestsState.unopenedCount > 0) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { showMysteryChestScreen = true }
+                                .testTag("profile_mystery_chest_card"),
+                            shape = RoundedCornerShape(18.dp),
+                            color = funkyColors.surface,
+                            border = BorderStroke(1.dp, funkyColors.mango.copy(alpha = 0.5f)),
+                            shadowElevation = 1.dp
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(funkyColors.mango.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        com.example.ui.components.SoftGiftBoxIcon(
+                                            size = 20.dp,
+                                            color = funkyColors.mango
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = "Mystery Chest",
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = funkyColors.ink
+                                        )
+                                        Text(
+                                            text = "Tap to open your reward chests",
+                                            fontSize = 11.5.sp,
+                                            color = funkyColors.mute
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(100.dp),
+                                        color = funkyColors.mango
+                                    ) {
+                                        Text(
+                                            text = "${chestsState.unopenedCount} unopened",
+                                            color = funkyColors.onMango,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    com.example.ui.components.FunkyChevronRightIcon(
+                                        color = funkyColors.mute,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val earnedBadgesCount = remember(step2Badges) { step2Badges.count { it.earned } }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { showBadgesScreen = true }
+                            .testTag("profile_badges_card"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = funkyColors.surface,
+                        border = BorderStroke(1.dp, funkyColors.line)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(funkyColors.mango.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    com.example.ui.components.SoftStarIcon(
+                                        size = 20.dp,
+                                        color = funkyColors.mango
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Badges",
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = funkyColors.ink
+                                    )
+                                    Text(
+                                        text = if (step2Badges.isNotEmpty()) {
+                                            "$earnedBadgesCount of ${step2Badges.size} unlocked"
+                                        } else {
+                                            "View achievement badges & progress"
+                                        },
+                                        fontSize = 11.5.sp,
+                                        color = funkyColors.mute
+                                    )
+                                }
+                            }
+                            com.example.ui.components.FunkyChevronRightIcon(
+                                color = funkyColors.mute,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -1888,6 +2066,10 @@ fun ProfileTabContent(
                 showSettingsScreen = false
                 showLoggedInDevicesScreen = true
             },
+            onOpenInviteFriends = {
+                showSettingsScreen = false
+                showInviteFriendsScreen = true
+            },
             onOpenDebugGallery = {
                 if (com.example.BuildConfig.DEBUG) {
                     showSettingsScreen = false
@@ -1903,6 +2085,33 @@ fun ProfileTabContent(
                 onDeleteAccountClick()
             },
             initialTab = settingsInitialTab
+        )
+    }
+
+    if (showBadgesScreen) {
+        com.example.ui.screens.gamification.BadgesScreen(
+            onBack = { showBadgesScreen = false }
+        )
+    }
+
+    if (showMysteryChestScreen) {
+        com.example.ui.screens.gamification.MysteryChestScreen(
+            onBack = { showMysteryChestScreen = false }
+        )
+    }
+
+    if (showLanguagePassScreen) {
+        com.example.ui.screens.gamification.LanguagePassScreen(
+            onBack = { showLanguagePassScreen = false }
+        )
+    }
+
+    if (showInviteFriendsScreen) {
+        com.example.ui.screens.gamification.InviteFriendsScreen(
+            onBack = {
+                showInviteFriendsScreen = false
+                showSettingsScreen = true
+            }
         )
     }
 

@@ -219,6 +219,7 @@ fun LeaderboardScreen(
     LaunchedEffect(currentEntries) {
         val uids = currentEntries.map { it.userId }.filter { it.isNotBlank() }.distinct()
         if (uids.isNotEmpty()) {
+            com.example.repository.LevelRepository.prefetchLevels(context, uids)
             try {
                 CosmeticsManager.batchFetchUserCosmetics(context, uids)
             } catch (ce: CancellationException) {

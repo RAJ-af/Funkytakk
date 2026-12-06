@@ -282,7 +282,8 @@ fun UserProfileFeedScreen(
     // 1. FETCH REAL SUPABASE DATA ON LAUNCH
     // -------------------------------------------------------------------------
     LaunchedEffect(userId) {
-        if (userId.isBlank()) return@LaunchedEffect
+        if (!SupabaseSessionManager.isValidUuid(userId)) return@LaunchedEffect
+        com.example.repository.LevelRepository.requestLevel(context, userId)
         try {
             com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, listOf(userId))
         } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -290,9 +291,11 @@ fun UserProfileFeedScreen(
         } catch (_: Throwable) {
         }
 
-        val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-            ?: SupabaseSessionManager.getBearerToken(context)
-            ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
+        withContext(Dispatchers.IO) {
+            SupabaseSessionManager.ensureActiveSession(context)
+        }
+        val authedToken = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+        val token = authedToken ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
 
         // A. Fetch profile details from discoverable_profiles
         try {
@@ -333,30 +336,32 @@ fun UserProfileFeedScreen(
                 Log.w("UserProfileFeed", "Failed to fetch profile: ${profileResp.code()} ${profileResp.message()}")
             }
 
-            // Direct fetch from profiles table to ensure cover_url and latest details are loaded
-            try {
-                val directResp = withContext(Dispatchers.IO) {
-                    SupabaseClient.api.getProfile(
-                        apiKey = BuildConfig.SUPABASE_ANON_KEY,
-                        auth = token,
-                        authUserIdEq = "eq.$userId"
-                    )
-                }
-                if (directResp.isSuccessful) {
-                    val p = directResp.body()?.firstOrNull()
-                    if (p != null) {
-                        if (!p.cover_url.isNullOrBlank()) currentCoverUrl = p.cover_url
-                        if (!p.city.isNullOrBlank()) currentCity = p.city
-                        if (!p.avatar_url.isNullOrBlank()) currentAvatarUrl = p.avatar_url
-                        if (!p.profile_name.isNullOrBlank()) currentProfileName = p.profile_name
-                        if (!p.username.isNullOrBlank()) currentUsername = p.username
-                        if (!p.bio.isNullOrBlank()) currentBio = p.bio
+            // Direct fetch from profiles table only with authenticated session
+            if (!authedToken.isNullOrBlank()) {
+                try {
+                    val directResp = withContext(Dispatchers.IO) {
+                        SupabaseClient.api.getProfile(
+                            apiKey = BuildConfig.SUPABASE_ANON_KEY,
+                            auth = authedToken,
+                            authUserIdEq = "eq.$userId"
+                        )
                     }
+                    if (directResp.isSuccessful) {
+                        val p = directResp.body()?.firstOrNull()
+                        if (p != null) {
+                            if (!p.cover_url.isNullOrBlank()) currentCoverUrl = p.cover_url
+                            if (!p.city.isNullOrBlank()) currentCity = p.city
+                            if (!p.avatar_url.isNullOrBlank()) currentAvatarUrl = p.avatar_url
+                            if (!p.profile_name.isNullOrBlank()) currentProfileName = p.profile_name
+                            if (!p.username.isNullOrBlank()) currentUsername = p.username
+                            if (!p.bio.isNullOrBlank()) currentBio = p.bio
+                        }
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.e("UserProfileFeed", "Error fetching direct profile for cover and city", t)
                 }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Log.e("UserProfileFeed", "Error fetching direct profile for cover and city", t)
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
@@ -500,6 +505,11 @@ fun UserProfileFeedScreen(
                 }
 
                 if (isSuccess) {
+                    if (targetState) {
+                        coroutineScope.launch {
+                            com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(context.applicationContext)
+                        }
+                    }
                     Toast.makeText(
                         context,
                         if (targetState) "Now following $currentProfileName" else "Unfollowed $currentProfileName",
@@ -1017,13 +1027,29 @@ fun UserProfileFeedScreen(
 
                     Spacer(modifier = Modifier.height(2.dp))
 
-                    // Handle: @username
-                    Text(
-                        text = "@$currentUsername",
-                        fontSize = 13.sp,
-                        color = funkyColors.mute,
-                        fontWeight = FontWeight.Medium
-                    )
+                    // Handle: @username + server level title
+                    val targetLevelInfo = com.example.ui.components.rememberUserLevelInfo(userId)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "@$currentUsername",
+                            fontSize = 13.sp,
+                            color = funkyColors.mute,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (targetLevelInfo != null) {
+                            Text(
+                                text = "· Lv ${targetLevelInfo.level} ${targetLevelInfo.title}",
+                                fontSize = 12.5.sp,
+                                color = funkyColors.mute,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(8.dp))
 

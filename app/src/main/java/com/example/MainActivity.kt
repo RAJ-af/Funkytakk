@@ -325,26 +325,52 @@ class MainActivity : FragmentActivity() {
                                 // Keep Side Dynamic Island strictly in-app while foregrounded
                                 com.example.service.VoiceRoomOverlayManager.stopService(this@MainActivity)
                                 if (SupabaseSessionManager.hasStoredAccount(applicationContext) && authState is AuthState.Success) {
-                                    com.example.ui.components.AppNetworkManager.requestResumeRefresh(evictPools = false)
-                                    authViewModel.refreshModerationStatus(applicationContext)
-                                    authViewModel.checkAccountReview(applicationContext)
-                                    com.example.SupportChatManager.fetchSupportSession(applicationContext)
-                                    authViewModel.checkDeletionStatus(applicationContext)
-                                    com.example.service.PushNotificationManager.onUserLoggedIn(applicationContext)
-                                    com.example.repository.EncryptedChatRepository.onAppResumed(applicationContext)
-                                    com.example.repository.GroupChatRepository.onAppResumed(applicationContext)
-                                    com.example.ui.components.RoomInviteOverlayManager.checkAndShowPendingInvite(applicationContext)
-                                    SupabaseSessionManager.getUserId(applicationContext)?.let { uid ->
-                                        com.example.realtime.VoiceRoomRealtimeManager.subscribeDmCalls(uid)
+                                    fun dispatchResumeCalls() {
+                                        com.example.ui.components.AppNetworkManager.requestResumeRefresh(evictPools = false)
+                                        authViewModel.refreshModerationStatus(applicationContext)
+                                        authViewModel.checkAccountReview(applicationContext)
+                                        com.example.SupportChatManager.fetchSupportSession(applicationContext)
+                                        authViewModel.checkDeletionStatus(applicationContext)
+                                        com.example.service.PushNotificationManager.onUserLoggedIn(applicationContext)
+                                        com.example.repository.EncryptedChatRepository.onAppResumed(applicationContext)
+                                        com.example.repository.GroupChatRepository.onAppResumed(applicationContext)
+                                        com.example.ui.components.RoomInviteOverlayManager.checkAndShowPendingInvite(applicationContext)
+                                        SupabaseSessionManager.getUserId(applicationContext)?.let { uid ->
+                                            com.example.realtime.VoiceRoomRealtimeManager.subscribeDmCalls(uid)
+                                            lifecycleOwner.lifecycleScope.launch {
+                                                com.example.repository.GamificationRepository.claimDailyCheckinOncePerStart(
+                                                    applicationContext,
+                                                    uid
+                                                )
+                                            }
+                                        }
+                                        com.example.call.DirectCallManager.syncActiveCallOnStart(applicationContext)
                                     }
-                                    com.example.call.DirectCallManager.syncActiveCallOnStart(applicationContext)
-                                    lifecycleOwner.lifecycleScope.launch {
-                                        try {
-                                            SupabaseSessionManager.ensureActiveSession(applicationContext)
-                                            com.example.repository.DeviceSessionRepository.touchDevice(applicationContext)
-                                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                                            throw ce
-                                        } catch (_: Throwable) {}
+
+                                    val existingToken = SupabaseSessionManager.getAccessToken(applicationContext)
+                                    val needsRefresh = SupabaseSessionManager.shouldRefreshToken(existingToken)
+                                    if (!needsRefresh) {
+                                        dispatchResumeCalls()
+                                        lifecycleOwner.lifecycleScope.launch {
+                                            try {
+                                                com.example.repository.DeviceSessionRepository.touchDevice(applicationContext)
+                                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                throw ce
+                                            } catch (_: Throwable) {}
+                                        }
+                                    } else {
+                                        // Refresh token BEFORE firing resume requests to prevent 401 bursts
+                                        lifecycleOwner.lifecycleScope.launch {
+                                            try {
+                                                val uid = SupabaseSessionManager.ensureActiveSession(applicationContext)
+                                                if (!uid.isNullOrBlank()) {
+                                                    dispatchResumeCalls()
+                                                    com.example.repository.DeviceSessionRepository.touchDevice(applicationContext)
+                                                }
+                                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                throw ce
+                                            } catch (_: Throwable) {}
+                                        }
                                     }
                                 }
                             }
@@ -400,8 +426,11 @@ class MainActivity : FragmentActivity() {
                     var endedRoomPeopleCount by rememberSaveable { mutableStateOf(12) }
                     var endedRoomTotalTime by rememberSaveable { mutableStateOf(28) }
 
+                    var checkedRestoreForUid by rememberSaveable { mutableStateOf<String?>(null) }
+
                     LaunchedEffect(authState) {
                         if (authState !is AuthState.Success && authState !is AuthState.Loading) {
+                            checkedRestoreForUid = null
                             tempUsername = ""
                             tempDisplayName = ""
                             tempAvatar = ""
@@ -441,13 +470,18 @@ class MainActivity : FragmentActivity() {
                             if (!user.isEmailVerified) {
                                 currentScreen = "verify_email"
                             } else if (user.onboardingComplete) {
-                                val shouldShowRestore = com.example.data.StartupPrefsStore.shouldShowBackupRestore(applicationContext)
-                                currentScreen = if (shouldShowRestore) "restore_chat_backup" else "home"
+                                if (checkedRestoreForUid != user.uid) {
+                                    checkedRestoreForUid = user.uid
+                                    val shouldShowRestore = com.example.data.StartupPrefsStore.shouldShowBackupRestore(applicationContext)
+                                    currentScreen = if (shouldShowRestore) "restore_chat_backup" else "home"
+                                } else if (currentScreen == "splash" || currentScreen == "auth" || currentScreen == "verify_email") {
+                                    currentScreen = "home"
+                                }
                             } else {
                                 currentScreen = com.example.data.StartupPrefsStore.resolveOnboardingRoute(user)
                             }
 
-                            // Run post-boot identity, push token, and cosmetic fetches in parallel off the main frame
+                            // Run post-boot identity, push token, backup scheduler, and cosmetic fetches in parallel off the main frame
                             coroutineScope {
                                 listOf(
                                     async {
@@ -480,6 +514,31 @@ class MainActivity : FragmentActivity() {
                                     async {
                                         try {
                                             com.example.data.StartupPrefsStore.recordActiveUid(applicationContext, user.uid, user.onboardingComplete)
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {}
+                                    },
+                                    async {
+                                        try {
+                                            AppFlagsRepository.init(applicationContext)
+                                            if (!AppFlagsRepository.flags.value.cloudBackupEnabled) {
+                                                AppFlagsRepository.refresh(applicationContext)
+                                            }
+                                            com.example.service.ChatBackupScheduler.updateBackupSchedule(applicationContext)
+                                            val freq = com.example.util.ChatBackupPreferencesManager.getAutoBackupFrequency(applicationContext)
+                                            if (freq != "OFF") {
+                                                val cloudEnabledNow = AppFlagsRepository.flags.value.cloudBackupEnabled
+                                                val provider = com.example.util.ChatBackupPreferencesManager.resolveActiveProvider(applicationContext, cloudEnabledNow)
+                                                val lastBackupAt = if (provider == com.example.util.BackupProvider.CLOUD_B2) {
+                                                    com.example.util.ChatBackupPreferencesManager.getCloudLastBackupTimestamp(applicationContext)
+                                                } else {
+                                                    com.example.util.ChatBackupPreferencesManager.getLastBackupTimestamp(applicationContext)
+                                                }
+                                                val overdueMs = if (freq == "WEEKLY") 7L * 24L * 60L * 60L * 1000L else 24L * 60L * 60L * 1000L
+                                                if (lastBackupAt == 0L || (System.currentTimeMillis() - lastBackupAt) >= overdueMs) {
+                                                    com.example.service.ChatBackupScheduler.onLocalChatDataChanged(applicationContext)
+                                                }
+                                            }
                                         } catch (ce: kotlinx.coroutines.CancellationException) {
                                             throw ce
                                         } catch (_: Throwable) {}
@@ -1088,20 +1147,28 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    // Daily check-in streak toast & level-up celebration (non-blocking overlays)
+                    // Daily check-in streak celebration (Home-only, full-screen), badge unlock popup & level-up celebration (sequenced cleanly)
                     val activeStreakToast by com.example.repository.GamificationRepository.activeStreakToast.collectAsState()
                     val activeLevelUpEvent by com.example.repository.GamificationRepository.activeLevelUpEvent.collectAsState()
+                    val activeBadgePopup by com.example.repository.AchievementsChestReferralRepository.badgePopupFlow.collectAsState()
+                    val visibleStreakCelebration = if (currentScreen == "home") activeStreakToast else null
 
                     com.example.ui.components.DailyCheckinStreakOverlay(
-                        result = activeStreakToast,
+                        result = visibleStreakCelebration,
                         onDismiss = { com.example.repository.GamificationRepository.dismissStreakToast() },
+                        modifier = Modifier.zIndex(210f)
+                    )
+
+                    com.example.ui.components.NewBadgePopupOverlay(
+                        badge = if (visibleStreakCelebration == null) activeBadgePopup else null,
+                        onDismiss = { com.example.repository.AchievementsChestReferralRepository.dismissCurrentBadgePopup() },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .zIndex(195f)
+                            .zIndex(198f)
                     )
 
                     com.example.ui.components.LevelUpCelebrationOverlay(
-                        result = activeLevelUpEvent,
+                        result = if (visibleStreakCelebration == null) activeLevelUpEvent else null,
                         onDismiss = { com.example.repository.GamificationRepository.dismissLevelUpEvent() },
                         modifier = Modifier.zIndex(205f)
                     )

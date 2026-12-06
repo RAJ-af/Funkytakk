@@ -736,8 +736,14 @@ object MomentsRepository {
                     followingIdEq = "eq.$targetUserId"
                 ).isSuccessful
             }
-            if (resp) Result.success(!currentlyFollowing)
-            else Result.failure(MomentRpcException("follow_failed", mapMomentError(null)))
+            if (resp) {
+                if (!currentlyFollowing) {
+                    MissionsAndPassRepository.refreshMissionsAndPass(context.applicationContext)
+                }
+                Result.success(!currentlyFollowing)
+            } else {
+                Result.failure(MomentRpcException("follow_failed", mapMomentError(null)))
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
