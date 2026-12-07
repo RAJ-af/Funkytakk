@@ -521,8 +521,14 @@ class MainActivity : FragmentActivity() {
                                     async {
                                         try {
                                             AppFlagsRepository.init(applicationContext)
-                                            if (!AppFlagsRepository.flags.value.cloudBackupEnabled) {
+                                            if (!AppFlagsRepository.flags.value.cloudBackupEnabled ||
+                                                !AppFlagsRepository.flags.value.zeroPinBackupEnabled
+                                            ) {
                                                 AppFlagsRepository.refresh(applicationContext)
+                                            }
+                                            val flagsNow = AppFlagsRepository.flags.value
+                                            if (flagsNow.cloudBackupEnabled && flagsNow.zeroPinBackupEnabled) {
+                                                com.example.util.ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(applicationContext)
                                             }
                                             com.example.service.ChatBackupScheduler.updateBackupSchedule(applicationContext)
                                             val freq = com.example.util.ChatBackupPreferencesManager.getAutoBackupFrequency(applicationContext)

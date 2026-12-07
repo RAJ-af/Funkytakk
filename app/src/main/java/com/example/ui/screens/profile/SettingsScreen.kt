@@ -1073,6 +1073,18 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Text("Zero-PIN Backup enabled", fontSize = 12.sp, color = funkyColors.ink)
+                                Switch(
+                                    checked = appFlags.zeroPinBackupEnabled,
+                                    onCheckedChange = { com.example.AppFlagsRepository.setDebugZeroPinBackupOverride(it) },
+                                    modifier = Modifier.testTag("debug_flag_zero_pin_backup_switch")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text("Force Update Gate", fontSize = 12.sp, color = funkyColors.ink)
                                 Switch(
                                     checked = appFlags.minSupportedVersionCode > BuildConfig.VERSION_CODE,

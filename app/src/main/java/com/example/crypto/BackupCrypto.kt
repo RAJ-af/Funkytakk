@@ -247,6 +247,66 @@ object BackupCrypto {
     }
 
     private const val PREF_WRAPPED_VAULT_KEY = "wrapped_vault_key_keystore"
+    private const val PREF_WRAPPED_ZERO_PIN_BK = "wrapped_zero_pin_bk_keystore"
+
+    fun saveZeroPinBackupKeyToKeystore(context: Context, backupKey: ByteArray, uid: String? = null) {
+        if (backupKey.size != 32) return
+        val resolvedUid = uid?.takeIf { it.isNotBlank() } ?: com.example.ActiveUserManager.getActiveUid(context) ?: return
+        try {
+            val wrapperKey = getOrCreateKeystoreWrapperKey(resolvedUid)
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, wrapperKey)
+            val iv = cipher.iv
+            val encryptedBytes = cipher.doFinal(backupKey)
+
+            val buffer = ByteBuffer.allocate(NONCE_SIZE_BYTES + encryptedBytes.size)
+            buffer.put(iv)
+            buffer.put(encryptedBytes)
+
+            val base64 = Base64.getEncoder().encodeToString(buffer.array())
+            context.getSharedPreferences(com.example.ActiveUserManager.backupKeystorePrefsName(resolvedUid), Context.MODE_PRIVATE)
+                .edit()
+                .putString(PREF_WRAPPED_ZERO_PIN_BK, base64)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save zero-PIN backup key to Keystore: ${e.javaClass.simpleName}")
+        }
+    }
+
+    fun loadZeroPinBackupKeyFromKeystore(context: Context, uid: String? = null): ByteArray? {
+        val resolvedUid = uid?.takeIf { it.isNotBlank() } ?: com.example.ActiveUserManager.getActiveUid(context) ?: return null
+        val base64 = context.getSharedPreferences(com.example.ActiveUserManager.backupKeystorePrefsName(resolvedUid), Context.MODE_PRIVATE)
+            .getString(PREF_WRAPPED_ZERO_PIN_BK, null) ?: return null
+        return try {
+            val payloadBytes = Base64.getDecoder().decode(base64)
+            if (payloadBytes.size <= NONCE_SIZE_BYTES) return null
+
+            val buffer = ByteBuffer.wrap(payloadBytes)
+            val iv = ByteArray(NONCE_SIZE_BYTES)
+            buffer.get(iv)
+
+            val ciphertext = ByteArray(buffer.remaining())
+            buffer.get(ciphertext)
+
+            val wrapperKey = getOrCreateKeystoreWrapperKey(resolvedUid)
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, wrapperKey, GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+
+            val key = cipher.doFinal(ciphertext)
+            if (key.size == 32) key else null
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to load zero-PIN backup key from Keystore: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    fun clearZeroPinBackupKeyFromKeystore(context: Context, uid: String? = null) {
+        val resolvedUid = uid?.takeIf { it.isNotBlank() } ?: com.example.ActiveUserManager.getActiveUid(context) ?: return
+        context.getSharedPreferences(com.example.ActiveUserManager.backupKeystorePrefsName(resolvedUid), Context.MODE_PRIVATE)
+            .edit()
+            .remove(PREF_WRAPPED_ZERO_PIN_BK)
+            .apply()
+    }
 
     fun saveVaultKeyToKeystore(context: Context, vaultKey: ByteArray, uid: String? = null) {
         val resolvedUid = uid?.takeIf { it.isNotBlank() } ?: com.example.ActiveUserManager.getActiveUid(context) ?: return
@@ -303,6 +363,7 @@ object BackupCrypto {
             .edit()
             .remove(PREF_WRAPPED_BK)
             .remove(PREF_WRAPPED_VAULT_KEY)
+            .remove(PREF_WRAPPED_ZERO_PIN_BK)
             .apply()
     }
 

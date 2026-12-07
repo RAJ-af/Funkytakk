@@ -205,7 +205,8 @@ class CloudBackupUnitTest {
         val packed = CloudManifestEnvelope.pack(headerJson, encryptedManifest)
         val unpacked = CloudManifestEnvelope.unpack(packed)
 
-        val unwrappedKey = BackupCrypto.unwrapMasterKey(unpacked.headerJson, password, uid)
+        val headerJsonUnpacked = requireNotNull(unpacked.headerJson)
+        val unwrappedKey = BackupCrypto.unwrapMasterKey(headerJsonUnpacked, password, uid)
         assertArrayEquals(masterKey, unwrappedKey)
 
         val decryptedManifest = CloudBackupManifest.fromJson(
@@ -217,7 +218,7 @@ class CloudBackupUnitTest {
         assertEquals("image", decryptedManifest.mediaMap["deadbeef"]?.category)
 
         try {
-            BackupCrypto.unwrapMasterKey(unpacked.headerJson, "WrongPassword!", uid)
+            BackupCrypto.unwrapMasterKey(headerJsonUnpacked, "WrongPassword!", uid)
             fail("Wrong password must fail unwrap")
         } catch (_: Exception) {
             // Expected
@@ -444,8 +445,9 @@ class CloudBackupUnitTest {
 
         // 2. Fresh phone (zero local keys/vault state, Supabase UUID active alongside Firebase UID) restores from bytes + password alone
         val unpacked = CloudManifestEnvelope.unpack(wireManifestBytes)
+        val restoredHeaderJson = requireNotNull(unpacked.headerJson)
         val restoredMasterKey = BackupCrypto.unwrapMasterKeyForAnyUid(
-            unpacked.headerJson,
+            restoredHeaderJson,
             password,
             listOf(supabaseUuid, firebaseUid)
         )
@@ -468,7 +470,7 @@ class CloudBackupUnitTest {
 
         // 3. Different account UID must still fail cleanly
         try {
-            BackupCrypto.unwrapMasterKeyForAnyUid(unpacked.headerJson, password, listOf("other_user_uid"))
+            BackupCrypto.unwrapMasterKeyForAnyUid(restoredHeaderJson, password, listOf("other_user_uid"))
             fail("Different user UID must be rejected")
         } catch (e: IllegalArgumentException) {
             assertTrue(e.message?.contains("another FunkyTalk account", ignoreCase = true) == true)

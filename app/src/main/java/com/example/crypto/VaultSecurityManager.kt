@@ -169,6 +169,20 @@ object VaultSecurityManager {
         return BackupCrypto.loadVaultKeyFromKeystore(context, uid)
     }
 
+    /**
+     * Provides a 32-byte SQLCipher DB key during Zero-PIN cloud restore on a brand new device
+     * before the user has configured their local chat lock password. Leaves [isVaultConfigured] false
+     * so local chat password setup still runs normally later and adopts this same DB key.
+     */
+    fun getOrCreateRestoreDbKeyIfUnconfigured(context: Context): ByteArray? {
+        getVaultKeyForBackgroundBackup(context)?.let { return it }
+        val uid = resolveUid(context) ?: return null
+        if (isVaultConfigured(context)) return null
+        val freshKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        BackupCrypto.saveVaultKeyToKeystore(context, freshKey, uid)
+        return freshKey
+    }
+
     fun init(context: Context) {
         val uid = resolveUid(context)
         if (uid == null) {
@@ -215,7 +229,11 @@ object VaultSecurityManager {
                 return@withContext Result.failure(IllegalArgumentException("Password must be at least 4 characters"))
             }
 
-            val vaultKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            val dbFile = context.getDatabasePath(ActiveUserManager.dbName(uid))
+            val existingPreRestoreKey = if (!isVaultConfigured(context) && dbFile.exists() && dbFile.length() > 0L) {
+                BackupCrypto.loadVaultKeyFromKeystore(context, uid)?.takeIf { it.size == 32 }
+            } else null
+            val vaultKey = existingPreRestoreKey ?: ByteArray(32).also { SecureRandom().nextBytes(it) }
             val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
             val kek = deriveKek(password.toCharArray(), salt)
 

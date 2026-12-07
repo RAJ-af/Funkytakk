@@ -42,6 +42,7 @@ firebaseBom = "34.12.0"
 firebaseCrashlytics = "3.0.3"
 secretsGradlePlugin = "2.0.1"
 playServicesAuth = "21.2.0"
+playServicesAuthBlockstore = "16.4.0"
 tinkAndroid = "1.15.0"
 sqlcipher = "4.5.4"
 biometric = "1.2.0-alpha05"
@@ -113,6 +114,7 @@ firebase-analytics = { group = "com.google.firebase", name = "firebase-analytics
 firebase-appcheck-playintegrity = { group = "com.google.firebase", name = "firebase-appcheck-playintegrity" }
 firebase-appcheck-debug = { group = "com.google.firebase", name = "firebase-appcheck-debug" }
 play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
+play-services-auth-blockstore = { group = "com.google.android.gms", name = "play-services-auth-blockstore", version.ref = "playServicesAuthBlockstore" }
 tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tinkAndroid" }
 sqlcipher-android = { group = "net.zetetic", name = "android-database-sqlcipher", version.ref = "sqlcipher" }
 androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }

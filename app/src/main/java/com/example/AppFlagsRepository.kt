@@ -21,7 +21,8 @@ data class AppFlags(
     val screenShareEnabled: Boolean = false,
     val callsEnabled: Boolean = false,
     val roomGamesEnabled: Boolean = false,
-    val cloudBackupEnabled: Boolean = false
+    val cloudBackupEnabled: Boolean = false,
+    val zeroPinBackupEnabled: Boolean = false
 )
 
 /**
@@ -44,6 +45,7 @@ object AppFlagsRepository {
     private const val KEY_CALLS = "calls_enabled"
     private const val KEY_ROOM_GAMES = "room_games_enabled"
     private const val KEY_CLOUD_BACKUP = "cloud_backup_enabled"
+    private const val KEY_ZERO_PIN_BACKUP = "zero_pin_backup_enabled"
     private const val STALE_AFTER_MS = 10L * 60L * 1000L
     private const val RPC_TIMEOUT_MS = 3000L
 
@@ -85,6 +87,9 @@ object AppFlagsRepository {
     @Volatile
     private var debugOverrideCloudBackup: Boolean? = null
 
+    @Volatile
+    private var debugOverrideZeroPinBackup: Boolean? = null
+
     private val _flags = MutableStateFlow(AppFlags())
     val flags: StateFlow<AppFlags> = _flags.asStateFlow()
 
@@ -101,7 +106,8 @@ object AppFlagsRepository {
                     screenShareEnabled = prefs.getBoolean(KEY_SCREEN_SHARE, false),
                     callsEnabled = prefs.getBoolean(KEY_CALLS, false),
                     roomGamesEnabled = prefs.getBoolean(KEY_ROOM_GAMES, false),
-                    cloudBackupEnabled = prefs.getBoolean(KEY_CLOUD_BACKUP, false)
+                    cloudBackupEnabled = prefs.getBoolean(KEY_CLOUD_BACKUP, false),
+                    zeroPinBackupEnabled = prefs.getBoolean(KEY_ZERO_PIN_BACKUP, false)
                 )
                 publishEffectiveFlags()
             } else {
@@ -172,6 +178,7 @@ object AppFlagsRepository {
                     .putBoolean(KEY_CALLS, fetched.callsEnabled)
                     .putBoolean(KEY_ROOM_GAMES, fetched.roomGamesEnabled)
                     .putBoolean(KEY_CLOUD_BACKUP, fetched.cloudBackupEnabled)
+                    .putBoolean(KEY_ZERO_PIN_BACKUP, fetched.zeroPinBackupEnabled)
                     .apply()
             } else {
                 // Fail closed when RPC fails, times out, or returns an unexpected payload.
@@ -214,6 +221,10 @@ object AppFlagsRepository {
                 is Boolean -> v
                 else -> false
             }
+            val zeroPinBackup = when (val v = obj.opt(KEY_ZERO_PIN_BACKUP)) {
+                is Boolean -> v
+                else -> false
+            }
             AppFlags(
                 coinStoreEnabled = coinStore,
                 vipEnabled = vip,
@@ -221,7 +232,8 @@ object AppFlagsRepository {
                 screenShareEnabled = screenShare,
                 callsEnabled = calls,
                 roomGamesEnabled = roomGames,
-                cloudBackupEnabled = cloudBackup
+                cloudBackupEnabled = cloudBackup,
+                zeroPinBackupEnabled = zeroPinBackup
             )
         } catch (_: Exception) {
             null
@@ -237,7 +249,8 @@ object AppFlagsRepository {
                 screenShareEnabled = debugOverrideScreenShare ?: serverFlags.screenShareEnabled,
                 callsEnabled = debugOverrideCalls ?: serverFlags.callsEnabled,
                 roomGamesEnabled = debugOverrideRoomGames ?: serverFlags.roomGamesEnabled,
-                cloudBackupEnabled = debugOverrideCloudBackup ?: serverFlags.cloudBackupEnabled
+                cloudBackupEnabled = debugOverrideCloudBackup ?: serverFlags.cloudBackupEnabled,
+                zeroPinBackupEnabled = debugOverrideZeroPinBackup ?: serverFlags.zeroPinBackupEnabled
             )
         } else {
             serverFlags
@@ -289,6 +302,12 @@ object AppFlagsRepository {
         publishEffectiveFlags()
     }
 
+    fun setDebugZeroPinBackupOverride(enabled: Boolean?) {
+        if (!BuildConfig.DEBUG) return
+        debugOverrideZeroPinBackup = enabled
+        publishEffectiveFlags()
+    }
+
     fun hasDebugOverrides(): Boolean {
         if (!BuildConfig.DEBUG) return false
         return debugOverrideCoinStore != null ||
@@ -297,7 +316,8 @@ object AppFlagsRepository {
             debugOverrideScreenShare != null ||
             debugOverrideCalls != null ||
             debugOverrideRoomGames != null ||
-            debugOverrideCloudBackup != null
+            debugOverrideCloudBackup != null ||
+            debugOverrideZeroPinBackup != null
     }
 
     fun clearDebugOverrides() {
@@ -309,6 +329,7 @@ object AppFlagsRepository {
         debugOverrideCalls = null
         debugOverrideRoomGames = null
         debugOverrideCloudBackup = null
+        debugOverrideZeroPinBackup = null
         publishEffectiveFlags()
     }
 }

@@ -63,7 +63,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ActiveUserManager
 import com.example.AppFlagsRepository
+import com.example.cloudbackup.BackupKeyManager
 import com.example.cloudbackup.CloudBackupEngine
+import com.example.cloudbackup.CloudBackupError
 import com.example.cloudbackup.CloudBackupProbeResult
 import com.example.cloudbackup.CloudBackupSummary
 import com.example.crypto.BackupCrypto
@@ -103,6 +105,7 @@ fun RestoreChatBackupScreen(
     val coroutineScope = rememberCoroutineScope()
     val appFlags by AppFlagsRepository.flags.collectAsState()
     val cloudEnabled = appFlags.cloudBackupEnabled
+    val zeroPinEnabled = appFlags.zeroPinBackupEnabled
 
     var selectedProvider by remember(cloudEnabled, initialProvider) {
         mutableStateOf(
@@ -110,11 +113,14 @@ fun RestoreChatBackupScreen(
             else initialProvider ?: BackupProvider.CLOUD_B2
         )
     }
+    val isCloudZeroPin = cloudEnabled && zeroPinEnabled && selectedProvider == BackupProvider.CLOUD_B2
 
     // Cloud Backup (B2) probe state
+    var flagsReady by remember { mutableStateOf(cloudEnabled && zeroPinEnabled) }
     var isCheckingCloud by remember { mutableStateOf(false) }
     var cloudSummary by remember { mutableStateOf<CloudBackupSummary?>(null) }
     var noCloudBackupFound by remember { mutableStateOf(false) }
+    var isLegacyUnsupportedBackup by remember { mutableStateOf(false) }
     var cloudProbeError by remember { mutableStateOf<String?>(null) }
 
     // Google Drive probe state
@@ -125,7 +131,7 @@ fun RestoreChatBackupScreen(
     var driveBackupInfo by remember { mutableStateOf<DriveBackupInfo?>(null) }
     var noDriveBackupFound by remember { mutableStateOf(false) }
 
-    // Shared password verification & lockout state
+    // Shared password verification & lockout state (used only for Google Drive or legacy PBKDF2 mode)
     var vaultPasswordInput by remember { mutableStateOf("") }
     var isPasswordVisible by remember { mutableStateOf(false) }
     var isVerifyingPassword by remember { mutableStateOf(false) }
@@ -133,21 +139,29 @@ fun RestoreChatBackupScreen(
 
     var pendingLocalVaultResetRestore by remember { mutableStateOf<Pair<BackupProvider, ByteArray>?>(null) }
     var showForgotBackupResetDialog by remember { mutableStateOf(false) }
+    var showFreshBackupConfirmDialog by remember { mutableStateOf(false) }
+    var isStartingFreshBackup by remember { mutableStateOf(false) }
 
     var failedAttemptsCount by remember { mutableIntStateOf(0) }
     var lockoutSecondsRemaining by remember { mutableIntStateOf(0) }
 
     val restoreState by RestoreProgressTracker.progress.collectAsState()
 
-    BackHandler(enabled = !restoreState.isRestoring && !isVerifyingPassword) {
+    BackHandler(enabled = !restoreState.isRestoring && !isVerifyingPassword && !isStartingFreshBackup) {
         onSkipRestore()
     }
 
     LaunchedEffect(Unit) {
-        AppFlagsRepository.init(context)
-        if (!AppFlagsRepository.flags.value.cloudBackupEnabled) {
-            AppFlagsRepository.refresh(context)
+        if (!RestoreProgressTracker.progress.value.isRestoring) {
+            RestoreProgressTracker.reset()
         }
+        AppFlagsRepository.init(context)
+        if (!AppFlagsRepository.flags.value.cloudBackupEnabled ||
+            !AppFlagsRepository.flags.value.zeroPinBackupEnabled
+        ) {
+            runCatching { AppFlagsRepository.refresh(context) }
+        }
+        flagsReady = true
     }
 
     LaunchedEffect(lockoutSecondsRemaining) {
@@ -164,22 +178,32 @@ fun RestoreChatBackupScreen(
             errorMessage = null
             cloudProbeError = null
             noCloudBackupFound = false
+            isLegacyUnsupportedBackup = false
             cloudSummary = null
             try {
                 when (val result = CloudBackupEngine.probeCloudBackup(context)) {
                     is CloudBackupProbeResult.Found -> {
                         cloudSummary = result.summary
                         noCloudBackupFound = false
+                        isLegacyUnsupportedBackup = false
                         cloudProbeError = null
                     }
                     is CloudBackupProbeResult.NotFound -> {
                         cloudSummary = null
                         noCloudBackupFound = true
+                        isLegacyUnsupportedBackup = false
+                        cloudProbeError = null
+                    }
+                    is CloudBackupProbeResult.LegacyUnsupported -> {
+                        cloudSummary = null
+                        noCloudBackupFound = false
+                        isLegacyUnsupportedBackup = true
                         cloudProbeError = null
                     }
                     is CloudBackupProbeResult.Error -> {
                         cloudSummary = null
                         noCloudBackupFound = false
+                        isLegacyUnsupportedBackup = false
                         cloudProbeError = result.message
                     }
                 }
@@ -218,10 +242,13 @@ fun RestoreChatBackupScreen(
         }
     }
 
-    LaunchedEffect(selectedProvider, cloudEnabled, googleAccountName) {
+    LaunchedEffect(flagsReady, selectedProvider, cloudEnabled, zeroPinEnabled, googleAccountName) {
+        if (!flagsReady) return@LaunchedEffect
         if (restoreState.isRestoring || restoreState.isComplete) return@LaunchedEffect
         if (selectedProvider == BackupProvider.CLOUD_B2 && cloudEnabled) {
-            if (cloudSummary == null && !noCloudBackupFound && cloudProbeError == null && !isCheckingCloud) {
+            val summaryMismatch = zeroPinEnabled && cloudSummary != null &&
+                cloudSummary?.keyScheme != CloudBackupEngine.KEY_SCHEME_BACKUP_KEY_V1
+            if (summaryMismatch || (cloudSummary == null && !noCloudBackupFound && !isLegacyUnsupportedBackup && cloudProbeError == null && !isCheckingCloud)) {
                 probeCloudBackup()
             }
         } else if (selectedProvider == BackupProvider.GOOGLE_DRIVE) {
@@ -270,6 +297,37 @@ fun RestoreChatBackupScreen(
         ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(context)
         ChatBackupScheduler.updateBackupSchedule(context)
         ChatRestoreWorker.enqueueRestore(context, vaultPasswordInput, provider)
+    }
+
+    fun startZeroPinCloudRestore() {
+        coroutineScope.launch {
+            isVerifyingPassword = true
+            errorMessage = null
+            RestoreProgressTracker.reset()
+            try {
+                BackupKeyManager.ensureKey(context)
+                ChatBackupPreferencesManager.setHasSkippedRestore(context, false)
+                ChatBackupPreferencesManager.setSelectedProvider(context, BackupProvider.CLOUD_B2)
+                ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(context)
+                ChatBackupScheduler.updateBackupSchedule(context)
+                ChatRestoreWorker.enqueueRestore(context, "", BackupProvider.CLOUD_B2)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                errorMessage = when (t) {
+                    is CloudBackupError.Unauthenticated -> "Session expired. Please sign in again."
+                    is CloudBackupError.RateLimited -> t.message
+                    is CloudBackupError.ServiceUnavailable -> t.message
+                    is CloudBackupError.DecryptionFailed -> t.message
+                    is CloudBackupError.LegacyBackupUnsupported -> t.message
+                    is CloudBackupError.NetworkError -> t.message
+                    is CloudBackupError -> t.message
+                    else -> t.message?.takeIf { it.isNotBlank() } ?: "Backup is temporarily unavailable"
+                }
+            } finally {
+                isVerifyingPassword = false
+            }
+        }
     }
 
     fun startRestore(provider: BackupProvider, headerJson: String?) {
@@ -392,26 +450,28 @@ fun RestoreChatBackupScreen(
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
 
-            // Exact Password Warning Banner
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = funkyColors.soft,
-                border = BorderStroke(1.dp, funkyColors.mango.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            // Exact Password Warning Banner (only shown in legacy PBKDF2 / Google Drive mode)
+            if (!isCloudZeroPin && !isLegacyUnsupportedBackup) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = funkyColors.soft,
+                    border = BorderStroke(1.dp, funkyColors.mango.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Soft3DShieldIcon(size = 28.dp)
-                    Text(
-                        text = RESTORE_PASSWORD_WARNING,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (funkyColors.isDark) funkyColors.mango else Color(0xFFB45309),
-                        lineHeight = 16.sp
-                    )
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Soft3DShieldIcon(size = 28.dp)
+                        Text(
+                            text = RESTORE_PASSWORD_WARNING,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (funkyColors.isDark) funkyColors.mango else Color(0xFFB45309),
+                            lineHeight = 16.sp
+                        )
+                    }
                 }
             }
 
@@ -561,29 +621,108 @@ fun RestoreChatBackupScreen(
                             Text("Checking Cloud Backup...", fontSize = 13.sp, color = funkyColors.mute)
                         }
                     }
+                } else if (isLegacyUnsupportedBackup) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = funkyColors.surface,
+                        border = BorderStroke(1.dp, funkyColors.mango.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("restore_legacy_unsupported_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "This old test backup can't be restored",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = funkyColors.ink
+                            )
+                            Text(
+                                text = "This cloud backup used an older test format before automatic cloud backup keys. Start a fresh backup to protect your new chats automatically.",
+                                fontSize = 12.sp,
+                                color = funkyColors.mute,
+                                lineHeight = 17.sp
+                            )
+
+                            Button(
+                                onClick = { showFreshBackupConfirmDialog = true },
+                                enabled = !isStartingFreshBackup,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = funkyColors.mango,
+                                    contentColor = funkyColors.onMango
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("restore_start_fresh_backup_button")
+                            ) {
+                                Text("Start a fresh backup", fontWeight = FontWeight.Bold)
+                            }
+
+                            OutlinedButton(
+                                onClick = { selectedProvider = BackupProvider.GOOGLE_DRIVE },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, funkyColors.line),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Check Google Drive instead", color = funkyColors.ink, fontWeight = FontWeight.SemiBold)
+                            }
+
+                            TextButton(
+                                onClick = {
+                                    ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+                                    onSkipRestore()
+                                },
+                                modifier = Modifier.testTag("restore_skip_button")
+                            ) {
+                                Text("Skip for now", color = funkyColors.mute)
+                            }
+                        }
+                    }
                 } else if (cloudSummary != null) {
-                    RestorePasswordFormCard(
-                        headline = "Backup found: ${cloudSummary!!.dateString}, ${cloudSummary!!.sizeString}",
-                        subline = "FunkyTalk Cloud Backup",
-                        password = vaultPasswordInput,
-                        onPasswordChange = {
-                            vaultPasswordInput = it
-                            errorMessage = null
-                        },
-                        isPasswordVisible = isPasswordVisible,
-                        onTogglePasswordVisibility = { isPasswordVisible = !isPasswordVisible },
-                        isVerifying = isVerifyingPassword,
-                        lockoutSecondsRemaining = lockoutSecondsRemaining,
-                        errorMessage = errorMessage ?: restoreState.error,
-                        onRestoreClick = {
-                            startRestore(BackupProvider.CLOUD_B2, cloudSummary!!.headerJson)
-                        },
-                        onSkipClick = {
-                            ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
-                            onSkipRestore()
-                        },
-                        onForgotPasswordClick = { showForgotBackupResetDialog = true }
-                    )
+                    if (zeroPinEnabled) {
+                        ZeroPinRestoreCard(
+                            headline = "Backup found: ${cloudSummary!!.dateString}, ${cloudSummary!!.sizeString}",
+                            subline = "FunkyTalk Cloud Backup",
+                            isPreparing = isVerifyingPassword,
+                            errorMessage = errorMessage ?: restoreState.error,
+                            onRestoreClick = { startZeroPinCloudRestore() },
+                            onSkipClick = {
+                                ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+                                onSkipRestore()
+                            }
+                        )
+                    } else {
+                        RestorePasswordFormCard(
+                            headline = "Backup found: ${cloudSummary!!.dateString}, ${cloudSummary!!.sizeString}",
+                            subline = "FunkyTalk Cloud Backup",
+                            password = vaultPasswordInput,
+                            onPasswordChange = {
+                                vaultPasswordInput = it
+                                errorMessage = null
+                            },
+                            isPasswordVisible = isPasswordVisible,
+                            onTogglePasswordVisibility = { isPasswordVisible = !isPasswordVisible },
+                            isVerifying = isVerifyingPassword,
+                            lockoutSecondsRemaining = lockoutSecondsRemaining,
+                            errorMessage = errorMessage ?: restoreState.error,
+                            onRestoreClick = {
+                                startRestore(BackupProvider.CLOUD_B2, cloudSummary!!.headerJson)
+                            },
+                            onSkipClick = {
+                                ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+                                onSkipRestore()
+                            },
+                            onForgotPasswordClick = { showForgotBackupResetDialog = true }
+                        )
+                    }
                 } else if (cloudProbeError != null) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -928,6 +1067,72 @@ fun RestoreChatBackupScreen(
                 }
             )
         }
+
+        if (showFreshBackupConfirmDialog) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { if (!isStartingFreshBackup) showFreshBackupConfirmDialog = false },
+                containerColor = funkyColors.surface,
+                title = {
+                    Text(
+                        text = "Start a fresh backup?",
+                        fontWeight = FontWeight.Bold,
+                        color = funkyColors.ink
+                    )
+                },
+                text = {
+                    Text(
+                        text = "This replaces your previous cloud backup key so new chats can back up automatically. The old backup will be replaced.",
+                        fontSize = 13.sp,
+                        color = funkyColors.mute,
+                        lineHeight = 18.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            coroutineScope.launch {
+                                isStartingFreshBackup = true
+                                try {
+                                    BackupKeyManager.startFreshBackupKey(context)
+                                    ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+                                    showFreshBackupConfirmDialog = false
+                                    onRestoreSuccess()
+                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                    throw ce
+                                } catch (t: Throwable) {
+                                    showFreshBackupConfirmDialog = false
+                                    cloudProbeError = t.message?.takeIf { it.isNotBlank() }
+                                        ?: "Backup is temporarily unavailable"
+                                } finally {
+                                    isStartingFreshBackup = false
+                                }
+                            }
+                        },
+                        enabled = !isStartingFreshBackup,
+                        colors = ButtonDefaults.buttonColors(containerColor = funkyColors.mango),
+                        modifier = Modifier.testTag("restore_confirm_fresh_backup_button")
+                    ) {
+                        if (isStartingFreshBackup) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = funkyColors.onMango
+                            )
+                        } else {
+                            Text("Start fresh backup", color = funkyColors.onMango, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showFreshBackupConfirmDialog = false },
+                        enabled = !isStartingFreshBackup
+                    ) {
+                        Text("Cancel", color = funkyColors.mute)
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -1105,6 +1310,102 @@ private fun RestorePasswordFormCard(
                     fontSize = 12.sp,
                     color = funkyColors.danger
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZeroPinRestoreCard(
+    headline: String,
+    subline: String,
+    isPreparing: Boolean,
+    errorMessage: String?,
+    onRestoreClick: () -> Unit,
+    onSkipClick: () -> Unit
+) {
+    val funkyColors = LocalFunkyColors.current
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = funkyColors.surface,
+        border = BorderStroke(1.dp, funkyColors.line),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("zero_pin_restore_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = headline,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = funkyColors.ink
+                )
+                Text(
+                    text = subline,
+                    fontSize = 12.sp,
+                    color = funkyColors.mute
+                )
+            }
+
+            HorizontalDivider(color = funkyColors.line)
+
+            Text(
+                text = "Your cloud backup key syncs automatically with your account. No backup password is required.",
+                fontSize = 12.5.sp,
+                color = funkyColors.mute,
+                lineHeight = 17.sp
+            )
+
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    fontSize = 12.sp,
+                    color = funkyColors.danger,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            if (isPreparing) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = funkyColors.mango)
+                    Text("Syncing backup key...", fontSize = 12.sp, color = funkyColors.mute)
+                }
+            }
+
+            Button(
+                onClick = onRestoreClick,
+                enabled = !isPreparing,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = funkyColors.mango,
+                    contentColor = funkyColors.onMango
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("restore_start_button")
+            ) {
+                Text(if (errorMessage.isNullOrBlank()) "Restore" else "Retry", fontWeight = FontWeight.Bold)
+            }
+
+            OutlinedButton(
+                onClick = onSkipClick,
+                enabled = !isPreparing,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, funkyColors.line),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("restore_skip_button")
+            ) {
+                Text("Skip for now", color = funkyColors.mute)
             }
         }
     }

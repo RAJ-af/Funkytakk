@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.AppFlagsRepository
+import com.example.cloudbackup.BackupKeyManager
 import com.example.cloudbackup.CloudBackupEngine
 import com.example.cloudbackup.CloudBackupError
 import com.example.crypto.BackupCrypto
@@ -140,6 +141,8 @@ fun ChatBackupScreen(
     val coroutineScope = rememberCoroutineScope()
     val appFlags by AppFlagsRepository.flags.collectAsState()
     val cloudEnabled = appFlags.cloudBackupEnabled
+    val zeroPinEnabled = appFlags.zeroPinBackupEnabled
+    val isCloudZeroPin = cloudEnabled && zeroPinEnabled
 
     var selectedProvider by remember(cloudEnabled) {
         mutableStateOf(ChatBackupPreferencesManager.resolveActiveProvider(context, cloudEnabled))
@@ -205,6 +208,7 @@ fun ChatBackupScreen(
     var passwordDialogProvider by remember { mutableStateOf<BackupProvider?>(null) }
     var pendingActionAfterPasswordSetup by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showChangePasswordDialogFor by remember { mutableStateOf<BackupProvider?>(null) }
+    var showFreshBackupConfirmDialog by remember { mutableStateOf(false) }
     var showDeleteDriveConfirmDialog by remember { mutableStateOf(false) }
     var restoreOverlayProvider by remember { mutableStateOf<BackupProvider?>(null) }
 
@@ -212,11 +216,29 @@ fun ChatBackupScreen(
         onBackClick()
     }
 
-    // Refresh live B2 quota/status when Cloud Backup flag is active
-    LaunchedEffect(cloudEnabled) {
+    LaunchedEffect(Unit) {
+        AppFlagsRepository.init(context)
+        if (!AppFlagsRepository.flags.value.cloudBackupEnabled ||
+            !AppFlagsRepository.flags.value.zeroPinBackupEnabled
+        ) {
+            runCatching { AppFlagsRepository.refresh(context) }
+        }
+    }
+
+    // Refresh live B2 quota/status when Cloud Backup flag is active, and default auto-backup ON for Zero-PIN
+    LaunchedEffect(cloudEnabled, zeroPinEnabled) {
         if (!cloudEnabled) {
             selectedProvider = BackupProvider.GOOGLE_DRIVE
             return@LaunchedEffect
+        }
+        if (zeroPinEnabled) {
+            ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(context)
+            autoBackupFreq = when (ChatBackupPreferencesManager.getAutoBackupFrequency(context).uppercase()) {
+                "DAILY" -> "Daily"
+                "WEEKLY" -> "Weekly"
+                else -> "Off"
+            }
+            ChatBackupScheduler.updateBackupSchedule(context)
         }
         isRefreshingStatus = true
         try {
@@ -301,12 +323,21 @@ fun ChatBackupScreen(
             } catch (e: CloudBackupError.RateLimited) {
                 Log.w("ChatBackupScreen", "Cloud backup rate limited http=${e.httpCode}")
                 userErrorMessage = mapCloudBackupInitError(e)
+            } catch (e: CloudBackupError.DecryptionFailed) {
+                Log.w("ChatBackupScreen", "Cloud backup key/decryption error")
+                userErrorMessage = mapCloudBackupInitError(e)
+            } catch (e: CloudBackupError.NetworkError) {
+                Log.w("ChatBackupScreen", "Cloud backup network error")
+                userErrorMessage = mapCloudBackupInitError(e)
             } catch (t: Throwable) {
                 val msg = t.message.orEmpty()
                 Log.w("ChatBackupScreen", "Cloud backup failed err=${t.javaClass.simpleName}")
-                if (msg.contains("password", ignoreCase = true) || msg.contains("header", ignoreCase = true) || msg.contains("master key", ignoreCase = true)) {
+                if (!zeroPinEnabled && (msg.contains("password", ignoreCase = true) || msg.contains("header", ignoreCase = true) || msg.contains("master key", ignoreCase = true))) {
                     passwordDialogProvider = BackupProvider.CLOUD_B2
                 } else {
+                    if (zeroPinEnabled) {
+                        userErrorMessage = mapCloudBackupInitError(t)
+                    }
                     ChatBackupPreferencesManager.setCloudBannerState(context, ChatBackupPreferencesManager.BANNER_BACKUP_PAUSED)
                     cloudBannerState = ChatBackupPreferencesManager.BANNER_BACKUP_PAUSED
                 }
@@ -319,6 +350,10 @@ fun ChatBackupScreen(
 
     fun onCloudBackUpNowClicked() {
         if (!cloudEnabled) return
+        if (zeroPinEnabled) {
+            triggerCloudBackupNow()
+            return
+        }
         val hasLocalHeader = CloudBackupEngine.hasMasterKeyAndHeaderReady(context)
         val cachedPw = ChatBackupPreferencesManager.getCachedVaultPassword(context)
         if (hasLocalHeader && hasShownPasswordWarning) {
@@ -749,8 +784,8 @@ fun ChatBackupScreen(
                         }
                     }
 
-                    // One-time password reminder before first backup completes
-                    AnimatedVisibility(visible = !hasShownPasswordWarning) {
+                    // One-time password reminder before first backup completes (legacy PBKDF2 mode only)
+                    AnimatedVisibility(visible = !zeroPinEnabled && !hasShownPasswordWarning) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = funkyColors.soft,
@@ -826,6 +861,14 @@ fun ChatBackupScreen(
                                             fontWeight = FontWeight.Bold,
                                             color = funkyColors.ink
                                         )
+                                        if (isCloudZeroPin) {
+                                            Text(
+                                                text = if (autoBackupFreq != "Off") "Automatic backup: ON" else "Automatic backup: OFF",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (autoBackupFreq != "Off") funkyColors.ok else funkyColors.mute
+                                            )
+                                        }
                                         Text(
                                             text = "Last backup: $cloudLastBackupDisplay",
                                             fontSize = 12.sp,
@@ -848,7 +891,7 @@ fun ChatBackupScreen(
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
                                         Text(
-                                            text = "Active",
+                                            text = if (isCloudZeroPin && autoBackupFreq != "Off") "Auto ON" else "Active",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = funkyColors.ok
@@ -933,23 +976,44 @@ fun ChatBackupScreen(
                                             )
                                         }
 
-                                        OutlinedButton(
-                                            onClick = { showChangePasswordDialogFor = BackupProvider.CLOUD_B2 },
-                                            shape = RoundedCornerShape(14.dp),
-                                            border = BorderStroke(1.dp, funkyColors.line),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("cloud_change_password_button")
-                                        ) {
-                                            Text(
-                                                text = "Change password",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = funkyColors.ink,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                        if (zeroPinEnabled) {
+                                            OutlinedButton(
+                                                onClick = { showFreshBackupConfirmDialog = true },
+                                                shape = RoundedCornerShape(14.dp),
+                                                border = BorderStroke(1.dp, funkyColors.line),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("cloud_fresh_backup_button")
+                                            ) {
+                                                Text(
+                                                    text = "Start a fresh backup",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = funkyColors.ink,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = { showChangePasswordDialogFor = BackupProvider.CLOUD_B2 },
+                                                shape = RoundedCornerShape(14.dp),
+                                                border = BorderStroke(1.dp, funkyColors.line),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("cloud_change_password_button")
+                                            ) {
+                                                Text(
+                                                    text = "Change password",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = funkyColors.ink,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1268,7 +1332,7 @@ fun ChatBackupScreen(
                             ChatBackupPreferencesManager.setAutoBackupFrequency(context, newFreqLabel.uppercase())
                             ChatBackupScheduler.updateBackupSchedule(context)
                             if (enabled && selectedProvider == BackupProvider.CLOUD_B2 && cloudEnabled) {
-                                if (CloudBackupEngine.hasMasterKeyAndHeaderReady(context)) {
+                                if (zeroPinEnabled || CloudBackupEngine.hasMasterKeyAndHeaderReady(context)) {
                                     ChatBackupScheduler.scheduleDebouncedAutoBackup(context)
                                 } else {
                                     val cachedPw = ChatBackupPreferencesManager.getCachedVaultPassword(context)
@@ -2030,6 +2094,77 @@ fun ChatBackupScreen(
             }
         )
     }
+
+    // Dialog: Start a fresh backup (Zero-PIN Cloud Backup)
+    if (showFreshBackupConfirmDialog) {
+        var isReplacingKey by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isReplacingKey) showFreshBackupConfirmDialog = false },
+            containerColor = funkyColors.surface,
+            titleContentColor = funkyColors.ink,
+            textContentColor = funkyColors.ink,
+            title = {
+                Text(
+                    text = "Start a fresh backup?",
+                    fontWeight = FontWeight.Bold,
+                    color = funkyColors.ink
+                )
+            },
+            text = {
+                Text(
+                    text = "This replaces your backup encryption key and starts a new cloud backup from this phone. Old cloud backups will be replaced and can no longer be restored.",
+                    fontSize = 13.sp,
+                    color = funkyColors.mute,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        coroutineScope.launch {
+                            isReplacingKey = true
+                            userErrorMessage = null
+                            try {
+                                BackupKeyManager.startFreshBackupKey(context)
+                                refreshLocalCloudStats()
+                                showFreshBackupConfirmDialog = false
+                                triggerCloudBackupNow()
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                showFreshBackupConfirmDialog = false
+                                userErrorMessage = mapCloudBackupInitError(t)
+                            } finally {
+                                isReplacingKey = false
+                            }
+                        }
+                    },
+                    enabled = !isReplacingKey,
+                    colors = ButtonDefaults.buttonColors(containerColor = funkyColors.mango),
+                    modifier = Modifier.testTag("confirm_fresh_backup_button")
+                ) {
+                    if (isReplacingKey) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = funkyColors.onMango
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text("Start fresh backup", color = funkyColors.onMango, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showFreshBackupConfirmDialog = false },
+                    enabled = !isReplacingKey
+                ) {
+                    Text("Cancel", color = funkyColors.mute)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -2334,16 +2469,23 @@ internal fun mapCloudBackupInitError(t: Throwable): String {
         is CloudBackupError.Unauthenticated -> "Session expired. Please sign in again."
         is CloudBackupError.BackupDisabled -> "Cloud Backup is currently unavailable."
         is CloudBackupError.ServiceUnavailable -> {
-            if (t.code == CloudBackupError.CODE_B2_NOT_CONFIGURED) {
-                "Cloud Backup storage is not configured on the server yet."
-            } else {
-                "Cloud Backup server is temporarily unavailable. Please try again."
+            when {
+                t.code == CloudBackupError.CODE_B2_NOT_CONFIGURED ->
+                    "Cloud Backup storage is not configured on the server yet."
+                t.code == CloudBackupError.CODE_BACKUP_SERVICE_ERROR ->
+                    "Cloud Backup server is temporarily unavailable. Please try again."
+                t.message == "Backup is temporarily unavailable" ->
+                    "Backup is temporarily unavailable"
+                else ->
+                    "Cloud Backup server is temporarily unavailable. Please try again."
             }
         }
         is CloudBackupError.RateLimited -> "Too many requests. Please wait a moment and try again."
         is CloudBackupError.QuotaExceeded,
         is CloudBackupError.StorageFull -> "Your cloud storage is full."
         is CloudBackupError.FileTooLarge -> "Backup file exceeds the maximum allowed size."
+        is CloudBackupError.LegacyBackupUnsupported -> t.message
+        is CloudBackupError.DecryptionFailed -> t.message
         is CloudBackupError.UnsupportedFormat -> "Backup format not supported"
         is CloudBackupError.DownloadFailed -> t.httpCode?.let { "Download failed ($it)" } ?: t.message
         is CloudBackupError.InvalidRequest -> "Invalid backup request (${t.code}). Please try again."

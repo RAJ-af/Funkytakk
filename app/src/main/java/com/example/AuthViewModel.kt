@@ -4228,12 +4228,26 @@ class AuthViewModel : ViewModel() {
                 Log.w("AuthViewModel", "FCM token delete failed", e)
             }
 
-            // 2. Conditional Per-UID Local Data & Key Wipe
+            // 2. Always delete Zero-PIN Cloud Backup Block Store & local backup key on account deletion (never on logout)
+            val deletionUids = listOfNotNull(
+                targetUid?.takeIf { it.isNotBlank() },
+                SupabaseSessionManager.getUserId(context)?.takeIf { it.isNotBlank() },
+                ActiveUserManager.getActiveUid(context)?.takeIf { it.isNotBlank() }
+            ).distinct()
+            for (uidToDelete in deletionUids) {
+                try {
+                    com.example.cloudbackup.BackupKeyManager.deleteForAccountDeletion(context, uidToDelete)
+                } catch (e: Exception) {
+                    Log.w("AuthViewModel", "BackupKeyManager deletion cleanup error for $uidToDelete", e)
+                }
+            }
+
+            // 3. Conditional Per-UID Local Data & Key Wipe
             if (shouldErase && !targetUid.isNullOrBlank()) {
                 wipeAllLocalDataForUid(context, targetUid)
             }
 
-            // 3. Complete logout isolation (Note: DeviceInfoProvider uses 'device_identity_prefs' so deviceId is untouched!)
+            // 4. Complete logout isolation (Note: DeviceInfoProvider uses 'device_identity_prefs' so deviceId is untouched!)
             com.example.service.PushNotificationManager.launchApplicationLogoutCleanup(
                 context = context.applicationContext,
                 effectiveUid = targetUid.orEmpty(),

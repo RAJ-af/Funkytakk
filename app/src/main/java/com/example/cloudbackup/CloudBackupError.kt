@@ -59,6 +59,15 @@ sealed class CloudBackupError(
         message: String = "Backup format not supported"
     ) : CloudBackupError(CODE_UNSUPPORTED_FORMAT, null, message)
 
+    class LegacyBackupUnsupported(
+        message: String = "This old test backup can't be restored"
+    ) : CloudBackupError(CODE_LEGACY_BACKUP_UNSUPPORTED, null, message)
+
+    class DecryptionFailed(
+        cause: Throwable? = null,
+        message: String = "Could not decrypt backup. Your backup key does not match or the backup is corrupted."
+    ) : CloudBackupError(CODE_DECRYPTION_FAILED, null, message, cause)
+
     class NetworkError(
         cause: Throwable? = null,
         message: String = "Network error while communicating with backup storage."
@@ -81,6 +90,8 @@ sealed class CloudBackupError(
         const val CODE_BACKUP_SERVICE_ERROR = "backup_service_error"
         const val CODE_DOWNLOAD_FAILED = "download_failed"
         const val CODE_UNSUPPORTED_FORMAT = "unsupported_format"
+        const val CODE_LEGACY_BACKUP_UNSUPPORTED = "legacy_backup_unsupported"
+        const val CODE_DECRYPTION_FAILED = "decryption_failed"
         const val CODE_NETWORK_ERROR = "network_error"
         const val CODE_UNKNOWN = "unknown"
     }

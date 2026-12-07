@@ -232,7 +232,9 @@ object StartupPrefsStore {
         if (!localChatsEmpty) return@withContext false
 
         com.example.AppFlagsRepository.init(appCtx)
-        if (!com.example.AppFlagsRepository.flags.value.cloudBackupEnabled) {
+        if (!com.example.AppFlagsRepository.flags.value.cloudBackupEnabled ||
+            !com.example.AppFlagsRepository.flags.value.zeroPinBackupEnabled
+        ) {
             kotlinx.coroutines.withTimeoutOrNull(3500L) {
                 com.example.AppFlagsRepository.refresh(appCtx)
             }

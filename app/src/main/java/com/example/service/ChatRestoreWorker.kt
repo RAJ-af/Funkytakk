@@ -16,6 +16,7 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.example.AppFlagsRepository
 import com.example.R
 import com.example.cloudbackup.CloudBackupEngine
 import com.example.crypto.DriveBackupEngine
@@ -114,19 +115,29 @@ class ChatRestoreWorker(
     override suspend fun doWork(): Result {
         Log.d(TAG, "Starting ChatRestoreWorker...")
 
+        val sourceProvider = BackupProvider.fromId(inputData.getString(KEY_SOURCE_PROVIDER))
+            ?: BackupProvider.GOOGLE_DRIVE
+
+        AppFlagsRepository.init(appContext)
+        if (!AppFlagsRepository.flags.value.cloudBackupEnabled ||
+            !AppFlagsRepository.flags.value.zeroPinBackupEnabled
+        ) {
+            runCatching { AppFlagsRepository.refresh(appContext) }
+        }
+        val zeroPinCloudRestore = sourceProvider == BackupProvider.CLOUD_B2 &&
+            AppFlagsRepository.flags.value.cloudBackupEnabled &&
+            AppFlagsRepository.flags.value.zeroPinBackupEnabled
+
         val vaultPassword = inputData.getString(KEY_VAULT_PASSWORD)
             ?: ChatBackupPreferencesManager.getCachedVaultPassword(appContext)
 
-        if (vaultPassword.isNullOrBlank()) {
+        if (!zeroPinCloudRestore && vaultPassword.isNullOrBlank()) {
             Log.e(TAG, "No vault password provided for restore")
             RestoreProgressTracker.fail("Vault password is required to decrypt backup.")
             return Result.failure(workDataOf(KEY_ERROR to "Missing vault password"))
         }
 
         return try {
-            val sourceProvider = BackupProvider.fromId(inputData.getString(KEY_SOURCE_PROVIDER))
-                ?: BackupProvider.GOOGLE_DRIVE
-
             // Start as Foreground Service type dataSync
             setForeground(createForegroundInfo(0))
             RestoreProgressTracker.update(
@@ -154,12 +165,12 @@ class ChatRestoreWorker(
             val success = when (sourceProvider) {
                 BackupProvider.CLOUD_B2 -> CloudBackupEngine.performRestore(
                     context = appContext,
-                    vaultPassword = vaultPassword,
+                    vaultPassword = vaultPassword.orEmpty(),
                     onProgress = onProgressUpdate
                 )
                 BackupProvider.GOOGLE_DRIVE -> DriveBackupEngine.performRestore(
                     context = appContext,
-                    vaultPassword = vaultPassword,
+                    vaultPassword = vaultPassword.orEmpty(),
                     onProgress = onProgressUpdate
                 )
             }

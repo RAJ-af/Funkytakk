@@ -112,7 +112,9 @@ object ChatBackupScheduler {
         val canRunAuto = when (activeProvider) {
             BackupProvider.CLOUD_B2 -> {
                 if (!cloudEnabled) false
-                else {
+                else if (AppFlagsRepository.flags.value.zeroPinBackupEnabled) {
+                    VaultSecurityManager.getVaultKeyForBackgroundBackup(appCtx) != null
+                } else {
                     val hasVaultKey = VaultSecurityManager.getVaultKeyForBackgroundBackup(appCtx) != null
                     val hasMasterOrPw = BackupCrypto.loadMasterKeyFromKeystore(appCtx) != null ||
                         !ChatBackupPreferencesManager.getCachedVaultPassword(appCtx).isNullOrBlank()

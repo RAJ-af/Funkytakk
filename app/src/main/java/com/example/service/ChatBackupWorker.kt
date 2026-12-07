@@ -42,7 +42,9 @@ class ChatBackupWorker(
         }
 
         AppFlagsRepository.init(appContext)
-        if (!AppFlagsRepository.flags.value.cloudBackupEnabled) {
+        if (!AppFlagsRepository.flags.value.cloudBackupEnabled ||
+            !AppFlagsRepository.flags.value.zeroPinBackupEnabled
+        ) {
             AppFlagsRepository.refresh(appContext)
         }
         val cloudEnabled = AppFlagsRepository.flags.value.cloudBackupEnabled
