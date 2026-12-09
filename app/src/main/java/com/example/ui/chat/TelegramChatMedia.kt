@@ -111,6 +111,7 @@ data class ChatPhotoNode(
     val isAutoDownloadPaused: Boolean = false,
     val downloadState: String? = null,
     val failReason: String? = null,
+    val thumbnailBase64: String? = null,
     val timeText: String,
     val isOutgoing: Boolean
 )
@@ -124,7 +125,8 @@ fun parseDmPhotoNode(
     timestamp: Long,
     isOutgoing: Boolean,
     downloadState: String? = null,
-    failReason: String? = null
+    failReason: String? = null,
+    thumbnailBase64: String? = null
 ): ChatPhotoNode {
     val stripped = rawText.removePrefix("[img]").removePrefix("[imgs]")
     val source = stripped.substringBefore("|").trim()
@@ -143,6 +145,7 @@ fun parseDmPhotoNode(
         isAutoDownloadPaused = !hasLocalSource && resolvedState == com.example.db.DmMediaDownloadState.PENDING,
         downloadState = resolvedState,
         failReason = failReason,
+        thumbnailBase64 = thumbnailBase64,
         timeText = formatChatTime(timestamp),
         isOutgoing = isOutgoing
     )
@@ -1228,6 +1231,11 @@ private fun TelegramChatPhotoTile(
     val isPendingTap = isMissing && (effectiveState == com.example.db.DmMediaDownloadState.PENDING || photo.isAutoDownloadPaused)
     val isInProgress = isMissing && !isExpired && !isFailed && !isPendingTap
 
+    val decodedThumbBytes = remember(isMissing, photo.thumbnailBase64) {
+        if (!isMissing || photo.thumbnailBase64.isNullOrBlank()) null
+        else runCatching { android.util.Base64.decode(photo.thumbnailBase64, android.util.Base64.DEFAULT) }.getOrNull()
+    }
+
     Box(
         modifier = modifier
             .background(c.hairline.copy(alpha = 0.45f))
@@ -1242,12 +1250,20 @@ private fun TelegramChatPhotoTile(
                 onLongClick = onLongPress
             )
     ) {
+        if (decodedThumbBytes != null) {
+            AsyncImage(
+                model = decodedThumbBytes,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
         when {
             isExpired -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF1E293B).copy(alpha = 0.92f))
+                        .background(Color(0xFF1E293B).copy(alpha = 0.82f))
                         .padding(12.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1264,12 +1280,13 @@ private fun TelegramChatPhotoTile(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF1E293B).copy(alpha = 0.90f)),
+                        .background(Color(0xFF1E293B).copy(alpha = 0.78f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp)
                     ) {
                         Surface(
                             shape = CircleShape,
@@ -1280,10 +1297,12 @@ private fun TelegramChatPhotoTile(
                             }
                         }
                         Text(
-                            text = "Failed. Tap to retry",
+                            text = photo.failReason?.takeIf { it.isNotBlank() } ?: "Failed. Tap to retry",
                             color = Color.White,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

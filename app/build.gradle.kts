@@ -194,6 +194,7 @@ dependencies {
   implementation(libs.converter.moshi)
   implementation(libs.agora.voice)
   implementation(libs.daily.client)
+  implementation(libs.ably.android)
   // implementation(libs.firebase.ai)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)

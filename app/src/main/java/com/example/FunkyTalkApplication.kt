@@ -76,6 +76,8 @@ class FunkyTalkApplication : Application(), ImageLoaderFactory {
         PushNotificationManager.initialize(this)
         PresenceManager.initialize(this)
         com.example.crypto.ChatLockManager.attachLifecycleObserver(this)
+        com.example.realtime.AblyManager.registerIncomingHandler(com.example.repository.EncryptedChatRepository)
+        com.example.realtime.AblyManager.init(this)
     }
 
     override fun newImageLoader(): ImageLoader {

@@ -111,6 +111,8 @@ object BlockRepository {
                 _blockedUserIds.value = updatedIds
                 ChatPreferencesManager.blockUser(appCtx, targetUserId)
                 refreshBlockedUsers(appCtx)
+                com.example.realtime.AblyManager.clearTypingForPeer(targetUserId)
+                com.example.realtime.AblyManager.refreshAuthorization("block_user")
                 Result.success(Unit)
             } else {
                 val errBody = try {
@@ -150,6 +152,7 @@ object BlockRepository {
                 _blockedUsers.value = _blockedUsers.value.filterNot { it.user_id == targetUserId }
                 ChatPreferencesManager.unblockUser(appCtx, targetUserId)
                 refreshBlockedUsers(appCtx)
+                com.example.realtime.AblyManager.refreshAuthorization("unblock_user")
                 Result.success(Unit)
             } else {
                 Result.failure(Exception("Could not unblock user. Please try again."))

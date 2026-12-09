@@ -3018,6 +3018,7 @@ class AuthViewModel : ViewModel() {
             com.example.gifting.GiftManager.resetForLogout()
             com.example.ModerationManager.resetForLogout()
             com.example.realtime.VoiceRoomRealtimeManager.resetForLogout()
+            com.example.realtime.AblyManager.resetForLogout()
         }
     }
 

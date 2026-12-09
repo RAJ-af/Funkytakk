@@ -22,6 +22,7 @@ import com.example.cloudbackup.CloudBackupEngine
 import com.example.crypto.DriveBackupEngine
 import com.example.util.BackupProvider
 import com.example.util.ChatBackupPreferencesManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,6 +81,7 @@ class ChatRestoreWorker(
 
     companion object {
         private const val TAG = "ChatRestoreWorker"
+        private const val RESTORE_TAG = "FT_RESTORE"
         const val UNIQUE_WORK_NAME = "funkytalk_chat_restore_work"
         const val KEY_VAULT_PASSWORD = "vault_password"
         const val KEY_SOURCE_PROVIDER = "source_provider"
@@ -95,6 +97,7 @@ class ChatRestoreWorker(
             vaultPassword: String,
             provider: BackupProvider = BackupProvider.CLOUD_B2
         ) {
+            Log.i(RESTORE_TAG, "enqueueRestore provider=${provider.id} hasPassword=${vaultPassword.isNotBlank()}")
             val workData = workDataOf(
                 KEY_VAULT_PASSWORD to vaultPassword,
                 KEY_SOURCE_PROVIDER to provider.id
@@ -113,16 +116,16 @@ class ChatRestoreWorker(
     }
 
     override suspend fun doWork(): Result {
-        Log.d(TAG, "Starting ChatRestoreWorker...")
-
         val sourceProvider = BackupProvider.fromId(inputData.getString(KEY_SOURCE_PROVIDER))
             ?: BackupProvider.GOOGLE_DRIVE
+        Log.i(RESTORE_TAG, "ChatRestoreWorker doWork start provider=${sourceProvider.id} attempt=$runAttemptCount")
 
         AppFlagsRepository.init(appContext)
         if (!AppFlagsRepository.flags.value.cloudBackupEnabled ||
             !AppFlagsRepository.flags.value.zeroPinBackupEnabled
         ) {
             runCatching { AppFlagsRepository.refresh(appContext) }
+                .onFailure { Log.w(RESTORE_TAG, "worker flags refresh skipped: ${it.javaClass.simpleName}: ${it.message}") }
         }
         val zeroPinCloudRestore = sourceProvider == BackupProvider.CLOUD_B2 &&
             AppFlagsRepository.flags.value.cloudBackupEnabled &&
@@ -132,16 +135,22 @@ class ChatRestoreWorker(
             ?: ChatBackupPreferencesManager.getCachedVaultPassword(appContext)
 
         if (!zeroPinCloudRestore && vaultPassword.isNullOrBlank()) {
-            Log.e(TAG, "No vault password provided for restore")
+            Log.e(RESTORE_TAG, "worker abort: missing vault password for non-zero-pin restore")
             RestoreProgressTracker.fail("Vault password is required to decrypt backup.")
             return Result.failure(workDataOf(KEY_ERROR to "Missing vault password"))
         }
 
         return try {
-            // Start as Foreground Service type dataSync
-            setForeground(createForegroundInfo(0))
+            try {
+                setForeground(createForegroundInfo(0))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w(RESTORE_TAG, "setForeground skipped (continuing restore): ${t.javaClass.simpleName}: ${t.message}")
+            }
+
             RestoreProgressTracker.update(
-                0,
+                2,
                 if (sourceProvider == BackupProvider.CLOUD_B2) "Connecting to Cloud Backup..." else "Connecting to Google Drive..."
             )
 
@@ -176,15 +185,21 @@ class ChatRestoreWorker(
             }
 
             if (success) {
+                Log.i(RESTORE_TAG, "ChatRestoreWorker doWork success")
                 RestoreProgressTracker.complete()
                 Result.success()
             } else {
+                Log.w(RESTORE_TAG, "ChatRestoreWorker doWork returned false")
                 RestoreProgressTracker.fail("Restore cancelled or incomplete.")
                 Result.failure(workDataOf(KEY_ERROR to "Restore incomplete"))
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "ChatRestoreWorker failed", e)
-            val errorMsg = e.message ?: "Unknown restore error"
+        } catch (ce: CancellationException) {
+            Log.w(RESTORE_TAG, "ChatRestoreWorker cancelled: ${ce.message}")
+            RestoreProgressTracker.fail("Restore was interrupted. Please tap Retry.")
+            throw ce
+        } catch (t: Throwable) {
+            val errorMsg = t.message?.takeIf { it.isNotBlank() } ?: "${t.javaClass.simpleName}: Restore failed"
+            Log.e(RESTORE_TAG, "ChatRestoreWorker failed: ${t.javaClass.simpleName}: $errorMsg", t)
             RestoreProgressTracker.fail(errorMsg)
             Result.failure(workDataOf(KEY_ERROR to errorMsg))
         }

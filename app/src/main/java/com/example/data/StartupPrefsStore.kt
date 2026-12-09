@@ -225,7 +225,8 @@ object StartupPrefsStore {
                 val db = com.example.db.EncryptedChatDatabase.getInstance(appCtx, activeKey)
                 db.conversationDao().getAllConversationsList().isEmpty() &&
                     db.groupConversationDao().getAllJoinedGroupsList().isEmpty()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.e("FT_RESTORE", "shouldShowBackupRestore local DB check failed: ${e.javaClass.simpleName}: ${e.message}")
                 false
             }
         }
@@ -250,10 +251,11 @@ object StartupPrefsStore {
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    android.util.Log.w("StartupPrefsStore", "Auto-restore list-backups check failed: ${e.javaClass.simpleName}")
+                    android.util.Log.e("FT_RESTORE", "shouldShowBackupRestore list-backups failed: ${e.javaClass.simpleName}: ${e.message}")
                     false
                 }
             } ?: false
+            android.util.Log.i("FT_RESTORE", "shouldShowBackupRestore hasCloudManifest=$hasCloudManifest")
             if (hasCloudManifest) return@withContext true
         }
 

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.ActiveUserManager
 import com.example.AppFlagsRepository
+import com.example.SupabaseSessionManager
 import com.example.crypto.BackupCrypto
 import com.example.crypto.BackupHeader
 import com.example.crypto.VaultSecurityManager
@@ -239,17 +240,22 @@ object CloudManifestEnvelope {
             throw CloudBackupError.UnsupportedFormat()
         }
         val headerObj = obj.optJSONObject("header")
-        val keyScheme = obj.optString("key_scheme", "").takeIf { it.isNotBlank() && it != "null" }
+        val keyScheme = obj.optString("key_scheme", "").trim().takeIf { it.isNotBlank() && it != "null" }
         if (headerObj == null && keyScheme == null) {
+            Log.e("FT_RESTORE", "manifest envelope missing both header and key_scheme")
             throw CloudBackupError.UnsupportedFormat()
         }
-        val uid = obj.optString("uid", "").takeIf { it.isNotBlank() && it != "null" }
-            ?: headerObj?.optString("uid", "")?.takeIf { it.isNotBlank() && it != "null" }
-        val encB64 = obj.optString("manifest_enc", "").takeIf { it.isNotBlank() }
-            ?: throw CloudBackupError.UnsupportedFormat()
+        val uid = obj.optString("uid", "").trim().takeIf { it.isNotBlank() && it != "null" }
+            ?: headerObj?.optString("uid", "")?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+        val encB64 = obj.optString("manifest_enc", "").trim().takeIf { it.isNotBlank() }
+            ?: run {
+                Log.e("FT_RESTORE", "manifest envelope missing manifest_enc")
+                throw CloudBackupError.UnsupportedFormat()
+            }
         val encBytes = try {
             java.util.Base64.getDecoder().decode(encB64)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("FT_RESTORE", "manifest_enc Base64 decode failed: ${e.javaClass.simpleName}: ${e.message}")
             throw CloudBackupError.UnsupportedFormat()
         }
         return UnpackedEnvelope(
@@ -289,6 +295,7 @@ private data class LocalMediaCandidate(
 
 object CloudBackupEngine {
     private const val TAG = "CloudBackupEngine"
+    private const val RESTORE_TAG = "FT_RESTORE"
     private const val CHUNK_MAX_MESSAGES = 1000
     private const val MAX_MEDIA_FILE_BYTES = 100L * 1024L * 1024L
     private const val MANIFEST_AAD = "manifest.enc"
@@ -304,8 +311,9 @@ object CloudBackupEngine {
         val firebaseUid = runCatching {
             FirebaseAuth.getInstance().currentUser?.uid?.takeIf { it.isNotBlank() }
         }.getOrNull()
+        val supaUid = SupabaseSessionManager.getUserId(context)?.takeIf { it.isNotBlank() }
         val activeUid = ActiveUserManager.getActiveUid(context)?.takeIf { it.isNotBlank() }
-        return listOfNotNull(firebaseUid, activeUid).distinct()
+        return listOfNotNull(supaUid, firebaseUid, activeUid).distinct()
     }
 
     fun hasMasterKeyAndHeaderReady(context: Context): Boolean {
@@ -414,7 +422,7 @@ object CloudBackupEngine {
                 it.objectKey.endsWith("/manifest.enc") || it.objectKey == "manifest.enc"
             } ?: return@withContext CloudBackupProbeResult.NotFound
 
-            Log.i(TAG, "probe step=download_manifest listedSize=${manifestObj.size}")
+            Log.i(RESTORE_TAG, "probe download_manifest listedBytes=${manifestObj.size}")
             val tempManifest = File(context.cacheDir, "cloud_probe_manifest_${UUID.randomUUID()}.enc")
             val (headerJson, uid, keyScheme) = try {
                 CloudBackupApi.downloadEncrypted(
@@ -424,10 +432,14 @@ object CloudBackupEngine {
                     expectedSizeBytes = manifestObj.size.takeIf { it > 0L }
                 )
                 val rawBytes = tempManifest.readBytes()
-                Log.i(TAG, "probe step=unpack_manifest downloadedBytes=${rawBytes.size} listedSize=${manifestObj.size}")
                 val env = CloudManifestEnvelope.unpack(rawBytes)
+                Log.i(
+                    RESTORE_TAG,
+                    "probe unpack_manifest bytes=${rawBytes.size} format=${env.format} keyScheme=${env.keyScheme ?: "none"} hasHeader=${env.headerJson != null}"
+                )
                 if (zeroPinEnabled) {
                     if (env.keyScheme != KEY_SCHEME_BACKUP_KEY_V1) {
+                        Log.w(RESTORE_TAG, "probe rejecting manifest keyScheme=${env.keyScheme ?: "none"}")
                         throw CloudBackupError.LegacyBackupUnsupported()
                     }
                     Triple(env.headerJson, env.uid, env.keyScheme)
@@ -476,25 +488,26 @@ object CloudBackupEngine {
                 )
             )
         } catch (e: CloudBackupError.LegacyBackupUnsupported) {
-            Log.w(TAG, "probe step=legacy_backup_unsupported")
+            Log.w(RESTORE_TAG, "probe failed: legacy_backup_unsupported: ${e.message}")
             CloudBackupProbeResult.LegacyUnsupported(e.message)
         } catch (e: CloudBackupError.BackupDisabled) {
+            Log.w(RESTORE_TAG, "probe failed: backup_disabled")
             CloudBackupProbeResult.NotFound
         } catch (e: CloudBackupError.UnsupportedFormat) {
-            Log.w(TAG, "probe step=parse_error err=${e.javaClass.simpleName} msg=${e.message}")
+            Log.e(RESTORE_TAG, "probe failed: ${e.javaClass.simpleName}: ${e.message}")
             CloudBackupProbeResult.Error("Backup format not supported")
         } catch (e: CloudBackupError.DownloadFailed) {
-            Log.w(TAG, "probe step=download_failed http=${e.httpCode} code=${e.code}")
+            Log.e(RESTORE_TAG, "probe failed: DownloadFailed http=${e.httpCode} b2=${e.b2Code}: ${e.message}")
             CloudBackupProbeResult.Error("Download failed (${e.httpCode ?: "?"})")
         } catch (e: CloudBackupError.NetworkError) {
-            Log.w(TAG, "probe step=network_error err=${e.javaClass.simpleName} msg=${e.message}")
+            Log.e(RESTORE_TAG, "probe failed: ${e.javaClass.simpleName}: ${e.message}")
             CloudBackupProbeResult.Error("Download failed (network)")
         } catch (e: CloudBackupError) {
-            Log.w(TAG, "probe step=cloud_error http=${e.httpCode} code=${e.code}")
+            Log.e(RESTORE_TAG, "probe failed: ${e.javaClass.simpleName} http=${e.httpCode} code=${e.code}: ${e.message}")
             CloudBackupProbeResult.Error(e.httpCode?.let { "Download failed ($it)" } ?: e.message)
         } catch (e: Exception) {
-            Log.w(TAG, "probe step=unexpected err=${e.javaClass.simpleName} msg=${e.message}")
-            CloudBackupProbeResult.Error("Download failed")
+            Log.e(RESTORE_TAG, "probe unexpected failure: ${e.javaClass.simpleName}: ${e.message}", e)
+            CloudBackupProbeResult.Error("Download failed: ${e.javaClass.simpleName}")
         }
     }
 
@@ -973,24 +986,62 @@ object CloudBackupEngine {
         onProgress: ((percent: Int, text: String) -> Unit)? = null
     ): Boolean = withContext(Dispatchers.IO) {
         AppFlagsRepository.init(context)
+        if (!AppFlagsRepository.flags.value.cloudBackupEnabled ||
+            !AppFlagsRepository.flags.value.zeroPinBackupEnabled
+        ) {
+            runCatching { AppFlagsRepository.refresh(context) }
+                .onFailure { Log.w(RESTORE_TAG, "flags refresh skipped: ${it.javaClass.simpleName}: ${it.message}") }
+        }
         val zeroPinEnabled = AppFlagsRepository.flags.value.zeroPinBackupEnabled
         val candidateUids = resolveCandidateUids(context)
-        onProgress?.invoke(5, "Connecting to Cloud Backup...")
-        Log.i(TAG, "restore step=list_backups zeroPin=$zeroPinEnabled candidateUidCount=${candidateUids.size}")
+        Log.i(
+            RESTORE_TAG,
+            "performRestore start zeroPin=$zeroPinEnabled hasPassword=${vaultPassword.isNotBlank()} candidateUidCount=${candidateUids.size}"
+        )
 
+        // Step 1 (Suspect 5): Obtain/verify zero-PIN backup_key BEFORE downloading/decrypting the manifest
+        var preResolvedMasterKey: ByteArray? = null
+        var preResolvedVaultKey: ByteArray? = null
+        if (zeroPinEnabled || vaultPassword.isBlank()) {
+            onProgress?.invoke(4, "Syncing backup key...")
+            val userId = BackupKeyManager.resolveUserId(context)
+            preResolvedMasterKey = try {
+                BackupKeyManager.ensureKey(context, userId)
+            } catch (t: Throwable) {
+                Log.e(RESTORE_TAG, "pre-manifest ensureKey failed: ${t.javaClass.simpleName}: ${t.message}", t)
+                throw t
+            }
+            preResolvedVaultKey = VaultSecurityManager.getVaultKeyForBackgroundBackup(context)
+                ?: VaultSecurityManager.getOrCreateRestoreDbKeyIfUnconfigured(context)
+                ?: run {
+                    Log.e(RESTORE_TAG, "local DB vault key unavailable before manifest download")
+                    throw IllegalStateException("Please open Chats to unlock your local chat vault before restoring.")
+                }
+            Log.i(
+                RESTORE_TAG,
+                "pre-manifest key ready check=${BackupKeyManager.keyCheckPrefix(BackupKeyManager.computeKeyCheck(preResolvedMasterKey))}"
+            )
+        }
+
+        onProgress?.invoke(8, "Connecting to Cloud Backup...")
         val listing = try {
             CloudBackupApi.listBackups(context)
         } catch (e: CloudBackupError.NetworkError) {
+            Log.e(RESTORE_TAG, "listBackups network error: ${e.message}", e)
             throw IllegalStateException("Download failed (network)", e)
         } catch (e: CloudBackupError) {
+            Log.e(RESTORE_TAG, "listBackups error http=${e.httpCode} code=${e.code}: ${e.message}", e)
             throw IllegalStateException(e.httpCode?.let { "Download failed ($it)" } ?: e.message, e)
         }
 
         val manifestObj = listing.objects.firstOrNull {
             it.objectKey.endsWith("/manifest.enc") || it.objectKey == "manifest.enc"
-        } ?: throw IllegalStateException("No backup manifest found in Cloud Backup.")
+        } ?: run {
+            Log.e(RESTORE_TAG, "listBackups returned 0 manifest objects (total=${listing.objects.size})")
+            throw IllegalStateException("No backup manifest found in Cloud Backup.")
+        }
 
-        Log.i(TAG, "restore step=download_manifest listedSize=${manifestObj.size}")
+        Log.i(RESTORE_TAG, "manifest download start listedBytes=${manifestObj.size}")
         val tempManifest = File(context.cacheDir, "cloud_restore_manifest_${UUID.randomUUID()}.enc")
         val envelope = try {
             CloudBackupApi.downloadEncrypted(
@@ -1000,50 +1051,64 @@ object CloudBackupEngine {
                 expectedSizeBytes = manifestObj.size.takeIf { it > 0L }
             )
             val rawBytes = tempManifest.readBytes()
-            Log.i(TAG, "restore step=unpack_manifest downloadedBytes=${rawBytes.size} listedSize=${manifestObj.size}")
-            CloudManifestEnvelope.unpack(rawBytes)
+            val unpacked = CloudManifestEnvelope.unpack(rawBytes)
+            Log.i(
+                RESTORE_TAG,
+                "manifest unpacked bytes=${rawBytes.size} format=${unpacked.format} keyScheme=${unpacked.keyScheme ?: "none"} payloadBytes=${unpacked.encryptedManifestBytes.size} hasHeader=${unpacked.headerJson != null}"
+            )
+            unpacked
         } catch (e: CloudBackupError.DownloadFailed) {
-            Log.w(TAG, "restore step=download_manifest_failed http=${e.httpCode} b2Code=${e.b2Code}")
+            Log.e(RESTORE_TAG, "manifest download failed http=${e.httpCode} b2Code=${e.b2Code}: ${e.message}", e)
             throw IllegalStateException("Download failed (${e.httpCode ?: "?"})", e)
         } catch (e: CloudBackupError.NetworkError) {
-            Log.w(TAG, "restore step=download_manifest_network err=${e.javaClass.simpleName}")
+            Log.e(RESTORE_TAG, "manifest download network error: ${e.javaClass.simpleName}: ${e.message}", e)
             throw IllegalStateException("Download failed (network)", e)
         } catch (e: CloudBackupError.UnsupportedFormat) {
-            Log.w(TAG, "restore step=unpack_manifest_unsupported")
+            Log.e(RESTORE_TAG, "manifest unpack unsupported format: ${e.message}", e)
             throw IllegalStateException("Backup format not supported", e)
         } finally {
             tempManifest.delete()
         }
 
+        val useBackupKeyScheme = zeroPinEnabled ||
+            (envelope.keyScheme == KEY_SCHEME_BACKUP_KEY_V1 && envelope.headerJson == null)
         val masterKey: ByteArray
         val activeVaultKey: ByteArray
-        if (zeroPinEnabled) {
+        if (useBackupKeyScheme) {
             if (envelope.keyScheme != KEY_SCHEME_BACKUP_KEY_V1) {
+                Log.e(RESTORE_TAG, "manifest key_scheme mismatch expected=$KEY_SCHEME_BACKUP_KEY_V1 actual=${envelope.keyScheme ?: "none"}")
                 throw CloudBackupError.LegacyBackupUnsupported("This old test backup can't be restored")
             }
             if (!envelope.uid.isNullOrBlank() && candidateUids.isNotEmpty() && envelope.uid !in candidateUids) {
+                Log.e(RESTORE_TAG, "manifest uid mismatch envelopeUidLen=${envelope.uid.length} candidates=${candidateUids.size}")
                 throw IllegalArgumentException("This backup belongs to another FunkyTalk account")
             }
-            onProgress?.invoke(12, "Syncing backup key...")
-            val userId = BackupKeyManager.resolveUserId(context)
-            masterKey = BackupKeyManager.ensureKey(context, userId)
-            activeVaultKey = VaultSecurityManager.getVaultKeyForBackgroundBackup(context)
-                ?: VaultSecurityManager.getOrCreateRestoreDbKeyIfUnconfigured(context)
-                ?: throw IllegalStateException("Please open Chats to unlock your local chat vault before restoring.")
+            masterKey = preResolvedMasterKey ?: run {
+                val userId = BackupKeyManager.resolveUserId(context)
+                BackupKeyManager.ensureKey(context, userId)
+            }
+            activeVaultKey = preResolvedVaultKey ?: (
+                VaultSecurityManager.getVaultKeyForBackgroundBackup(context)
+                    ?: VaultSecurityManager.getOrCreateRestoreDbKeyIfUnconfigured(context)
+                    ?: throw IllegalStateException("Please open Chats to unlock your local chat vault before restoring.")
+                )
         } else {
-            val headerRaw = envelope.headerJson ?: throw CloudBackupError.UnsupportedFormat()
-            Log.i(TAG, "restore step=unwrap_master_key")
+            val headerRaw = envelope.headerJson ?: run {
+                Log.e(RESTORE_TAG, "legacy PBKDF2 branch missing headerJson")
+                throw CloudBackupError.UnsupportedFormat()
+            }
+            Log.i(RESTORE_TAG, "legacy PBKDF2 unwrap_master_key start")
             masterKey = try {
                 BackupCrypto.unwrapMasterKeyForAnyUid(headerRaw, vaultPassword, candidateUids)
             } catch (e: IllegalArgumentException) {
-                Log.w(TAG, "restore step=unwrap_failed err=${e.javaClass.simpleName} msg=${e.message}")
+                Log.e(RESTORE_TAG, "unwrapMasterKey failed: ${e.javaClass.simpleName}: ${e.message}")
                 if (e.message?.contains("another FunkyTalk account", ignoreCase = true) == true) throw e
                 throw IllegalArgumentException("Wrong password or damaged backup")
             } catch (e: javax.crypto.AEADBadTagException) {
-                Log.w(TAG, "restore step=unwrap_bad_tag")
+                Log.e(RESTORE_TAG, "unwrapMasterKey bad tag: ${e.message}")
                 throw IllegalArgumentException("Wrong password or damaged backup")
             } catch (e: Exception) {
-                Log.w(TAG, "restore step=unwrap_error err=${e.javaClass.simpleName} msg=${e.message}")
+                Log.e(RESTORE_TAG, "unwrapMasterKey error: ${e.javaClass.simpleName}: ${e.message}", e)
                 if (e.message?.contains("another FunkyTalk account", ignoreCase = true) == true) throw e
                 throw IllegalArgumentException("Wrong password or damaged backup")
             }
@@ -1059,44 +1124,62 @@ object CloudBackupEngine {
         }
 
         onProgress?.invoke(18, "Decrypting backup index...")
-        Log.i(TAG, "restore step=decrypt_manifest payloadBytes=${envelope.encryptedManifestBytes.size}")
+        Log.i(
+            RESTORE_TAG,
+            "decrypt_manifest start aad=$MANIFEST_AAD encBytes=${envelope.encryptedManifestBytes.size} keyCheck=${BackupKeyManager.keyCheckPrefix(runCatching { BackupKeyManager.computeKeyCheck(masterKey) }.getOrNull())}"
+        )
         val decryptedManifestBytes = try {
             BackupCrypto.decryptChunk(envelope.encryptedManifestBytes, MANIFEST_AAD, masterKey)
         } catch (e: javax.crypto.AEADBadTagException) {
-            Log.w(TAG, "restore step=decrypt_manifest_bad_tag")
-            if (zeroPinEnabled) {
+            Log.e(RESTORE_TAG, "decrypt_manifest failed: AEADBadTagException: ${e.message}")
+            if (useBackupKeyScheme) {
                 throw CloudBackupError.DecryptionFailed(e, "Could not decrypt backup. Your backup key does not match or the backup is corrupted.")
             } else {
                 throw IllegalArgumentException("Wrong password or damaged backup")
             }
         } catch (e: Exception) {
-            Log.w(TAG, "restore step=decrypt_manifest_failed err=${e.javaClass.simpleName}")
-            if (zeroPinEnabled) {
+            Log.e(RESTORE_TAG, "decrypt_manifest failed: ${e.javaClass.simpleName}: ${e.message}", e)
+            if (useBackupKeyScheme) {
                 throw CloudBackupError.DecryptionFailed(e, "Could not decrypt backup (${e.javaClass.simpleName}).")
             } else {
                 throw IllegalArgumentException("Wrong password or damaged backup")
             }
         }
+        Log.i(RESTORE_TAG, "decrypt_manifest ok plaintextBytes=${decryptedManifestBytes.size}")
+
         val manifest = try {
             CloudBackupManifest.fromJson(String(decryptedManifestBytes, Charsets.UTF_8))
                 .copy(headerJson = envelope.headerJson, keyScheme = envelope.keyScheme)
         } catch (e: CloudBackupError.UnsupportedFormat) {
-            Log.w(TAG, "restore step=manifest_unsupported")
+            Log.e(RESTORE_TAG, "manifest_parse failed: UnsupportedFormat: ${e.message}", e)
             throw IllegalStateException("Backup format not supported", e)
         } catch (e: Exception) {
-            Log.w(TAG, "restore step=manifest_parse_failed err=${e.javaClass.simpleName}")
+            Log.e(RESTORE_TAG, "manifest_parse failed: ${e.javaClass.simpleName}: ${e.message}", e)
             throw IllegalStateException("Backup format not supported", e)
         }
 
-        Log.i(TAG, "restore step=open_db chats=${manifest.chatChunks.size} media=${manifest.mediaMap.size}")
-        val db = EncryptedChatDatabase.getInstance(context, activeVaultKey)
+        val groupedChunks = manifest.chatChunks.groupBy { it.chatId.ifBlank { it.sanitizedChatId } }
+        Log.i(
+            RESTORE_TAG,
+            "manifest_parse ok version=${manifest.version} keyScheme=${manifest.keyScheme ?: "none"} chats=${groupedChunks.size} chunks=${manifest.chatChunks.size} media=${manifest.mediaMap.size}"
+        )
+
+        val db = try {
+            EncryptedChatDatabase.getInstance(context, activeVaultKey)
+        } catch (t: Throwable) {
+            Log.e(RESTORE_TAG, "open_db failed: ${t.javaClass.simpleName}: ${t.message}", t)
+            throw t
+        }
         val activeUid = ActiveUserManager.requireActiveUid(context)
         val mediaDir = ActiveUserManager.restoredMediaDir(context, activeUid).apply { mkdirs() }
+        Log.i(RESTORE_TAG, "open_db ok chunksToDownload=${manifest.chatChunks.size}")
 
-        val groupedChunks = manifest.chatChunks.groupBy { it.chatId.ifBlank { it.sanitizedChatId } }
         val totalChats = groupedChunks.size.coerceAtLeast(1)
         val restoredDmConvIds = mutableSetOf<String>()
         val restoredWatermarks = mutableMapOf<String, ChatBackupWatermark>()
+        var totalRestoredDmMessages = 0
+        var totalRestoredGroupMessages = 0
+        var totalRestoredReactions = 0
 
         var processedChats = 0
         for ((chatKey, chunksForChat) in groupedChunks) {
@@ -1111,7 +1194,7 @@ object CloudBackupEngine {
             for (chunkMeta in chunksForChat.sortedBy { it.minTs }) {
                 val tempChunk = File(context.cacheDir, "cloud_restore_chunk_${UUID.randomUUID()}.enc")
                 val ndjsonText = try {
-                    Log.i(TAG, "restore step=download_chunk file=${chunkMeta.fileName} listedSize=${chunkMeta.sizeBytes}")
+                    Log.i(RESTORE_TAG, "chunk download start file=${chunkMeta.fileName} listedBytes=${chunkMeta.sizeBytes}")
                     CloudBackupApi.downloadEncrypted(
                         context = context,
                         objectKey = chunkMeta.objectKey,
@@ -1119,25 +1202,26 @@ object CloudBackupEngine {
                         expectedSizeBytes = chunkMeta.sizeBytes.takeIf { it > 0L }
                     )
                     val encryptedBytes = tempChunk.readBytes()
-                    Log.i(TAG, "restore step=decrypt_chunk file=${chunkMeta.fileName} bytes=${encryptedBytes.size}")
+                    Log.i(RESTORE_TAG, "chunk decrypt start file=${chunkMeta.fileName} bytes=${encryptedBytes.size}")
                     val gzipped = BackupCrypto.decryptChunk(encryptedBytes, chunkMeta.fileName, masterKey)
                     String(gzipDecompress(gzipped), Charsets.UTF_8)
                 } catch (e: CloudBackupError.DownloadFailed) {
-                    Log.w(TAG, "restore step=download_chunk_failed file=${chunkMeta.fileName} http=${e.httpCode}")
+                    Log.e(RESTORE_TAG, "chunk download failed file=${chunkMeta.fileName} http=${e.httpCode} b2=${e.b2Code}: ${e.message}", e)
                     throw IllegalStateException("Download failed (${e.httpCode ?: "?"})", e)
                 } catch (e: CloudBackupError.NetworkError) {
+                    Log.e(RESTORE_TAG, "chunk download network error file=${chunkMeta.fileName}: ${e.message}", e)
                     throw IllegalStateException("Download failed (network)", e)
                 } catch (e: javax.crypto.AEADBadTagException) {
-                    Log.w(TAG, "restore step=decrypt_chunk_bad_tag file=${chunkMeta.fileName}")
-                    if (zeroPinEnabled) {
+                    Log.e(RESTORE_TAG, "chunk decrypt failed file=${chunkMeta.fileName}: AEADBadTagException: ${e.message}")
+                    if (useBackupKeyScheme) {
                         throw CloudBackupError.DecryptionFailed(e, "Could not decrypt backup file ${chunkMeta.fileName} (key mismatch or damaged file).")
                     } else {
                         throw IllegalArgumentException("Wrong password or damaged backup")
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "restore step=chunk_error file=${chunkMeta.fileName} err=${e.javaClass.simpleName} msg=${e.message}")
-                    if (zeroPinEnabled) {
-                        throw CloudBackupError.DecryptionFailed(e, "Could not decrypt backup file ${chunkMeta.fileName}.")
+                    Log.e(RESTORE_TAG, "chunk error file=${chunkMeta.fileName}: ${e.javaClass.simpleName}: ${e.message}", e)
+                    if (useBackupKeyScheme) {
+                        throw CloudBackupError.DecryptionFailed(e, "Could not decrypt backup file ${chunkMeta.fileName} (${e.javaClass.simpleName}).")
                     } else {
                         throw IllegalArgumentException("Wrong password or damaged backup")
                     }
@@ -1231,17 +1315,21 @@ object CloudBackupEngine {
                     pendingDmMessages.chunked(500).forEach { batch ->
                         db.messageDao().insertMessagesIgnore(batch)
                     }
+                    totalRestoredDmMessages += pendingDmMessages.size
                 }
                 if (pendingGroupMessages.isNotEmpty()) {
                     pendingGroupMessages.chunked(500).forEach { batch ->
                         db.groupMessageDao().insertMessagesIgnore(batch)
                     }
+                    totalRestoredGroupMessages += pendingGroupMessages.size
                 }
                 if (pendingDmReactions.isNotEmpty()) {
                     db.dmMessageReactionDao().insertReactionsIgnore(pendingDmReactions)
+                    totalRestoredReactions += pendingDmReactions.size
                 }
                 if (pendingGroupReactions.isNotEmpty()) {
                     db.messageReactionDao().insertReactionsIgnore(pendingGroupReactions)
+                    totalRestoredReactions += pendingGroupReactions.size
                 }
             }
 
@@ -1261,7 +1349,7 @@ object CloudBackupEngine {
         try {
             GroupChatRepository.syncUserGroups(context)
         } catch (e: Exception) {
-            Log.w(TAG, "Failed syncing user groups after restore: ${e.javaClass.simpleName}")
+            Log.w(RESTORE_TAG, "syncUserGroups after restore skipped: ${e.javaClass.simpleName}: ${e.message}")
         }
 
         // Persist synced cloud manifest & watermarks so future incremental backups append seamlessly
@@ -1273,6 +1361,10 @@ object CloudBackupEngine {
         ChatBackupPreferencesManager.setCloudLastBackupTimestamp(context, manifest.updatedAt)
         ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
 
+        Log.i(
+            RESTORE_TAG,
+            "performRestore complete chats=${groupedChunks.size} dmConvs=${restoredDmConvIds.size} dmMsgs=$totalRestoredDmMessages groupMsgs=$totalRestoredGroupMessages reactions=$totalRestoredReactions mediaEntries=${manifest.mediaMap.size}"
+        )
         onProgress?.invoke(100, "Restore complete!")
         true
     }

@@ -522,11 +522,15 @@ class MainActivity : FragmentActivity() {
                                         try {
                                             AppFlagsRepository.init(applicationContext)
                                             if (!AppFlagsRepository.flags.value.cloudBackupEnabled ||
-                                                !AppFlagsRepository.flags.value.zeroPinBackupEnabled
+                                                !AppFlagsRepository.flags.value.zeroPinBackupEnabled ||
+                                                !AppFlagsRepository.flags.value.chatAblyEnabled
                                             ) {
                                                 AppFlagsRepository.refresh(applicationContext)
                                             }
                                             val flagsNow = AppFlagsRepository.flags.value
+                                            if (flagsNow.chatAblyEnabled) {
+                                                com.example.realtime.AblyManager.onSessionReady(applicationContext)
+                                            }
                                             if (flagsNow.cloudBackupEnabled && flagsNow.zeroPinBackupEnabled) {
                                                 com.example.util.ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(applicationContext)
                                             }

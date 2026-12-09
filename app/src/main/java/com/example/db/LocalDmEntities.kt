@@ -25,6 +25,7 @@ data class LocalDmConversation(
 object LocalMessageStatus {
     const val SENDING = "SENDING"
     const val SENT = "SENT"
+    const val DELIVERED = "DELIVERED"
     const val FAILED = "FAILED"
 }
 
@@ -41,7 +42,7 @@ object DmMediaDownloadState {
     indices = [
         Index(value = ["conversationId"]),
         Index(value = ["timestamp"]),
-        Index(value = ["clientId"]),
+        Index(value = ["clientId"], unique = true),
         Index(value = ["status"]),
         Index(value = ["mediaDownloadState"])
     ]
@@ -71,7 +72,13 @@ data class LocalDmMessage(
     val mediaKey: String? = null,
     val mediaNonce: String? = null,
     val mediaDownloadState: String? = null,
-    val mediaFailReason: String? = null
+    val mediaFailReason: String? = null,
+    val mediaSha256: String? = null,
+    val mediaObjectKey: String? = null,
+    val mediaWidth: Int? = null,
+    val mediaHeight: Int? = null,
+    val mediaThumbnail: String? = null,
+    val mediaDeliveredAckPending: Boolean = false
 )
 
 @Entity(

@@ -1,6 +1,7 @@
 package com.example.ui.screens.chat
 
 import android.app.Activity
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -210,6 +211,7 @@ fun RestoreChatBackupScreen(
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                Log.e("FT_RESTORE", "UI probeCloudBackup failed: ${t.javaClass.simpleName}: ${t.message}", t)
                 cloudProbeError = t.message?.takeIf { it.isNotBlank() } ?: "Download failed"
             } finally {
                 isCheckingCloud = false
@@ -235,6 +237,7 @@ fun RestoreChatBackupScreen(
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                Log.e("FT_RESTORE", "UI checkDriveForBackup failed: ${t.javaClass.simpleName}: ${t.message}", t)
                 errorMessage = "Could not check Google Drive: ${t.message ?: "Please try again"}"
             } finally {
                 isCheckingDrive = false
@@ -305,16 +308,19 @@ fun RestoreChatBackupScreen(
             errorMessage = null
             RestoreProgressTracker.reset()
             try {
+                Log.i("FT_RESTORE", "UI startZeroPinCloudRestore clicked")
                 BackupKeyManager.ensureKey(context)
                 ChatBackupPreferencesManager.setHasSkippedRestore(context, false)
                 ChatBackupPreferencesManager.setSelectedProvider(context, BackupProvider.CLOUD_B2)
                 ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(context)
                 ChatBackupScheduler.updateBackupSchedule(context)
+                RestoreProgressTracker.update(2, "Starting Cloud Backup restore...")
                 ChatRestoreWorker.enqueueRestore(context, "", BackupProvider.CLOUD_B2)
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                errorMessage = when (t) {
+                Log.e("FT_RESTORE", "UI startZeroPinCloudRestore failed: ${t.javaClass.simpleName}: ${t.message}", t)
+                val msg = when (t) {
                     is CloudBackupError.Unauthenticated -> "Session expired. Please sign in again."
                     is CloudBackupError.RateLimited -> t.message
                     is CloudBackupError.ServiceUnavailable -> t.message
@@ -324,6 +330,8 @@ fun RestoreChatBackupScreen(
                     is CloudBackupError -> t.message
                     else -> t.message?.takeIf { it.isNotBlank() } ?: "Backup is temporarily unavailable"
                 }
+                errorMessage = msg
+                RestoreProgressTracker.fail(msg)
             } finally {
                 isVerifyingPassword = false
             }
@@ -384,6 +392,7 @@ fun RestoreChatBackupScreen(
 
                 enqueueValidatedRestore(provider, masterKey)
             } catch (e: IllegalArgumentException) {
+                Log.w("FT_RESTORE", "UI startRestore arg error: ${e.message}")
                 if (e.message == "This backup belongs to another FunkyTalk account") {
                     errorMessage = "This backup belongs to another FunkyTalk account"
                 } else {
@@ -402,6 +411,7 @@ fun RestoreChatBackupScreen(
                     }
                 }
             } catch (e: Exception) {
+                Log.e("FT_RESTORE", "UI startRestore failed: ${e.javaClass.simpleName}: ${e.message}", e)
                 errorMessage = "Verification error: ${e.message}"
             } finally {
                 isVerifyingPassword = false
@@ -1100,6 +1110,7 @@ fun RestoreChatBackupScreen(
                                 } catch (ce: kotlinx.coroutines.CancellationException) {
                                     throw ce
                                 } catch (t: Throwable) {
+                                    Log.e("FT_RESTORE", "UI startFreshBackupKey failed: ${t.javaClass.simpleName}: ${t.message}", t)
                                     showFreshBackupConfirmDialog = false
                                     cloudProbeError = t.message?.takeIf { it.isNotBlank() }
                                         ?: "Backup is temporarily unavailable"

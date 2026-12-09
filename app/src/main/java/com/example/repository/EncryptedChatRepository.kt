@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import com.example.ActiveUserManager
+import com.example.AppFlagsRepository
 import com.example.AppwriteUploader
 import com.example.BuildConfig
 import com.example.CloudinaryUploader
@@ -24,6 +25,11 @@ import com.example.db.EncryptedChatDatabase
 import com.example.db.LocalDmConversation
 import com.example.db.LocalDmMessage
 import com.example.db.LocalMessageStatus
+import com.example.media.CdnDownloadOutcome
+import com.example.media.DeliveredAckResult
+import com.example.media.R2ChatMediaService
+import com.example.media.R2UploadOutcome
+import com.example.realtime.AblyManager
 import com.example.realtime.RealtimeTableEvent
 import com.example.realtime.VoiceRoomRealtimeManager
 import com.example.ui.components.AppNetworkManager
@@ -47,7 +53,9 @@ class RecipientNotReadyException(val recipientName: String) : Exception(
     "$recipientName isn't ready for secure chat yet. This user has not opened the app or registered encryption keys yet."
 )
 
-object EncryptedChatRepository {
+class R2MediaException(userMessage: String, val isPermanent: Boolean) : Exception(userMessage)
+
+object EncryptedChatRepository : AblyManager.IncomingMessageHandler {
     private const val TAG = "EncryptedChatRepo"
     private const val KEY_CACHE_TTL_MS = 10 * 60 * 1000L
     private const val MAX_AUTO_RETRIES = 3
@@ -152,6 +160,7 @@ object EncryptedChatRepository {
 
     fun init(context: Context) {
         val appContext = context.applicationContext
+        AblyManager.registerIncomingHandler(this)
         VaultSecurityManager.init(appContext)
         AppNetworkManager.startMonitoring(appContext)
         if (isInitialized) {
@@ -393,6 +402,106 @@ object EncryptedChatRepository {
         }
     }
 
+    override suspend fun onAblyMessageReceived(
+        context: Context,
+        senderId: String,
+        cid: String,
+        ciphertext: String,
+        nonce: String,
+        messageType: String,
+        timestampMs: Long
+    ) {
+        if (cid.isBlank() || ciphertext.isBlank() || senderId.isBlank()) return
+        if (BlockRepository.isBlockedLocally(senderId)) return
+        val db = database ?: run {
+            Log.w(TAG, "Vault locked or database null; deferring Ably message $cid to mailbox")
+            return
+        }
+
+        if (processedMessageIds.contains(cid) || db.messageDao().existsByIdOrClientId(cid)) {
+            processedMessageIds.add(cid)
+            AblyManager.publishAckAsync(context, senderId, cid)
+            scope.launch(Dispatchers.IO) {
+                val tok = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                    ?: SupabaseSessionManager.getBearerToken(context)
+                if (tok.isNotBlank()) deleteMessageFromServer(context, tok, cid)
+                db.inboxFailureDao().deleteFailure(cid)
+            }
+            return
+        }
+
+        val rxStartMs = ChatTimingTracker.nowMs()
+        val decryptedText = try {
+            E2EEManager.decryptMessageAsync(context, ciphertext)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to decrypt Ably DM message $cid: ${e.javaClass.simpleName}")
+            db.inboxFailureDao().insertFailure(
+                com.example.db.InboxFailureEntity(
+                    messageId = cid,
+                    type = "DM",
+                    reason = "Decrypt failed: ${e.message ?: "Invalid key material"}"
+                )
+            )
+            return
+        }
+        val receiveLatencyMs = (ChatTimingTracker.nowMs() - rxStartMs).coerceAtLeast(0L)
+        ChatTimingTracker.logServerEchoOrReceive("DM_ABLY", cid, receiveLatencyMs, isEcho = false)
+
+        val myUserId = SupabaseSessionManager.getUserId(context)
+            ?: ActiveUserManager.getActiveUid(context)
+            ?: ""
+        val existingConv = db.conversationDao().getConversationByOtherUser(senderId)
+        val resolvedConvId = existingConv?.id ?: runCatching {
+            val cachedName = senderProfileCache[senderId]?.first ?: "FunkyTalk User"
+            val cachedAvatar = senderProfileCache[senderId]?.second
+            getOrCreateLocalConversation(context, senderId, cachedName, cachedAvatar).id
+        }.getOrElse { err ->
+            if (err is UserBlockedException) return
+            "dm_peer_$senderId"
+        }
+
+        val saved = persistIncomingDecryptedPayload(
+            context = context,
+            db = db,
+            msgId = cid,
+            convId = resolvedConvId,
+            senderId = senderId,
+            recipientId = myUserId,
+            decryptedText = decryptedText,
+            messageType = messageType,
+            storagePath = null,
+            timestamp = timestampMs
+        )
+        if (saved) {
+            processedMessageIds.add(cid)
+            db.inboxFailureDao().deleteFailure(cid)
+            AblyManager.publishAckAsync(context, senderId, cid)
+            scope.launch(Dispatchers.IO) {
+                val tok = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                    ?: SupabaseSessionManager.getBearerToken(context)
+                if (tok.isNotBlank()) deleteMessageFromServer(context, tok, cid)
+            }
+        }
+    }
+
+    override suspend fun onAblyAckReceived(cid: String, senderId: String) {
+        if (cid.isBlank()) return
+        _optimisticMessages.update { list ->
+            list.map { msg ->
+                if ((msg.id == cid || msg.clientId == cid) && msg.isOutgoing && msg.status != LocalMessageStatus.DELIVERED) {
+                    msg.copy(status = LocalMessageStatus.DELIVERED, failReason = null)
+                } else {
+                    msg
+                }
+            }
+        }
+        val db = database ?: return
+        val existing = db.messageDao().getMessage(cid) ?: db.messageDao().getMessageByClientId(cid) ?: return
+        if (existing.isOutgoing && (existing.recipientId.isBlank() || senderId.isBlank() || existing.recipientId == senderId)) {
+            db.messageDao().markDelivered(cid)
+        }
+    }
+
     private suspend fun processIncomingDmMessage(
         context: Context,
         token: String,
@@ -413,9 +522,21 @@ object EncryptedChatRepository {
             return false
         }
 
-        // Deduplication
-        if (processedMessageIds.contains(msgId) || db.messageDao().messageExists(msgId)) {
+        if (BlockRepository.isBlockedLocally(senderId)) {
             processedMessageIds.add(msgId)
+            scope.launch(Dispatchers.IO) {
+                deleteMessageFromServer(context, token, msgId)
+                db.inboxFailureDao().deleteFailure(msgId)
+            }
+            return true
+        }
+
+        // Cross-path deduplication (Ably + mailbox) by id OR clientId
+        if (processedMessageIds.contains(msgId) || db.messageDao().existsByIdOrClientId(msgId)) {
+            processedMessageIds.add(msgId)
+            if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+                AblyManager.publishAckAsync(context, senderId, msgId)
+            }
             scope.launch(Dispatchers.IO) {
                 deleteMessageFromServer(context, token, msgId)
                 db.inboxFailureDao().deleteFailure(msgId)
@@ -443,7 +564,42 @@ object EncryptedChatRepository {
         val receiveLatencyMs = (ChatTimingTracker.nowMs() - rxStartMs).coerceAtLeast(0L)
         ChatTimingTracker.logServerEchoOrReceive("DM", msgId, receiveLatencyMs, isEcho = false)
 
-        // 2. Check Reaction
+        val saved = persistIncomingDecryptedPayload(
+            context = context,
+            db = db,
+            msgId = msgId,
+            convId = convId,
+            senderId = senderId,
+            recipientId = recipientId,
+            decryptedText = decryptedText,
+            messageType = messageType,
+            storagePath = storagePath,
+            timestamp = timestamp
+        )
+        if (saved) {
+            processedMessageIds.add(msgId)
+            db.inboxFailureDao().deleteFailure(msgId)
+            if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+                AblyManager.publishAckAsync(context, senderId, msgId)
+            }
+            deleteMessageFromServer(context, token, msgId)
+        }
+        return saved
+    }
+
+    private suspend fun persistIncomingDecryptedPayload(
+        context: Context,
+        db: EncryptedChatDatabase,
+        msgId: String,
+        convId: String,
+        senderId: String,
+        recipientId: String,
+        decryptedText: String,
+        messageType: String,
+        storagePath: String?,
+        timestamp: Long
+    ): Boolean {
+        // Check Reaction
         val trimmed = decryptedText.trim()
         val isReaction = messageType == "reaction" || (trimmed.startsWith("{") && trimmed.endsWith("}") && (trimmed.contains("\"t\":\"reaction\"") || trimmed.contains("\"reaction\"")))
         val reactionJson = if (isReaction) {
@@ -456,66 +612,28 @@ object EncryptedChatRepository {
         } else null
 
         if (reactionJson != null) {
-            val rawTargetId = reactionJson.optString("target").ifBlank { reactionJson.optString("target_message_id") }.trim()
-            val emoji = reactionJson.optString("emoji")
-            val op = reactionJson.optString("op", "set").trim().lowercase()
-            val rxTs = reactionJson.optLong("ts", timestamp)
-
-            if (rawTargetId.isNotBlank()) {
-                val targetMsg = db.messageDao().getMessage(rawTargetId)
-                    ?: db.messageDao().getMessageByClientId(rawTargetId)
-                val resolvedTargetId = targetMsg?.id ?: rawTargetId
-                val existing = db.dmMessageReactionDao().getReaction(resolvedTargetId, senderId)
-                if (existing == null || existing.ts <= rxTs) {
-                    if (op == "remove") {
-                        db.dmMessageReactionDao().deleteReaction(resolvedTargetId, senderId)
-                    } else if (emoji.isNotBlank()) {
-                        db.dmMessageReactionDao().insertReaction(
-                            com.example.db.LocalDmMessageReaction(
-                                conversationId = targetMsg?.conversationId ?: convId,
-                                targetMessageId = resolvedTargetId,
-                                senderId = senderId,
-                                emoji = emoji,
-                                ts = rxTs
-                            )
-                        )
-                        val myUserId = SupabaseSessionManager.getUserId(context)
-                        if (targetMsg?.isOutgoing == true && senderId != myUserId &&
-                            !com.example.service.PushNotificationManager.isChatOpenInForeground(
-                                conversationId = targetMsg.conversationId,
-                                partnerUserId = senderId
-                            )
-                        ) {
-                            val senderName = fetchSenderDisplayName(context, senderId)
-                            com.example.util.SystemNotificationHelper.showSystemNotification(
-                                context = context,
-                                title = "FunkyTalk Reaction",
-                                message = "$senderName reacted $emoji to your message",
-                                partnerUserId = senderId,
-                                conversationId = targetMsg.conversationId,
-                                senderId = senderId,
-                                kind = "dm",
-                                notificationId = com.example.service.PushNotificationManager.notificationIdForChat(
-                                    conversationId = targetMsg.conversationId,
-                                    fallbackPartnerId = senderId
-                                ),
-                                channelId = com.example.util.SystemNotificationHelper.CHANNEL_MESSAGES_ID
-                            )
-                        }
-                    }
-                }
-            }
-            processedMessageIds.add(msgId)
-            deleteMessageFromServer(context, token, msgId)
-            db.inboxFailureDao().deleteFailure(msgId)
+            applyIncomingReaction(
+                context = context,
+                db = db,
+                convId = convId,
+                senderId = senderId,
+                reactionJson = reactionJson,
+                fallbackTimestamp = timestamp
+            )
             return true
         }
 
-        // 3. Media or Text
+        // Media (R2 Stage 3 or legacy dm-media) or Text
         val mediaDescriptorJson = if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
             try {
                 val json = JSONObject(trimmed)
-                if (json.has("media_key") && json.has("media_nonce")) json else null
+                val isR2Media = json.optString("kind") == "media" &&
+                    json.has("url") &&
+                    json.has("key") &&
+                    json.has("iv") &&
+                    json.has("sha256")
+                val isLegacyMedia = json.has("media_key") && json.has("media_nonce")
+                if (isR2Media || isLegacyMedia) json else null
             } catch (_: Exception) {
                 null
             }
@@ -525,7 +643,6 @@ object EncryptedChatRepository {
             if (mediaDescriptorJson != null) {
                 processIncomingMediaDescriptor(
                     context = context,
-                    token = token,
                     msgId = msgId,
                     convId = convId,
                     senderId = senderId,
@@ -545,13 +662,10 @@ object EncryptedChatRepository {
                     plaintext = decryptedText,
                     timestamp = timestamp
                 )
-                deleteMessageFromServer(context, token, msgId)
             }
-            processedMessageIds.add(msgId)
-            db.inboxFailureDao().deleteFailure(msgId)
             true
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to save decrypted text message $msgId locally: ${e.message}")
+            Log.w(TAG, "Failed to save decrypted DM message $msgId locally: ${e.javaClass.simpleName}")
             db.inboxFailureDao().insertFailure(
                 com.example.db.InboxFailureEntity(
                     messageId = msgId,
@@ -560,6 +674,65 @@ object EncryptedChatRepository {
                 )
             )
             false
+        }
+    }
+
+    private suspend fun applyIncomingReaction(
+        context: Context,
+        db: EncryptedChatDatabase,
+        convId: String,
+        senderId: String,
+        reactionJson: JSONObject,
+        fallbackTimestamp: Long
+    ) {
+        val rawTargetId = reactionJson.optString("target").ifBlank { reactionJson.optString("target_message_id") }.trim()
+        val emoji = reactionJson.optString("emoji")
+        val op = reactionJson.optString("op", "set").trim().lowercase()
+        val rxTs = reactionJson.optLong("ts", fallbackTimestamp)
+
+        if (rawTargetId.isBlank()) return
+        val targetMsg = db.messageDao().getMessage(rawTargetId)
+            ?: db.messageDao().getMessageByClientId(rawTargetId)
+        val resolvedTargetId = targetMsg?.id ?: rawTargetId
+        val resolvedConvId = targetMsg?.conversationId ?: convId
+        val existing = db.dmMessageReactionDao().getReaction(resolvedTargetId, senderId)
+        if (existing == null || existing.ts <= rxTs) {
+            if (op == "remove") {
+                db.dmMessageReactionDao().deleteReaction(resolvedTargetId, senderId)
+            } else if (emoji.isNotBlank()) {
+                db.dmMessageReactionDao().insertReaction(
+                    com.example.db.LocalDmMessageReaction(
+                        conversationId = resolvedConvId,
+                        targetMessageId = resolvedTargetId,
+                        senderId = senderId,
+                        emoji = emoji,
+                        ts = rxTs
+                    )
+                )
+                val myUserId = SupabaseSessionManager.getUserId(context)
+                if (targetMsg?.isOutgoing == true && senderId != myUserId &&
+                    !com.example.service.PushNotificationManager.isChatOpenInForeground(
+                        conversationId = resolvedConvId,
+                        partnerUserId = senderId
+                    )
+                ) {
+                    val senderName = fetchSenderDisplayName(context, senderId)
+                    com.example.util.SystemNotificationHelper.showSystemNotification(
+                        context = context,
+                        title = "FunkyTalk Reaction",
+                        message = "$senderName reacted $emoji to your message",
+                        partnerUserId = senderId,
+                        conversationId = resolvedConvId,
+                        senderId = senderId,
+                        kind = "dm",
+                        notificationId = com.example.service.PushNotificationManager.notificationIdForChat(
+                            conversationId = resolvedConvId,
+                            fallbackPartnerId = senderId
+                        ),
+                        channelId = com.example.util.SystemNotificationHelper.CHANNEL_MESSAGES_ID
+                    )
+                }
+            }
         }
     }
 
@@ -789,7 +962,6 @@ object EncryptedChatRepository {
 
     private suspend fun processIncomingMediaDescriptor(
         context: Context,
-        token: String,
         msgId: String,
         convId: String,
         senderId: String,
@@ -801,9 +973,14 @@ object EncryptedChatRepository {
     ) {
         val db = database ?: throw IllegalStateException("Chat vault is locked")
 
-        val rawPath = descriptorJson.optString("storage_path").ifBlank { storagePath }
+        val rawPath = descriptorJson.optString("url")
+            .ifBlank { descriptorJson.optString("storage_path") }
+            .ifBlank { storagePath }
+        val objectKey = descriptorJson.optString("object_key").trim().takeIf { it.isNotBlank() }
+        val sha256Hex = descriptorJson.optString("sha256").trim().lowercase().takeIf { it.isNotBlank() }
         val descType = descriptorJson.optString("message_type").lowercase()
-        val mimeTypeRaw = descriptorJson.optString("mime_type")
+        val mimeTypeRaw = descriptorJson.optString("mime")
+            .ifBlank { descriptorJson.optString("mime_type") }
         val effectiveType = when {
             messageType.lowercase() == "video" || descType == "video" || mimeTypeRaw.contains("video", ignoreCase = true) -> "video"
             messageType.lowercase() == "audio" || descType == "audio" -> "audio"
@@ -818,9 +995,20 @@ object EncryptedChatRepository {
                 else -> "image/jpeg"
             }
         }
-        val keyBase64 = descriptorJson.optString("media_key")
-        val nonceBase64 = descriptorJson.optString("media_nonce")
-        val durationSecs = descriptorJson.optInt("duration_seconds", 0).coerceAtLeast(0)
+        val keyBase64 = descriptorJson.optString("key")
+            .ifBlank { descriptorJson.optString("media_key") }
+        val nonceBase64 = descriptorJson.optString("iv")
+            .ifBlank { descriptorJson.optString("media_nonce") }
+        val durationSecs = (if (descriptorJson.has("duration")) {
+            descriptorJson.optInt("duration", 0)
+        } else {
+            descriptorJson.optInt("duration_seconds", 0)
+        }).coerceAtLeast(0)
+        val mediaWidth = descriptorJson.optInt("width", 0).takeIf { it > 0 }
+        val mediaHeight = descriptorJson.optInt("height", 0).takeIf { it > 0 }
+        val mediaThumb = descriptorJson.optString("thumbnail")
+            .trim()
+            .takeIf { it.isNotBlank() && it.length <= R2ChatMediaService.MAX_THUMBNAIL_BASE64_BYTES }
         val captionSuffix = descriptorJson.optString("caption", "")
             .replace("\n", " ")
             .replace("|", " ")
@@ -845,23 +1033,37 @@ object EncryptedChatRepository {
             else -> "🎤 Voice note"
         }
 
-        verifiedServerConvIds.add(convId)
+        val existingByOther = db.conversationDao().getConversationByOtherUser(senderId)
+        val effectiveConvId = if (existingByOther != null && existingByOther.id != convId) {
+            if (SupabaseSessionManager.isValidUuid(convId)) {
+                migrateTempConversation(db, existingByOther.id, convId)
+                convId
+            } else {
+                existingByOther.id
+            }
+        } else {
+            convId
+        }
+        if (SupabaseSessionManager.isValidUuid(effectiveConvId)) {
+            verifiedServerConvIds.add(effectiveConvId)
+        }
         val isChatOpen = com.example.service.PushNotificationManager.isChatOpenInForeground(
-            conversationId = convId,
+            conversationId = effectiveConvId,
             partnerUserId = senderId
         )
         val cachedProfile = senderProfileCache[senderId]
-        val existingConv = db.conversationDao().getConversation(convId)
+        val existingConv = db.conversationDao().getConversation(effectiveConvId)
 
         val localMsg = LocalDmMessage(
             id = msgId,
-            conversationId = convId,
+            conversationId = effectiveConvId,
             senderId = senderId,
             recipientId = recipientId,
             text = initialPlaceholder,
             messageType = effectiveType,
             timestamp = timestamp,
             isOutgoing = false,
+            clientId = msgId,
             status = LocalMessageStatus.SENT,
             localMediaPath = null,
             mediaMimeType = mimeType,
@@ -871,12 +1073,18 @@ object EncryptedChatRepository {
             mediaKey = keyBase64,
             mediaNonce = nonceBase64,
             mediaDownloadState = DmMediaDownloadState.PENDING,
-            mediaFailReason = null
+            mediaFailReason = null,
+            mediaSha256 = sha256Hex,
+            mediaObjectKey = objectKey,
+            mediaWidth = mediaWidth,
+            mediaHeight = mediaHeight,
+            mediaThumbnail = mediaThumb,
+            mediaDeliveredAckPending = false
         )
 
-        // 1. Persist descriptor + conversation atomically in Room FIRST (Strict Durability)
-        db.withTransaction {
-            db.messageDao().insertMediaDescriptorAndConversation(
+        // 1. Persist descriptor + conversation atomically with unique clientId dedup
+        val inserted = db.withTransaction {
+            db.messageDao().insertMediaDescriptorIgnoreAndConversation(
                 message = localMsg,
                 conversationDao = db.conversationDao(),
                 partnerName = cachedProfile?.first ?: existingConv?.otherUserName ?: "FunkyTalk User",
@@ -886,15 +1094,16 @@ object EncryptedChatRepository {
                 unreadDelta = if (isChatOpen) 0 else 1
             )
         }
+        if (!inserted) return
 
         if (cachedProfile == null) {
             scope.launch(Dispatchers.IO) {
                 val fetched = fetchSenderProfileInfo(context, senderId)
                 senderProfileCache[senderId] = fetched
-                val current = db.conversationDao().getConversation(convId)
+                val current = db.conversationDao().getConversation(effectiveConvId)
                 if (current != null) {
                     db.conversationDao().updateLastMessageAndProfile(
-                        conversationId = convId,
+                        conversationId = effectiveConvId,
                         text = current.lastMessageText,
                         time = current.lastMessageTime,
                         unreadDelta = 0,
@@ -908,28 +1117,25 @@ object EncryptedChatRepository {
 
         val myUserId = SupabaseSessionManager.getUserId(context)
         if (!myUserId.isNullOrBlank() && senderId != myUserId && !isChatOpen) {
-            val conv = db.conversationDao().getConversation(convId)
+            val conv = db.conversationDao().getConversation(effectiveConvId)
             val senderTitle = conv?.otherUserName?.ifBlank { "FunkyTalk Chat" } ?: "New Message"
             com.example.util.SystemNotificationHelper.showSystemNotification(
                 context = context,
                 title = senderTitle,
                 message = previewText,
                 partnerUserId = senderId,
-                conversationId = convId,
+                conversationId = effectiveConvId,
                 senderId = senderId,
                 kind = "dm",
                 notificationId = com.example.service.PushNotificationManager.notificationIdForChat(
-                    conversationId = convId,
+                    conversationId = effectiveConvId,
                     fallbackPartnerId = senderId
                 ),
                 channelId = com.example.util.SystemNotificationHelper.CHANNEL_MESSAGES_ID
             )
         }
 
-        // 2. Delete server dm_messages row ONLY AFTER local Room transaction succeeded
-        deleteMessageFromServer(context, token, msgId)
-
-        // 3. Enqueue durable WorkManager retry + trigger bounded immediate download if online
+        // 2. Enqueue durable WorkManager retry + trigger bounded immediate download if online
         com.example.service.DmMediaDownloadWorker.enqueue(context, msgId)
         scope.launch(Dispatchers.IO) {
             if (AppNetworkManager.checkConnection(context)) {
@@ -956,13 +1162,29 @@ object EncryptedChatRepository {
 
     suspend fun resumePendingDmMediaDownloads(context: Context) = withContext(Dispatchers.IO) {
         val db = database ?: return@withContext
+        if (!AppNetworkManager.checkConnection(context)) return@withContext
+        val appCtx = context.applicationContext
+
+        val pendingAcks = db.messageDao().getPendingDeliveredAckMedia()
+        if (pendingAcks.isNotEmpty()) {
+            coroutineScope {
+                pendingAcks.forEach { msg ->
+                    val objKey = msg.mediaObjectKey?.takeIf { it.isNotBlank() } ?: return@forEach
+                    launch {
+                        if (R2ChatMediaService.markMediaDelivered(appCtx, objKey) == DeliveredAckResult.ACKED) {
+                            db.messageDao().markMediaDeliveredAcked(msg.id)
+                        }
+                    }
+                }
+            }
+        }
+
         val pending = db.messageDao().getPendingOrFailedMediaDownloads()
         if (pending.isEmpty()) return@withContext
-        if (!AppNetworkManager.checkConnection(context)) return@withContext
         coroutineScope {
             pending.forEach { msg ->
                 launch {
-                    performDmMediaDownload(context.applicationContext, msg.id)
+                    performDmMediaDownload(appCtx, msg.id)
                 }
             }
         }
@@ -1005,6 +1227,11 @@ object EncryptedChatRepository {
             val existingFile = File(existingLocal)
             if (existingFile.exists() && existingFile.length() > 0L) {
                 db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.READY, null)
+                if (msg.mediaDeliveredAckPending && !msg.mediaObjectKey.isNullOrBlank()) {
+                    if (R2ChatMediaService.markMediaDelivered(context, msg.mediaObjectKey) == DeliveredAckResult.ACKED) {
+                        db.messageDao().markMediaDeliveredAcked(messageId)
+                    }
+                }
                 return@withContext DmMediaDownloadOutcome.Ready(existingLocal)
             }
         }
@@ -1082,13 +1309,13 @@ object EncryptedChatRepository {
 
         val cleanPath = cleanStoragePath(rawPath).ifBlank { "${msg.conversationId}/$messageId" }
         val keyBytes = try {
-            Base64.decode(keyBase64, Base64.DEFAULT)
+            Base64.decode(keyBase64.trim(), Base64.DEFAULT)
         } catch (_: Exception) {
             db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.EXPIRED, "Media expired. Ask them to send it again.")
             return@withContext DmMediaDownloadOutcome.Expired
         }
         val nonceBytes = try {
-            Base64.decode(nonceBase64, Base64.DEFAULT)
+            Base64.decode(nonceBase64.trim(), Base64.DEFAULT)
         } catch (_: Exception) {
             db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.EXPIRED, "Media expired. Ask them to send it again.")
             return@withContext DmMediaDownloadOutcome.Expired
@@ -1100,94 +1327,196 @@ object EncryptedChatRepository {
             else -> "image/jpeg"
         }
 
+        val expectedSha256 = msg.mediaSha256?.trim()?.takeIf { it.isNotBlank() }
+        val r2ObjectKey = msg.mediaObjectKey?.trim()?.takeIf { it.isNotBlank() }
+        val isR2Media = !expectedSha256.isNullOrBlank()
+
         db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.DOWNLOADING, null)
 
         var lastFailReason = "Network error"
         for (attempt in 0 until 2) {
             if (attempt > 0) {
                 delay(1200L)
-                runCatching { SupabaseSessionManager.forceRefreshSession(context) }
-            } else {
+                if (!isR2Media) {
+                    runCatching { SupabaseSessionManager.forceRefreshSession(context) }
+                }
+            } else if (!isR2Media) {
                 runCatching { SupabaseSessionManager.ensureActiveSession(context) }
             }
 
-            val authToken = SupabaseSessionManager.getAuthenticatedBearerToken(context)
-                ?: (SupabaseSessionManager.getAccessToken(context)?.let { "Bearer $it" })
-                ?: SupabaseSessionManager.getBearerToken(context)
-
-            when (val fetchRes = downloadDmMediaBlobTyped(
-                context = context,
-                authToken = authToken,
-                rawPath = rawPath,
-                cleanPath = cleanPath,
-                convId = msg.conversationId,
-                msgId = messageId
-            )) {
-                is DmBlobFetchResult.Success -> {
-                    val rawBytes = try {
-                        E2EEMediaManager.decryptMediaPayload(fetchRes.bytes, keyBytes, nonceBytes)
-                    } catch (_: Exception) {
-                        db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.FAILED, "Decrypt failed")
-                        com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
-                            source = "DmMediaDownload",
-                            message = "Media $messageId decrypt failed"
-                        )
-                        return@withContext DmMediaDownloadOutcome.Retry("Decrypt failed")
-                    }
-
-                    val localFile = saveLocalMediaFile(context, messageId, rawBytes, resolvedMime, msg.messageType)
-                    val safeMeta = captionOrTitle?.replace("\n", " ")?.replace("|", " ")?.trim()?.takeIf { it.isNotBlank() }
-                    val localText = when (msg.messageType) {
-                        "image" -> if (safeMeta != null) "[img]file://${localFile.absolutePath}|$safeMeta" else "[img]file://${localFile.absolutePath}"
-                        "video" -> if (safeMeta != null) "[vid]file://${localFile.absolutePath}|$durationSecs|$safeMeta" else "[vid]file://${localFile.absolutePath}|$durationSecs"
-                        "audio" -> "[audio]file://${localFile.absolutePath}|$durationSecs|${safeMeta ?: "Audio"}"
-                        else -> "[voice]file://${localFile.absolutePath}|$durationSecs"
-                    }
-
-                    db.messageDao().markMediaDownloadReady(
-                        id = messageId,
-                        text = localText,
-                        localMediaPath = localFile.absolutePath,
-                        mediaMimeType = resolvedMime
-                    )
-
-                    val latest = db.messageDao().getLatestMessage(msg.conversationId)
-                    if (latest?.id == messageId) {
-                        val conv = db.conversationDao().getConversation(msg.conversationId)
-                        if (conv != null) {
-                            val preview = when (msg.messageType) {
-                                "image" -> if (safeMeta != null) "📷 $safeMeta" else "📷 Photo"
-                                "video" -> if (safeMeta != null) "🎬 $safeMeta" else "🎬 Video"
-                                "audio" -> "🎵 ${safeMeta ?: "Audio file"}"
-                                else -> "🎤 Voice note"
-                            }
-                            db.conversationDao().insertOrUpdate(
-                                conv.copy(lastMessageText = preview, lastMessageType = msg.messageType)
+            if (isR2Media) {
+                when (val cdnRes = R2ChatMediaService.downloadCiphertextFromCdn(rawPath)) {
+                    is CdnDownloadOutcome.Success -> {
+                        if (!R2ChatMediaService.verifyCiphertextSha256(cdnRes.bytes, expectedSha256!!)) {
+                            val integrityReason = "Integrity check failed — tap to retry"
+                            db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.FAILED, integrityReason)
+                            com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
+                                source = "DmMediaDownloadR2",
+                                message = "Media $messageId SHA-256 mismatch"
                             )
+                            return@withContext DmMediaDownloadOutcome.Retry(integrityReason)
+                        }
+
+                        val rawBytes = try {
+                            E2EEMediaManager.decryptMediaPayload(cdnRes.bytes, keyBytes, nonceBytes)
+                        } catch (_: Exception) {
+                            db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.FAILED, "Decrypt failed")
+                            com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
+                                source = "DmMediaDownloadR2",
+                                message = "Media $messageId decrypt failed"
+                            )
+                            return@withContext DmMediaDownloadOutcome.Retry("Decrypt failed")
+                        }
+
+                        val localFile = saveLocalMediaFile(context, messageId, rawBytes, resolvedMime, msg.messageType)
+                        if (!localFile.exists() || localFile.length() <= 0L) {
+                            val saveErr = "Could not save media locally"
+                            db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.FAILED, saveErr)
+                            return@withContext DmMediaDownloadOutcome.Retry(saveErr)
+                        }
+
+                        val safeMeta = captionOrTitle?.replace("\n", " ")?.replace("|", " ")?.trim()?.takeIf { it.isNotBlank() }
+                        val localText = when (msg.messageType) {
+                            "image" -> if (safeMeta != null) "[img]file://${localFile.absolutePath}|$safeMeta" else "[img]file://${localFile.absolutePath}"
+                            "video" -> if (safeMeta != null) "[vid]file://${localFile.absolutePath}|$durationSecs|$safeMeta" else "[vid]file://${localFile.absolutePath}|$durationSecs"
+                            "audio" -> "[audio]file://${localFile.absolutePath}|$durationSecs|${safeMeta ?: "Audio"}"
+                            else -> "[voice]file://${localFile.absolutePath}|$durationSecs"
+                        }
+
+                        db.messageDao().markMediaDownloadReady(
+                            id = messageId,
+                            text = localText,
+                            localMediaPath = localFile.absolutePath,
+                            mediaMimeType = resolvedMime,
+                            deliveredAckPending = !r2ObjectKey.isNullOrBlank()
+                        )
+
+                        val latest = db.messageDao().getLatestMessage(msg.conversationId)
+                        if (latest?.id == messageId) {
+                            val conv = db.conversationDao().getConversation(msg.conversationId)
+                            if (conv != null) {
+                                val preview = when (msg.messageType) {
+                                    "image" -> if (safeMeta != null) "📷 $safeMeta" else "📷 Photo"
+                                    "video" -> if (safeMeta != null) "🎬 $safeMeta" else "🎬 Video"
+                                    "audio" -> "🎵 ${safeMeta ?: "Audio file"}"
+                                    else -> "🎤 Voice note"
+                                }
+                                db.conversationDao().insertOrUpdate(
+                                    conv.copy(lastMessageText = preview, lastMessageType = msg.messageType)
+                                )
+                            }
+                        }
+
+                        runCatching { sidecar?.delete() }
+                        // ONLY after file is verified & saved to phone storage, notify chat-media {action:"delivered"}
+                        if (!r2ObjectKey.isNullOrBlank()) {
+                            val ackRes = R2ChatMediaService.markMediaDelivered(context, r2ObjectKey)
+                            if (ackRes == DeliveredAckResult.ACKED) {
+                                db.messageDao().markMediaDeliveredAcked(messageId)
+                            } else {
+                                com.example.service.DmMediaDownloadWorker.enqueue(context, messageId, replaceExisting = true)
+                            }
+                        }
+                        return@withContext DmMediaDownloadOutcome.Ready(localFile.absolutePath)
+                    }
+
+                    is CdnDownloadOutcome.Expired -> {
+                        lastFailReason = cdnRes.reason
+                        if (attempt == 1) {
+                            db.messageDao().updateMediaDownloadState(
+                                messageId,
+                                DmMediaDownloadState.EXPIRED,
+                                "Media expired. Ask them to send it again."
+                            )
+                            runCatching { sidecar?.delete() }
+                            return@withContext DmMediaDownloadOutcome.Expired
                         }
                     }
 
-                    runCatching { sidecar?.delete() }
-                    deleteStorageObjectFromServer(context, authToken, rawPath)
-                    return@withContext DmMediaDownloadOutcome.Ready(localFile.absolutePath)
-                }
-
-                is DmBlobFetchResult.Expired -> {
-                    lastFailReason = fetchRes.reason
-                    if (attempt == 1) {
-                        val expiredMsg = "Media expired. Ask them to send it again."
-                        db.messageDao().updateMediaDownloadState(
-                            messageId,
-                            DmMediaDownloadState.EXPIRED,
-                            expiredMsg
-                        )
-                        runCatching { sidecar?.delete() }
-                        return@withContext DmMediaDownloadOutcome.Expired
+                    is CdnDownloadOutcome.Failed -> {
+                        lastFailReason = cdnRes.reason
                     }
                 }
+            } else {
+                val authToken = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                    ?: (SupabaseSessionManager.getAccessToken(context)?.let { "Bearer $it" })
+                    ?: SupabaseSessionManager.getBearerToken(context)
 
-                is DmBlobFetchResult.Failed -> {
-                    lastFailReason = fetchRes.reason
+                when (val fetchRes = downloadDmMediaBlobTyped(
+                    context = context,
+                    authToken = authToken,
+                    rawPath = rawPath,
+                    cleanPath = cleanPath,
+                    convId = msg.conversationId,
+                    msgId = messageId
+                )) {
+                    is DmBlobFetchResult.Success -> {
+                        val rawBytes = try {
+                            E2EEMediaManager.decryptMediaPayload(fetchRes.bytes, keyBytes, nonceBytes)
+                        } catch (_: Exception) {
+                            db.messageDao().updateMediaDownloadState(messageId, DmMediaDownloadState.FAILED, "Decrypt failed")
+                            com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
+                                source = "DmMediaDownload",
+                                message = "Media $messageId decrypt failed"
+                            )
+                            return@withContext DmMediaDownloadOutcome.Retry("Decrypt failed")
+                        }
+
+                        val localFile = saveLocalMediaFile(context, messageId, rawBytes, resolvedMime, msg.messageType)
+                        val safeMeta = captionOrTitle?.replace("\n", " ")?.replace("|", " ")?.trim()?.takeIf { it.isNotBlank() }
+                        val localText = when (msg.messageType) {
+                            "image" -> if (safeMeta != null) "[img]file://${localFile.absolutePath}|$safeMeta" else "[img]file://${localFile.absolutePath}"
+                            "video" -> if (safeMeta != null) "[vid]file://${localFile.absolutePath}|$durationSecs|$safeMeta" else "[vid]file://${localFile.absolutePath}|$durationSecs"
+                            "audio" -> "[audio]file://${localFile.absolutePath}|$durationSecs|${safeMeta ?: "Audio"}"
+                            else -> "[voice]file://${localFile.absolutePath}|$durationSecs"
+                        }
+
+                        db.messageDao().markMediaDownloadReady(
+                            id = messageId,
+                            text = localText,
+                            localMediaPath = localFile.absolutePath,
+                            mediaMimeType = resolvedMime,
+                            deliveredAckPending = false
+                        )
+
+                        val latest = db.messageDao().getLatestMessage(msg.conversationId)
+                        if (latest?.id == messageId) {
+                            val conv = db.conversationDao().getConversation(msg.conversationId)
+                            if (conv != null) {
+                                val preview = when (msg.messageType) {
+                                    "image" -> if (safeMeta != null) "📷 $safeMeta" else "📷 Photo"
+                                    "video" -> if (safeMeta != null) "🎬 $safeMeta" else "🎬 Video"
+                                    "audio" -> "🎵 ${safeMeta ?: "Audio file"}"
+                                    else -> "🎤 Voice note"
+                                }
+                                db.conversationDao().insertOrUpdate(
+                                    conv.copy(lastMessageText = preview, lastMessageType = msg.messageType)
+                                )
+                            }
+                        }
+
+                        runCatching { sidecar?.delete() }
+                        deleteStorageObjectFromServer(context, authToken, rawPath)
+                        return@withContext DmMediaDownloadOutcome.Ready(localFile.absolutePath)
+                    }
+
+                    is DmBlobFetchResult.Expired -> {
+                        lastFailReason = fetchRes.reason
+                        if (attempt == 1) {
+                            val expiredMsg = "Media expired. Ask them to send it again."
+                            db.messageDao().updateMediaDownloadState(
+                                messageId,
+                                DmMediaDownloadState.EXPIRED,
+                                expiredMsg
+                            )
+                            runCatching { sidecar?.delete() }
+                            return@withContext DmMediaDownloadOutcome.Expired
+                        }
+                    }
+
+                    is DmBlobFetchResult.Failed -> {
+                        lastFailReason = fetchRes.reason
+                    }
                 }
             }
         }
@@ -1261,28 +1590,46 @@ object EncryptedChatRepository {
             return
         }
 
-        verifiedServerConvIds.add(conversationId)
+        val existingByOther = db.conversationDao().getConversationByOtherUser(senderId)
+        val effectiveConvId = if (existingByOther != null && existingByOther.id != conversationId) {
+            if (SupabaseSessionManager.isValidUuid(conversationId)) {
+                migrateTempConversation(db, existingByOther.id, conversationId)
+                conversationId
+            } else {
+                existingByOther.id
+            }
+        } else {
+            conversationId
+        }
+        if (SupabaseSessionManager.isValidUuid(effectiveConvId)) {
+            verifiedServerConvIds.add(effectiveConvId)
+        }
 
-        // Insert message immediately into Room so it appears without waiting on profile network fetches
+        // Insert message immediately into Room using atomic ignore on PK + unique clientId index
         val localMsg = LocalDmMessage(
             id = messageId,
-            conversationId = conversationId,
+            conversationId = effectiveConvId,
             senderId = senderId,
             recipientId = recipientId,
             text = plaintext,
             timestamp = timestamp,
             isOutgoing = false,
+            clientId = messageId,
             status = LocalMessageStatus.SENT
         )
-        db.messageDao().insertMessage(localMsg)
+        val insertedRowId = db.messageDao().insertMessageIgnoreReturningId(localMsg)
+        if (insertedRowId == -1L) {
+            // Already inserted by concurrent Ably or mailbox delivery path
+            return
+        }
         com.example.service.ChatBackupScheduler.onLocalChatDataChanged(context)
 
         val isChatOpen = com.example.service.PushNotificationManager.isChatOpenInForeground(
-            conversationId = conversationId,
+            conversationId = effectiveConvId,
             partnerUserId = senderId
         )
 
-        val existingConv = db.conversationDao().getConversation(conversationId)
+        val existingConv = db.conversationDao().getConversation(effectiveConvId)
         val cachedProfile = senderProfileCache[senderId]
         val needsProfileSync = existingConv == null ||
             existingConv.otherUserAvatar.isNullOrBlank() ||
@@ -1293,7 +1640,7 @@ object EncryptedChatRepository {
         if (existingConv != null) {
             if (cachedProfile != null) {
                 db.conversationDao().updateLastMessageAndProfile(
-                    conversationId = conversationId,
+                    conversationId = effectiveConvId,
                     text = plaintext,
                     time = timestamp,
                     unreadDelta = if (isChatOpen) 0 else 1,
@@ -1303,7 +1650,7 @@ object EncryptedChatRepository {
                 )
             } else {
                 db.conversationDao().updateLastMessage(
-                    conversationId = conversationId,
+                    conversationId = effectiveConvId,
                     text = plaintext,
                     time = timestamp,
                     unreadDelta = if (isChatOpen) 0 else 1
@@ -1311,7 +1658,7 @@ object EncryptedChatRepository {
             }
         } else {
             val newConv = LocalDmConversation(
-                id = conversationId,
+                id = effectiveConvId,
                 otherUserId = senderId,
                 otherUserName = cachedProfile?.first ?: "FunkyTalk User",
                 otherUserAvatar = cachedProfile?.second,
@@ -1328,10 +1675,10 @@ object EncryptedChatRepository {
             scope.launch(Dispatchers.IO) {
                 val fetched = fetchSenderProfileInfo(context, senderId)
                 senderProfileCache[senderId] = fetched
-                val current = db.conversationDao().getConversation(conversationId)
+                val current = db.conversationDao().getConversation(effectiveConvId)
                 if (current != null) {
                     db.conversationDao().updateLastMessageAndProfile(
-                        conversationId = conversationId,
+                        conversationId = effectiveConvId,
                         text = current.lastMessageText,
                         time = current.lastMessageTime,
                         unreadDelta = 0,
@@ -1346,7 +1693,7 @@ object EncryptedChatRepository {
         // Trigger Android System Push Notification for incoming messages (de-duplicated with PushNotificationManager by conversationId)
         val myUserId = SupabaseSessionManager.getUserId(context)
         if (!myUserId.isNullOrBlank() && senderId != myUserId && !isChatOpen) {
-            val conv = db.conversationDao().getConversation(conversationId)
+            val conv = db.conversationDao().getConversation(effectiveConvId)
             val senderTitle = conv?.otherUserName?.ifBlank { "FunkyTalk Chat" } ?: "New Message"
             val displayPreview = when {
                 plaintext.startsWith("[img]") || plaintext.startsWith("[imgs]") -> {
@@ -1361,11 +1708,11 @@ object EncryptedChatRepository {
                 title = senderTitle,
                 message = displayPreview,
                 partnerUserId = senderId,
-                conversationId = conversationId,
+                conversationId = effectiveConvId,
                 senderId = senderId,
                 kind = "dm",
                 notificationId = com.example.service.PushNotificationManager.notificationIdForChat(
-                    conversationId = conversationId,
+                    conversationId = effectiveConvId,
                     fallbackPartnerId = senderId
                 ),
                 channelId = com.example.util.SystemNotificationHelper.CHANNEL_MESSAGES_ID
@@ -1455,6 +1802,9 @@ object EncryptedChatRepository {
             verifiedServerConvIds.add(serverConvId)
             if (serverConvId != localConversationId) {
                 migrateTempConversation(db, localConversationId, serverConvId)
+                if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+                    AblyManager.refreshAuthorizationSuspend(context, "new_conversation")
+                }
             }
             return Result.success(serverConvId)
         }
@@ -1478,6 +1828,9 @@ object EncryptedChatRepository {
         if (serverConvId != localConversationId) {
             migrateTempConversation(db, localConversationId, serverConvId)
         }
+        if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+            AblyManager.refreshAuthorizationSuspend(context, "new_conversation")
+        }
         return Result.success(serverConvId)
     }
 
@@ -1500,6 +1853,7 @@ object EncryptedChatRepository {
 
     private fun isPermanentSendFailure(error: Throwable): Boolean {
         if (error is UserBlockedException || error is RecipientNotReadyException) return true
+        if (error is R2MediaException && error.isPermanent) return true
         val msg = error.message.orEmpty()
         return msg.contains("HTTP 400") ||
             msg.contains("HTTP 401") ||
@@ -1518,6 +1872,7 @@ object EncryptedChatRepository {
     private fun friendlyFailureReason(error: Throwable): String = when (error) {
         is UserBlockedException -> "You can't send messages to this user"
         is RecipientNotReadyException -> error.message ?: "Recipient encryption keys not ready"
+        is R2MediaException -> error.message ?: "Upload failed"
         is IOException -> "No internet connection"
         else -> {
             val raw = error.message.orEmpty()
@@ -1876,7 +2231,7 @@ object EncryptedChatRepository {
                 while (attempt < maxAttempts) {
                     val currentRow = db.messageDao().getMessage(initialMessageId)
                         ?: return@withLock Result.failure(IllegalStateException("Message deleted"))
-                    if (currentRow.status == LocalMessageStatus.SENT) {
+                    if (currentRow.status == LocalMessageStatus.SENT || currentRow.status == LocalMessageStatus.DELIVERED) {
                         return@withLock Result.success(currentRow)
                     }
 
@@ -1894,14 +2249,10 @@ object EncryptedChatRepository {
                     val result = executeDmSendAttempt(context, db, currentRow, recipientNameHint)
                     if (result.isSuccess) {
                         val sentMsg = result.getOrThrow()
-                        db.messageDao().updateMessageStatus(
-                            id = sentMsg.id,
-                            status = LocalMessageStatus.SENT,
-                            failReason = null,
-                            retryCount = currentRow.retryCount,
-                            nextRetryAt = 0L
-                        )
-                        return@withLock Result.success(sentMsg.copy(status = LocalMessageStatus.SENT, failReason = null))
+                        db.messageDao().markSentIfPending(sentMsg.id)
+                        val refreshed = db.messageDao().getMessage(sentMsg.id)
+                            ?: sentMsg.copy(status = LocalMessageStatus.SENT, failReason = null)
+                        return@withLock Result.success(refreshed)
                     }
 
                     val err = result.exceptionOrNull() ?: IOException("Unknown error")
@@ -2009,33 +2360,87 @@ object EncryptedChatRepository {
                 val (encryptedMediaBytes, keyBytes, nonceBytes) = withContext(Dispatchers.Default) {
                     E2EEMediaManager.encryptMediaPayload(rawBytes)
                 }
-                val objectPath = "$serverConvId/$clientId.bin"
-                val reqBody = encryptedMediaBytes.toRequestBody("application/octet-stream".toMediaTypeOrNull())
-                val uploadRes = SupabaseClient.api.uploadDmMedia(
-                    auth = token,
-                    path = objectPath,
-                    body = reqBody
-                )
-                if (!uploadRes.isSuccessful && uploadRes.code() != 409) {
-                    return Result.failure(IOException("Storage upload HTTP ${uploadRes.code()}"))
-                }
-                storagePathForRequest = objectPath
-
                 val keyBase64 = Base64.encodeToString(keyBytes, Base64.NO_WRAP)
                 val nonceBase64 = Base64.encodeToString(nonceBytes, Base64.NO_WRAP)
-                val descriptorJson = JSONObject().apply {
-                    put("storage_path", objectPath)
-                    put("media_key", keyBase64)
-                    put("media_nonce", nonceBase64)
-                    put("mime_type", mimeType)
-                    put("message_type", msg.messageType)
-                    msg.mediaDurationSec?.let { put("duration_seconds", it) }
-                    if (msg.messageType == "audio") {
-                        msg.mediaCaption?.takeIf { it.isNotBlank() }?.let { put("file_name", it) }
-                    } else {
-                        msg.mediaCaption?.takeIf { it.isNotBlank() }?.let { put("caption", it) }
+
+                var descriptorJson: String? = null
+                if (AppFlagsRepository.flags.value.chatR2MediaEnabled) {
+                    val sha256Hex = withContext(Dispatchers.Default) {
+                        R2ChatMediaService.sha256Hex(encryptedMediaBytes)
                     }
-                }.toString()
+                    val metaThumb = withContext(Dispatchers.Default) {
+                        R2ChatMediaService.extractMediaMetadataAndTinyThumbnail(
+                            rawBytes = rawBytes,
+                            messageType = msg.messageType,
+                            localFilePath = localFile.absolutePath
+                        )
+                    }
+                    when (val r2Res = R2ChatMediaService.presignAndUpload(
+                        context = context,
+                        recipientId = resolvedUserId,
+                        encryptedBytes = encryptedMediaBytes
+                    )) {
+                        is R2UploadOutcome.Uploaded -> {
+                            storagePathForRequest = null
+                            descriptorJson = R2ChatMediaService.buildR2MediaDescriptorJson(
+                                cdnUrl = r2Res.cdnUrl,
+                                objectKey = r2Res.objectKey,
+                                keyBase64 = keyBase64,
+                                ivBase64 = nonceBase64,
+                                ciphertextSize = encryptedMediaBytes.size,
+                                sha256Hex = sha256Hex,
+                                mimeType = mimeType,
+                                messageType = msg.messageType,
+                                width = metaThumb.width,
+                                height = metaThumb.height,
+                                durationSeconds = msg.mediaDurationSec,
+                                thumbnailBase64 = metaThumb.thumbnailBase64,
+                                caption = if (msg.messageType != "audio") msg.mediaCaption?.takeIf { it.isNotBlank() } else null,
+                                fileName = if (msg.messageType == "audio") msg.mediaCaption?.takeIf { it.isNotBlank() } else null
+                            )
+                        }
+                        R2UploadOutcome.FallbackLegacy -> {
+                            // Server answered 503 r2_not_configured -> fall through seamlessly to legacy dm-media flow
+                        }
+                        is R2UploadOutcome.RateLimited -> {
+                            return Result.failure(R2MediaException(r2Res.userMessage, isPermanent = true))
+                        }
+                        is R2UploadOutcome.NotAllowed -> {
+                            return Result.failure(R2MediaException(r2Res.userMessage, isPermanent = true))
+                        }
+                        is R2UploadOutcome.UploadFailed -> {
+                            return Result.failure(R2MediaException(r2Res.userMessage, isPermanent = false))
+                        }
+                    }
+                }
+
+                if (descriptorJson == null) {
+                    val objectPath = "$serverConvId/$clientId.bin"
+                    val reqBody = encryptedMediaBytes.toRequestBody("application/octet-stream".toMediaTypeOrNull())
+                    val uploadRes = SupabaseClient.api.uploadDmMedia(
+                        auth = token,
+                        path = objectPath,
+                        body = reqBody
+                    )
+                    if (!uploadRes.isSuccessful && uploadRes.code() != 409) {
+                        return Result.failure(IOException("Storage upload HTTP ${uploadRes.code()}"))
+                    }
+                    storagePathForRequest = objectPath
+
+                    descriptorJson = JSONObject().apply {
+                        put("storage_path", objectPath)
+                        put("media_key", keyBase64)
+                        put("media_nonce", nonceBase64)
+                        put("mime_type", mimeType)
+                        put("message_type", msg.messageType)
+                        msg.mediaDurationSec?.let { put("duration_seconds", it) }
+                        if (msg.messageType == "audio") {
+                            msg.mediaCaption?.takeIf { it.isNotBlank() }?.let { put("file_name", it) }
+                        } else {
+                            msg.mediaCaption?.takeIf { it.isNotBlank() }?.let { put("caption", it) }
+                        }
+                    }.toString()
+                }
 
                 E2EEManager.encryptMessageAsync(recipientPublicKey, descriptorJson)
             } else {
@@ -2043,6 +2448,25 @@ object EncryptedChatRepository {
             }
             val encryptMs = (ChatTimingTracker.nowMs() - encryptStartMs).coerceAtLeast(0L)
             ChatTimingTracker.logEncrypt("DM", clientId, encryptMs, recipients = 1)
+
+            // Stage 1 dual-write: publish encrypted payload over Ably first when enabled, then always write mailbox RPC
+            var ablyPublished = false
+            if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+                val ablyRes = AblyManager.publishMessage(
+                    context = context,
+                    peerUserId = resolvedUserId,
+                    cid = clientId,
+                    ciphertext = ciphertext,
+                    nonce = "",
+                    messageType = msg.messageType
+                )
+                if (ablyRes.isSuccess) {
+                    ablyPublished = true
+                    db.messageDao().markSentIfPending(msg.id)
+                } else {
+                    Log.w(TAG, "Ably publish fell back to mailbox for $clientId: ${ablyRes.exceptionOrNull()?.javaClass?.simpleName}")
+                }
+            }
 
             val sendStartMs = ChatTimingTracker.nowMs()
             val sendResp = SupabaseClient.api.sendDmMessage(
@@ -2080,6 +2504,10 @@ object EncryptedChatRepository {
             }
             if (sendResp.code() == 401 || sendResp.code() == 403) {
                 publicKeyCache.remove(resolvedUserId)
+            }
+            if (ablyPublished) {
+                Log.w(TAG, "Mailbox RPC HTTP ${sendResp.code()} after Ably publish succeeded for $clientId")
+                return Result.success(msg.copy(conversationId = serverConvId, status = LocalMessageStatus.SENT, failReason = null))
             }
             Result.failure(IllegalStateException("Failed to send message: HTTP ${sendResp.code()}"))
         } catch (e: Exception) {
@@ -2135,6 +2563,9 @@ object EncryptedChatRepository {
                 val parsed = parseUuidResponse(rpcResp.body()?.string()?.trim().orEmpty())
                     ?: return@withContext Result.failure(IllegalStateException("Failed to get valid conversation ID"))
                 verifiedServerConvIds.add(parsed)
+                if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+                    AblyManager.refreshAuthorizationSuspend(context, "new_conversation")
+                }
                 parsed
             }
             val serverConvId = resolveOrConfirmServerConversationId(
@@ -2177,6 +2608,22 @@ object EncryptedChatRepository {
             val ciphertext = E2EEManager.encryptMessageAsync(recipientPublicKey, text)
             ChatTimingTracker.logEncrypt("DM", clientId, (ChatTimingTracker.nowMs() - encStart).coerceAtLeast(0L))
 
+            var ablyPublished = false
+            if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+                val ablyRes = AblyManager.publishMessage(
+                    context = context,
+                    peerUserId = resolvedUserId,
+                    cid = clientId,
+                    ciphertext = ciphertext,
+                    nonce = "",
+                    messageType = "text"
+                )
+                if (ablyRes.isSuccess) {
+                    ablyPublished = true
+                    db.messageDao().markSentIfPending(clientId)
+                }
+            }
+
             val sendStart = ChatTimingTracker.nowMs()
             val sendResp = SupabaseClient.api.sendDmMessage(
                 apiKey = BuildConfig.SUPABASE_ANON_KEY,
@@ -2200,12 +2647,15 @@ object EncryptedChatRepository {
                     db.messageDao().updateMessageStatus(clientId, LocalMessageStatus.FAILED, "You can't send messages to this user", 1, 0L)
                     return@withContext Result.failure(UserBlockedException())
                 }
-                db.messageDao().updateMessageStatus(clientId, LocalMessageStatus.FAILED, "Failed to send — tap to retry", 1, 0L)
-                return@withContext Result.failure(IllegalStateException("Failed to send message: code ${sendResp.code()}"))
+                if (!ablyPublished) {
+                    db.messageDao().updateMessageStatus(clientId, LocalMessageStatus.FAILED, "Failed to send — tap to retry", 1, 0L)
+                    return@withContext Result.failure(IllegalStateException("Failed to send message: code ${sendResp.code()}"))
+                }
             }
 
-            db.messageDao().updateMessageStatus(clientId, LocalMessageStatus.SENT, null, 0, 0L)
-            Result.success(optimistic.copy(status = LocalMessageStatus.SENT))
+            db.messageDao().markSentIfPending(clientId)
+            val finalRow = db.messageDao().getMessage(clientId) ?: optimistic.copy(status = LocalMessageStatus.SENT)
+            Result.success(finalRow)
         } catch (e: Exception) {
             Log.e(TAG, "Error sending message", e)
             Result.failure(e)
@@ -2425,6 +2875,9 @@ object EncryptedChatRepository {
         }
         if (isServerVerified) {
             verifiedServerConvIds.add(convId)
+            if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+                AblyManager.refreshAuthorization("new_conversation")
+            }
         } else {
             offlineTempConvIds.add(convId)
         }
@@ -2597,6 +3050,19 @@ object EncryptedChatRepository {
             val ciphertext = E2EEManager.encryptMessageAsync(recipientPublicKey, payloadObj.toString())
             val reactionMsgId = UUID.randomUUID().toString()
 
+            var ablyReactionSent = false
+            if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+                val ablyRes = AblyManager.publishMessage(
+                    context = context,
+                    peerUserId = resolvedUserId,
+                    cid = reactionMsgId,
+                    ciphertext = ciphertext,
+                    nonce = "",
+                    messageType = "reaction"
+                )
+                ablyReactionSent = ablyRes.isSuccess
+            }
+
             var sendResp = SupabaseClient.api.sendDmMessage(
                 apiKey = BuildConfig.SUPABASE_ANON_KEY,
                 auth = token,
@@ -2643,13 +3109,15 @@ object EncryptedChatRepository {
                 if (sendResp.code() == 403 || sendResp.code() == 401) {
                     publicKeyCache.remove(resolvedUserId)
                 }
-                val errMsg = "sendDmReaction failed HTTP ${sendResp.code()}: $errBody"
-                Log.w(TAG, errMsg)
-                com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
-                    source = "DmReaction",
-                    message = "HTTP ${sendResp.code()} sending DM reaction"
-                )
-                return@withContext Result.failure(IllegalStateException(errMsg))
+                if (!ablyReactionSent) {
+                    val errMsg = "sendDmReaction failed HTTP ${sendResp.code()}: $errBody"
+                    Log.w(TAG, errMsg)
+                    com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
+                        source = "DmReaction",
+                        message = "HTTP ${sendResp.code()} sending DM reaction"
+                    )
+                    return@withContext Result.failure(IllegalStateException(errMsg))
+                }
             }
 
             Result.success(Unit)

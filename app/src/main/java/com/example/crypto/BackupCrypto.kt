@@ -58,6 +58,7 @@ data class BackupHeader(
 
 object BackupCrypto {
     private const val TAG = "BackupCrypto"
+    private const val RESTORE_TAG = "FT_RESTORE"
     private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
     private const val PBKDF2_ITERATIONS = 600_000
     private const val KEY_SIZE_BITS = 256
@@ -269,6 +270,7 @@ object BackupCrypto {
                 .putString(PREF_WRAPPED_ZERO_PIN_BK, base64)
                 .apply()
         } catch (e: Exception) {
+            Log.e(RESTORE_TAG, "saveZeroPinBackupKeyToKeystore failed: ${e.javaClass.simpleName}: ${e.message}")
             Log.e(TAG, "Failed to save zero-PIN backup key to Keystore: ${e.javaClass.simpleName}")
         }
     }
@@ -276,7 +278,7 @@ object BackupCrypto {
     fun loadZeroPinBackupKeyFromKeystore(context: Context, uid: String? = null): ByteArray? {
         val resolvedUid = uid?.takeIf { it.isNotBlank() } ?: com.example.ActiveUserManager.getActiveUid(context) ?: return null
         val base64 = context.getSharedPreferences(com.example.ActiveUserManager.backupKeystorePrefsName(resolvedUid), Context.MODE_PRIVATE)
-            .getString(PREF_WRAPPED_ZERO_PIN_BK, null) ?: return null
+            .getString(PREF_WRAPPED_ZERO_PIN_BK, null)?.trim() ?: return null
         return try {
             val payloadBytes = Base64.getDecoder().decode(base64)
             if (payloadBytes.size <= NONCE_SIZE_BYTES) return null
@@ -295,6 +297,7 @@ object BackupCrypto {
             val key = cipher.doFinal(ciphertext)
             if (key.size == 32) key else null
         } catch (e: Exception) {
+            Log.e(RESTORE_TAG, "loadZeroPinBackupKeyFromKeystore failed: ${e.javaClass.simpleName}: ${e.message}")
             Log.e(TAG, "Failed to load zero-PIN backup key from Keystore: ${e.javaClass.simpleName}")
             null
         }
@@ -327,6 +330,7 @@ object BackupCrypto {
                 .putString(PREF_WRAPPED_VAULT_KEY, base64)
                 .apply()
         } catch (e: Exception) {
+            Log.e(RESTORE_TAG, "saveVaultKeyToKeystore failed: ${e.javaClass.simpleName}: ${e.message}")
             Log.e(TAG, "Failed to save vault key to Keystore", e)
         }
     }
@@ -334,7 +338,7 @@ object BackupCrypto {
     fun loadVaultKeyFromKeystore(context: Context, uid: String? = null): ByteArray? {
         val resolvedUid = uid?.takeIf { it.isNotBlank() } ?: com.example.ActiveUserManager.getActiveUid(context) ?: return null
         val base64 = context.getSharedPreferences(com.example.ActiveUserManager.backupKeystorePrefsName(resolvedUid), Context.MODE_PRIVATE)
-            .getString(PREF_WRAPPED_VAULT_KEY, null) ?: return null
+            .getString(PREF_WRAPPED_VAULT_KEY, null)?.trim() ?: return null
         return try {
             val payloadBytes = Base64.getDecoder().decode(base64)
             if (payloadBytes.size <= NONCE_SIZE_BYTES) return null
@@ -352,6 +356,7 @@ object BackupCrypto {
 
             cipher.doFinal(ciphertext)
         } catch (e: Exception) {
+            Log.e(RESTORE_TAG, "loadVaultKeyFromKeystore failed: ${e.javaClass.simpleName}: ${e.message}")
             Log.e(TAG, "Failed to load vault key from Keystore", e)
             null
         }

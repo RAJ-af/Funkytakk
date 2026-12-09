@@ -18,7 +18,7 @@ import net.sqlcipher.database.SupportFactory
         LocalMessageTranslation::class,
         InboxFailureEntity::class
     ],
-    version = 11,
+    version = 13,
     exportSchema = false
 )
 abstract class EncryptedChatDatabase : RoomDatabase() {
@@ -73,6 +73,29 @@ abstract class EncryptedChatDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_11_12 = object : androidx.room.migration.Migration(11, 12) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("UPDATE dm_messages SET clientId = NULL WHERE clientId = ''")
+                db.execSQL(
+                    "DELETE FROM dm_messages WHERE clientId IS NOT NULL AND rowid NOT IN (" +
+                        "SELECT MAX(rowid) FROM dm_messages WHERE clientId IS NOT NULL GROUP BY clientId)"
+                )
+                db.execSQL("DROP INDEX IF EXISTS index_dm_messages_clientId")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_dm_messages_clientId ON dm_messages(clientId)")
+            }
+        }
+
+        internal val MIGRATION_12_13 = object : androidx.room.migration.Migration(12, 13) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE dm_messages ADD COLUMN mediaSha256 TEXT")
+                db.execSQL("ALTER TABLE dm_messages ADD COLUMN mediaObjectKey TEXT")
+                db.execSQL("ALTER TABLE dm_messages ADD COLUMN mediaWidth INTEGER")
+                db.execSQL("ALTER TABLE dm_messages ADD COLUMN mediaHeight INTEGER")
+                db.execSQL("ALTER TABLE dm_messages ADD COLUMN mediaThumbnail TEXT")
+                db.execSQL("ALTER TABLE dm_messages ADD COLUMN mediaDeliveredAckPending INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context, vaultKey: ByteArray, uid: String? = null): EncryptedChatDatabase {
             val effectiveUid = uid?.trim()?.takeIf { it.isNotBlank() }
                 ?: com.example.ActiveUserManager.getActiveUid(context)
@@ -124,7 +147,7 @@ abstract class EncryptedChatDatabase : RoomDatabase() {
                 com.example.ActiveUserManager.dbName(effectiveUid)
             )
                 .openHelperFactory(openHelperFactory)
-                .addMigrations(MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .fallbackToDestructiveMigration()
                 .build()
         }

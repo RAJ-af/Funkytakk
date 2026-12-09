@@ -44,6 +44,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object BackupKeyManager {
     private const val TAG = "BackupKeyManager"
+    private const val RESTORE_TAG = "FT_RESTORE"
     private const val KEY_LENGTH_BYTES = 32
     private const val KEY_CHECK_INFO = "funkytalk-backup-check"
     private const val KEY_NAME_PREFIX = "ft_backup_key_"
@@ -114,11 +115,12 @@ object BackupKeyManager {
                     .build()
                 val response = client.retrieveBytes(req).await()
                 val bytes = response.blockstoreDataMap[keyName]?.bytes
+                Log.i(RESTORE_TAG, "block_store read keyFound=${bytes != null} byteLen=${bytes?.size ?: 0}")
                 if (bytes != null && bytes.size == KEY_LENGTH_BYTES) bytes else null
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                Log.w(TAG, "Block Store read skipped: ${t.javaClass.simpleName}")
+                Log.w(RESTORE_TAG, "block_store read skipped: ${t.javaClass.simpleName}: ${t.message}")
                 null
             }
         }
@@ -193,6 +195,7 @@ object BackupKeyManager {
         override suspend fun status(context: Context, bearerToken: String): KeyStatusResponse {
             val payload = JSONObject().put("action", "status").toString()
             val (code, body) = executePost(bearerToken, payload, "status")
+            Log.i(RESTORE_TAG, "backup-key status http=$code")
             if (code == 401) throw CloudBackupError.Unauthenticated(401)
             if (code !in 200..299) throw mapHttpError("status", code, body)
             return parseStatusJson(body)
@@ -201,6 +204,7 @@ object BackupKeyManager {
         override suspend fun get(context: Context, bearerToken: String): KeyFetchResponse {
             val payload = JSONObject().put("action", "get").toString()
             val (code, body) = executePost(bearerToken, payload, "get")
+            Log.i(RESTORE_TAG, "backup-key get http=$code")
             if (code == 401) throw CloudBackupError.Unauthenticated(401)
             if (code !in 200..299) throw mapHttpError("get", code, body)
             return parseGetJson(body)
@@ -257,6 +261,10 @@ object BackupKeyManager {
         return "$KEY_NAME_PREFIX$hex16"
     }
 
+    internal fun keyCheckPrefix(keyCheck: String?): String {
+        return keyCheck?.trim()?.take(4)?.takeIf { it.isNotEmpty() } ?: "none"
+    }
+
     internal fun computeKeyCheck(backupKey: ByteArray): String {
         require(backupKey.size == KEY_LENGTH_BYTES) { "Invalid backup key length" }
         val mac = Mac.getInstance("HmacSHA256")
@@ -306,33 +314,50 @@ object BackupKeyManager {
         operationMutex.withLock {
             // (a) local Keystore-wrapped copy, (b) else Block Store
             val fromKeystore = keyStore.loadKey(context, uid)?.takeIf { it.size == KEY_LENGTH_BYTES }
-            val candidateKey = fromKeystore ?: blockStore.readKey(context, bsKeyName)?.takeIf { it.size == KEY_LENGTH_BYTES }
+            val fromBlockStore = if (fromKeystore == null) {
+                blockStore.readKey(context, bsKeyName)?.takeIf { it.size == KEY_LENGTH_BYTES }
+            } else null
+            val candidateKey = fromKeystore ?: fromBlockStore
+            val candidateSource = when {
+                fromKeystore != null -> "local"
+                fromBlockStore != null -> "block_store"
+                else -> "none"
+            }
 
             // (c) Verify key_check against server status (or fetch/create on server)
             val status = withAuthRetryOnce(context, server) { token ->
                 server.status(context, token)
             }
 
+            val localCheck = candidateKey?.let { computeKeyCheck(it) }
+            val serverCheck = status.keyCheck?.trim()?.takeIf { it.isNotEmpty() }
+            Log.i(
+                RESTORE_TAG,
+                "ensureKey status exists=${status.exists} keySource=$candidateSource localCheck=${keyCheckPrefix(localCheck)} serverCheck=${keyCheckPrefix(serverCheck)}"
+            )
+
             if (status.exists) {
-                val localCheck = candidateKey?.let { computeKeyCheck(it) }
-                if (candidateKey != null && !status.keyCheck.isNullOrBlank() && localCheck == status.keyCheck) {
+                if (candidateKey != null && !serverCheck.isNullOrBlank() && localCheck == serverCheck) {
                     if (fromKeystore == null) {
                         keyStore.saveKey(context, uid, candidateKey)
                     } else {
                         // Keep Block Store hydrated in case it was cleared or never synced to cloud backup
                         blockStore.writeKey(context, bsKeyName, candidateKey)
                     }
-                    Log.i(TAG, "ensureKey verified via key_check match")
+                    Log.i(RESTORE_TAG, "ensureKey resolved source=$candidateSource keyCheck=${keyCheckPrefix(localCheck)}")
                     return@withLock candidateKey
                 }
 
                 // Either missing locally or key_check mismatched -> server key wins
                 if (candidateKey != null) {
-                    Log.w(TAG, "Local backup key_check mismatch; fetching canonical key from server")
+                    Log.w(
+                        RESTORE_TAG,
+                        "ensureKey mismatch source=$candidateSource localCheck=${keyCheckPrefix(localCheck)} serverCheck=${keyCheckPrefix(serverCheck)}; fetching server key"
+                    )
                 }
                 val fetched = fetchVerifiedKeyFromServer(context, server)
                 persistEverywhere(context, uid, bsKeyName, fetched, keyStore, blockStore)
-                Log.i(TAG, "ensureKey synced server key to Keystore and Block Store")
+                Log.i(RESTORE_TAG, "ensureKey resolved source=server keyCheck=${keyCheckPrefix(computeKeyCheck(fetched))}")
                 return@withLock fetched
             }
 
@@ -347,14 +372,15 @@ object BackupKeyManager {
             when (putResult) {
                 PutResult.Success -> {
                     persistEverywhere(context, uid, bsKeyName, newKey, keyStore, blockStore)
-                    Log.i(TAG, "ensureKey registered new backup key on server, Keystore, and Block Store")
+                    Log.i(RESTORE_TAG, "ensureKey registered new server key keyCheck=${keyCheckPrefix(computeKeyCheck(newKey))}")
                     newKey
                 }
                 PutResult.KeyExistsDifferent -> {
                     // Another device created a key first; server key wins
-                    Log.w(TAG, "ensureKey put hit 409 key_exists_different; adopting server key")
+                    Log.w(RESTORE_TAG, "ensureKey put hit 409 key_exists_different; adopting server key")
                     val fetched = fetchVerifiedKeyFromServer(context, server)
                     persistEverywhere(context, uid, bsKeyName, fetched, keyStore, blockStore)
+                    Log.i(RESTORE_TAG, "ensureKey resolved source=server_409 keyCheck=${keyCheckPrefix(computeKeyCheck(fetched))}")
                     fetched
                 }
             }
@@ -453,7 +479,16 @@ object BackupKeyManager {
             throw CloudBackupError.ServiceUnavailable("invalid_key_length", 500, "Backup is temporarily unavailable")
         }
         val computedCheck = computeKeyCheck(keyBytes)
-        if (fetched.keyCheck.isNotBlank() && computedCheck != fetched.keyCheck) {
+        val serverCheck = fetched.keyCheck.trim()
+        Log.i(
+            RESTORE_TAG,
+            "server key fetched computedCheck=${keyCheckPrefix(computedCheck)} serverCheck=${keyCheckPrefix(serverCheck)}"
+        )
+        if (serverCheck.isNotBlank() && computedCheck != serverCheck) {
+            Log.e(
+                RESTORE_TAG,
+                "server key_check mismatch computed=${keyCheckPrefix(computedCheck)} server=${keyCheckPrefix(serverCheck)}"
+            )
             throw CloudBackupError.DecryptionFailed(message = "Server backup key check verification failed.")
         }
         return keyBytes
@@ -477,11 +512,13 @@ object BackupKeyManager {
 
     internal fun parseStatusJson(rawBody: String): KeyStatusResponse {
         val obj = JSONObject(rawBody)
+        val rawCheck = obj.optString("key_check", "").trim()
+        val rawCreated = obj.optString("created_at", "").trim()
         return KeyStatusResponse(
             exists = obj.optBoolean("exists", false),
             keyVersion = obj.optInt("key_version", 1),
-            keyCheck = obj.optString("key_check", "").takeIf { it.isNotBlank() && it != "null" },
-            createdAt = obj.optString("created_at", "").takeIf { it.isNotBlank() && it != "null" }
+            keyCheck = rawCheck.takeIf { it.isNotBlank() && it != "null" },
+            createdAt = rawCreated.takeIf { it.isNotBlank() && it != "null" }
         )
     }
 
@@ -489,11 +526,13 @@ object BackupKeyManager {
         val obj = JSONObject(rawBody)
         val b64 = obj.optString("backup_key", "").trim()
         if (b64.isEmpty()) {
+            Log.e(RESTORE_TAG, "server backup-key get returned empty key")
             throw CloudBackupError.ServiceUnavailable("empty_key", 500, "Backup is temporarily unavailable")
         }
         val decoded = try {
             Base64.getDecoder().decode(b64)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(RESTORE_TAG, "server backup-key Base64 decode failed: ${e.javaClass.simpleName}: ${e.message}")
             throw CloudBackupError.ServiceUnavailable("invalid_key_encoding", 500, "Backup is temporarily unavailable")
         }
         if (decoded.size != KEY_LENGTH_BYTES) {

@@ -68,6 +68,12 @@ interface DmMessageDao {
         nextRetryAt: Long = 0L
     )
 
+    @Query("UPDATE dm_messages SET status = 'SENT', failReason = NULL, retryCount = 0, nextRetryAt = 0 WHERE id = :id AND status IN ('SENDING', 'FAILED')")
+    suspend fun markSentIfPending(id: String)
+
+    @Query("UPDATE dm_messages SET status = 'DELIVERED', failReason = NULL WHERE (id = :idOrClientId OR clientId = :idOrClientId) AND isOutgoing = 1 AND status != 'DELIVERED'")
+    suspend fun markDelivered(idOrClientId: String): Int
+
     @Query("UPDATE dm_messages SET conversationId = :newConversationId WHERE conversationId = :oldConversationId")
     suspend fun updateMessagesConversationId(oldConversationId: String, newConversationId: String)
 
@@ -81,6 +87,9 @@ interface DmMessageDao {
     suspend fun insertMessageIgnore(message: LocalDmMessage)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMessageIgnoreReturningId(message: LocalDmMessage): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMessagesIgnore(messages: List<LocalDmMessage>)
 
     @Query("DELETE FROM dm_messages WHERE id = :id")
@@ -91,6 +100,9 @@ interface DmMessageDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM dm_messages WHERE id = :id)")
     suspend fun messageExists(id: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM dm_messages WHERE id = :key OR clientId = :key)")
+    suspend fun existsByIdOrClientId(key: String): Boolean
 
     @Query("DELETE FROM dm_messages WHERE conversationId = :conversationId")
     suspend fun clearConversationMessages(conversationId: String)
@@ -109,6 +121,13 @@ interface DmMessageDao {
     suspend fun getPendingOrFailedMediaDownloads(): List<LocalDmMessage>
 
     @Query(
+        "SELECT * FROM dm_messages WHERE isOutgoing = 0 " +
+            "AND mediaDeliveredAckPending = 1 " +
+            "AND mediaObjectKey IS NOT NULL AND mediaObjectKey != ''"
+    )
+    suspend fun getPendingDeliveredAckMedia(): List<LocalDmMessage>
+
+    @Query(
         "SELECT * FROM dm_messages WHERE messageType IN ('image', 'voice', 'video', 'audio') " +
             "ORDER BY timestamp DESC LIMIT 20"
     )
@@ -120,15 +139,20 @@ interface DmMessageDao {
     @Query(
         "UPDATE dm_messages SET text = :text, localMediaPath = :localMediaPath, " +
             "mediaMimeType = COALESCE(:mediaMimeType, mediaMimeType), " +
-            "storagePath = NULL, mediaKey = NULL, mediaNonce = NULL, " +
-            "mediaDownloadState = 'READY', mediaFailReason = NULL WHERE id = :id"
+            "storagePath = NULL, mediaKey = NULL, mediaNonce = NULL, mediaSha256 = NULL, " +
+            "mediaDownloadState = 'READY', mediaFailReason = NULL, " +
+            "mediaDeliveredAckPending = :deliveredAckPending WHERE id = :id"
     )
     suspend fun markMediaDownloadReady(
         id: String,
         text: String,
         localMediaPath: String,
-        mediaMimeType: String?
+        mediaMimeType: String?,
+        deliveredAckPending: Boolean = false
     )
+
+    @Query("UPDATE dm_messages SET mediaDeliveredAckPending = 0 WHERE id = :id")
+    suspend fun markMediaDeliveredAcked(id: String)
 
     @Transaction
     suspend fun insertMediaDescriptorAndConversation(
@@ -174,6 +198,54 @@ interface DmMessageDao {
                 unreadDelta = unreadDelta
             )
         }
+    }
+
+    @Transaction
+    suspend fun insertMediaDescriptorIgnoreAndConversation(
+        message: LocalDmMessage,
+        conversationDao: DmConversationDao,
+        partnerName: String,
+        partnerAvatar: String?,
+        partnerFlag: String?,
+        previewText: String,
+        unreadDelta: Int
+    ): Boolean {
+        val insertedRowId = insertMessageIgnoreReturningId(message)
+        if (insertedRowId == -1L) return false
+        val existingConv = conversationDao.getConversation(message.conversationId)
+        if (existingConv == null) {
+            conversationDao.insertOrUpdate(
+                LocalDmConversation(
+                    id = message.conversationId,
+                    otherUserId = message.senderId,
+                    otherUserName = partnerName,
+                    otherUserAvatar = partnerAvatar,
+                    otherUserFlag = partnerFlag,
+                    lastMessageText = previewText,
+                    lastMessageType = message.messageType,
+                    lastMessageTime = message.timestamp,
+                    unreadCount = unreadDelta
+                )
+            )
+        } else if (message.timestamp >= existingConv.lastMessageTime) {
+            conversationDao.updateLastMessageAndProfile(
+                conversationId = message.conversationId,
+                text = previewText,
+                time = message.timestamp,
+                unreadDelta = unreadDelta,
+                name = partnerName,
+                avatar = partnerAvatar,
+                flag = partnerFlag
+            )
+        } else if (unreadDelta > 0) {
+            conversationDao.updateLastMessage(
+                conversationId = message.conversationId,
+                text = existingConv.lastMessageText,
+                time = existingConv.lastMessageTime,
+                unreadDelta = unreadDelta
+            )
+        }
+        return true
     }
 
     @Transaction

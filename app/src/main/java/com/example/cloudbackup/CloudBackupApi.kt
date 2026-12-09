@@ -68,6 +68,7 @@ data class CloudBackupStatus(
  */
 object CloudBackupApi {
     private const val TAG = "CloudBackupApi"
+    private const val RESTORE_TAG = "FT_RESTORE"
     private const val MAX_TRANSFER_ATTEMPTS = 3
     private val TRANSFER_RETRY_BACKOFF_MS = longArrayOf(1000L, 2500L)
 
@@ -130,7 +131,10 @@ object CloudBackupApi {
         }
 
         return SupabaseSessionManager.getAuthenticatedBearerToken(context)
-            ?: throw CloudBackupError.Unauthenticated()
+            ?: run {
+                Log.e(RESTORE_TAG, "auth token missing after refresh")
+                throw CloudBackupError.Unauthenticated()
+            }
     }
 
     suspend fun requestUploadUrl(
@@ -200,7 +204,9 @@ object CloudBackupApi {
             .build()
 
         executeEdgeRequest(req, "list_backups") { rawBody ->
-            parseListBackupsJson(rawBody)
+            parseListBackupsJson(rawBody).also { parsed ->
+                Log.i(RESTORE_TAG, "list-backups ok objects=${parsed.objects.size} totalBytes=${parsed.totalBytes} complete=${parsed.complete}")
+            }
         }
     }
 
@@ -330,7 +336,7 @@ object CloudBackupApi {
             val tempFile = File(parent ?: context.cacheDir, "${targetFile.name}.${UUID.randomUUID()}.tmp")
 
             try {
-                Log.i(TAG, "B2 GET start object=$safeLabel expectedSize=${expectedSizeBytes ?: -1L} attempt=${attempt + 1}")
+                Log.i(RESTORE_TAG, "b2 download start object=$safeLabel expectedBytes=${expectedSizeBytes ?: -1L} attempt=${attempt + 1}")
                 val getReq = Request.Builder()
                     .url(ticket.downloadUrl)
                     .get()
@@ -342,8 +348,8 @@ object CloudBackupApi {
                         val errSnippet = runCatching { resp.body?.string()?.take(2048) }.getOrNull()
                         val b2XmlCode = parseB2XmlErrorCode(errSnippet)
                         Log.w(
-                            TAG,
-                            "B2 GET failed object=$safeLabel http=$httpCode b2Code=${b2XmlCode ?: "none"} attempt=${attempt + 1}"
+                            RESTORE_TAG,
+                            "b2 download failed object=$safeLabel http=$httpCode b2Code=${b2XmlCode ?: "none"} attempt=${attempt + 1}"
                         )
                         lastError = mapB2TransferHttpError(httpCode, b2XmlCode, isUpload = false)
                         tempFile.delete()
@@ -355,7 +361,7 @@ object CloudBackupApi {
 
                     val body = resp.body
                     if (body == null) {
-                        Log.w(TAG, "B2 GET empty body object=$safeLabel http=${resp.code} attempt=${attempt + 1}")
+                        Log.w(RESTORE_TAG, "b2 download empty body object=$safeLabel http=${resp.code} attempt=${attempt + 1}")
                         lastError = CloudBackupError.DownloadFailed(resp.code, "empty_body", "Download failed (${resp.code})")
                         tempFile.delete()
                         continue
@@ -374,8 +380,8 @@ object CloudBackupApi {
 
                     val actualBytes = tempFile.length()
                     Log.i(
-                        TAG,
-                        "B2 GET finished object=$safeLabel http=${resp.code} downloaded=$actualBytes expected=${expectedSizeBytes ?: -1L}"
+                        RESTORE_TAG,
+                        "b2 download ok object=$safeLabel http=${resp.code} bytes=$actualBytes expectedBytes=${expectedSizeBytes ?: -1L}"
                     )
 
                     if (actualBytes <= 0L || (expectedSizeBytes != null && expectedSizeBytes > 0L && actualBytes != expectedSizeBytes)) {
@@ -430,8 +436,11 @@ object CloudBackupApi {
                 val rawBody = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     val mapped = parseErrorResponse(resp.code, rawBody)
-                    Log.w(TAG, "Edge call op=$operationLabel http=${resp.code} code=${mapped.code}")
+                    Log.w(RESTORE_TAG, "edge call failed op=$operationLabel http=${resp.code} code=${mapped.code}")
                     throw mapped
+                }
+                if (operationLabel == "download_url") {
+                    Log.i(RESTORE_TAG, "edge call ok op=download_url http=${resp.code}")
                 }
                 return parser(rawBody)
             }
@@ -440,10 +449,10 @@ object CloudBackupApi {
         } catch (e: CloudBackupError) {
             throw e
         } catch (e: IOException) {
-            Log.w(TAG, "Edge call network failure op=$operationLabel err=${e.javaClass.simpleName}")
+            Log.w(RESTORE_TAG, "edge call network failure op=$operationLabel err=${e.javaClass.simpleName}: ${e.message}")
             throw CloudBackupError.NetworkError(e)
         } catch (e: Exception) {
-            Log.w(TAG, "Edge call parse failure op=$operationLabel err=${e.javaClass.simpleName}")
+            Log.w(RESTORE_TAG, "edge call parse failure op=$operationLabel err=${e.javaClass.simpleName}: ${e.message}")
             throw CloudBackupError.Unknown(null, message = e.message ?: "Unexpected edge error")
         }
     }

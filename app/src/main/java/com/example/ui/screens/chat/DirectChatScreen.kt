@@ -78,6 +78,7 @@ private fun mapDmStatus(msg: LocalDmMessage): MessageStatus? {
     if (!msg.isOutgoing) return null
     return when (msg.status) {
         LocalMessageStatus.SENDING -> MessageStatus.Sending
+        LocalMessageStatus.DELIVERED -> MessageStatus.Delivered
         LocalMessageStatus.FAILED -> MessageStatus.Failed
         else -> MessageStatus.Sent
     }
@@ -187,6 +188,12 @@ fun DirectChatScreen(
     var isChatBlocked by remember { mutableStateOf(false) }
     val blockedUserIds by BlockRepository.blockedUserIds.collectAsState()
     val isPartnerBlockedLocally = partnerUserId.isNotBlank() && blockedUserIds.contains(partnerUserId)
+    val typingPeers by com.example.realtime.AblyManager.typingPeers.collectAsState()
+    val isPartnerTyping = appFlags.chatAblyEnabled &&
+        partnerUserId.isNotBlank() &&
+        !isChatBlocked &&
+        !isPartnerBlockedLocally &&
+        typingPeers.containsKey(partnerUserId)
 
     val callAudioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -568,7 +575,8 @@ fun DirectChatScreen(
                             timestamp = m.timestamp,
                             isOutgoing = m.isOutgoing,
                             downloadState = m.mediaDownloadState,
-                            failReason = m.mediaFailReason
+                            failReason = m.mediaFailReason,
+                            thumbnailBase64 = m.mediaThumbnail
                         )
                     }
                     items.add(
@@ -810,23 +818,35 @@ fun DirectChatScreen(
                                             }
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (resolvedIsOnline) Color(0xFF22C55E) else Color(0xFF94A3B8))
-                                            )
-                                            Spacer(modifier = Modifier.width(5.dp))
-                                            val statusTxt = if (resolvedIsOnline) "Active now" else "Offline"
-                                            val displayLocation = if (resolvedCountryName.isNotBlank()) "$statusTxt · $resolvedCountryName" else statusTxt
-                                            Text(
-                                                text = displayLocation,
-                                                color = if (resolvedIsOnline) Color(0xFF16A34A) else colors.textSecondary,
-                                                fontSize = 11.5f.chatSp(),
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            if (isPartnerTyping) {
+                                                Text(
+                                                    text = "typing...",
+                                                    color = colors.accentIn,
+                                                    fontSize = 11.5f.chatSp(),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.testTag("direct_chat_typing_indicator")
+                                                )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (resolvedIsOnline) Color(0xFF22C55E) else Color(0xFF94A3B8))
+                                                )
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                val statusTxt = if (resolvedIsOnline) "Active now" else "Offline"
+                                                val displayLocation = if (resolvedCountryName.isNotBlank()) "$statusTxt · $resolvedCountryName" else statusTxt
+                                                Text(
+                                                    text = displayLocation,
+                                                    color = if (resolvedIsOnline) Color(0xFF16A34A) else colors.textSecondary,
+                                                    fontSize = 11.5f.chatSp(),
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -984,6 +1004,9 @@ fun DirectChatScreen(
                             inputText = it
                             if (isEmojiPickerOpen && it.isNotEmpty()) {
                                 isEmojiPickerOpen = false
+                            }
+                            if (it.isNotEmpty() && appFlags.chatAblyEnabled && !isChatBlocked && !isPartnerBlockedLocally) {
+                                com.example.realtime.AblyManager.sendTyping(context, partnerUserId)
                             }
                         },
                         onSend = {
@@ -1240,6 +1263,7 @@ fun DirectChatScreen(
                                     when {
                                         failedMsgInAlbum != null -> MessageStatus.Failed
                                         item.messages.any { it.status == LocalMessageStatus.SENDING } -> MessageStatus.Sending
+                                        item.messages.all { it.status == LocalMessageStatus.DELIVERED } -> MessageStatus.Delivered
                                         else -> MessageStatus.Sent
                                     }
                                 }

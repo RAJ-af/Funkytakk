@@ -248,7 +248,11 @@ class MediaAndMigrationUnitTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, EncryptedChatDatabase::class.java, dbName)
-            .addMigrations(EncryptedChatDatabase.MIGRATION_10_11)
+            .addMigrations(
+                EncryptedChatDatabase.MIGRATION_10_11,
+                EncryptedChatDatabase.MIGRATION_11_12,
+                EncryptedChatDatabase.MIGRATION_12_13
+            )
             .allowMainThreadQueries()
             .build()
 

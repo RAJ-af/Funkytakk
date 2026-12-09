@@ -176,10 +176,18 @@ object VaultSecurityManager {
      */
     fun getOrCreateRestoreDbKeyIfUnconfigured(context: Context): ByteArray? {
         getVaultKeyForBackgroundBackup(context)?.let { return it }
-        val uid = resolveUid(context) ?: return null
-        if (isVaultConfigured(context)) return null
+        val uid = resolveUid(context)
+        if (uid == null) {
+            Log.e("FT_RESTORE", "getOrCreateRestoreDbKeyIfUnconfigured: activeUid is null")
+            return null
+        }
+        if (isVaultConfigured(context)) {
+            Log.w("FT_RESTORE", "getOrCreateRestoreDbKeyIfUnconfigured: vault already configured & locked for uid present")
+            return null
+        }
         val freshKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
         BackupCrypto.saveVaultKeyToKeystore(context, freshKey, uid)
+        Log.i("FT_RESTORE", "getOrCreateRestoreDbKeyIfUnconfigured: generated fresh local SQLCipher key")
         return freshKey
     }
 
@@ -291,9 +299,9 @@ object VaultSecurityManager {
             val ivBase64 = prefs.getString(PREF_PASSWORD_IV, null)
                 ?: return@withContext Result.failure(IllegalStateException("Corrupted vault state"))
 
-            val salt = Base64.decode(saltBase64, Base64.DEFAULT)
-            val wrappedVaultKey = Base64.decode(wrappedBase64, Base64.DEFAULT)
-            val iv = Base64.decode(ivBase64, Base64.DEFAULT)
+            val salt = Base64.decode(saltBase64.trim(), Base64.NO_WRAP)
+            val wrappedVaultKey = Base64.decode(wrappedBase64.trim(), Base64.NO_WRAP)
+            val iv = Base64.decode(ivBase64.trim(), Base64.NO_WRAP)
 
             val kek = deriveKek(password.toCharArray(), salt)
             val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
@@ -375,7 +383,7 @@ object VaultSecurityManager {
             val prefs = getPrefsForUid(context, uid)
             val ivBase64 = prefs.getString(PREF_BIOMETRIC_IV, null)
                 ?: return Result.failure(IllegalStateException("Biometric unlock not configured"))
-            val iv = Base64.decode(ivBase64, Base64.DEFAULT)
+            val iv = Base64.decode(ivBase64.trim(), Base64.NO_WRAP)
 
             val secretKey = getBiometricKeyStoreKey(uid)
                 ?: return Result.failure(IllegalStateException("Keystore biometric key not found"))
@@ -395,7 +403,7 @@ object VaultSecurityManager {
             val prefs = getPrefsForUid(context, uid)
             val wrappedBase64 = prefs.getString(PREF_BIOMETRIC_WRAPPED_KEY, null)
                 ?: return Result.failure(IllegalStateException("No biometric vault copy found"))
-            val wrapped = Base64.decode(wrappedBase64, Base64.DEFAULT)
+            val wrapped = Base64.decode(wrappedBase64.trim(), Base64.NO_WRAP)
 
             val unwrapped = authenticatedCipher.doFinal(wrapped)
             clearCooldownCounters(prefs)

@@ -52,6 +52,7 @@ telephoto = "0.14.0"
 lottieCompose = "6.6.6"
 agoraVoice = "4.4.1"
 dailyClient = "0.41.0"
+ablyAndroid = "1.8.2"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -128,6 +129,7 @@ telephoto-zoomable-image-coil = { group = "me.saket.telephoto", name = "zoomable
 lottie-compose = { group = "com.airbnb.android", name = "lottie-compose", version.ref = "lottieCompose" }
 agora-voice = { group = "io.agora.rtc", name = "voice-sdk", version.ref = "agoraVoice" }
 daily-client = { group = "co.daily", name = "client", version.ref = "dailyClient" }
+ably-android = { group = "io.ably", name = "ably-android", version.ref = "ablyAndroid" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

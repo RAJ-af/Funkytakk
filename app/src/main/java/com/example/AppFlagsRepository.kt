@@ -22,7 +22,9 @@ data class AppFlags(
     val callsEnabled: Boolean = false,
     val roomGamesEnabled: Boolean = false,
     val cloudBackupEnabled: Boolean = false,
-    val zeroPinBackupEnabled: Boolean = false
+    val zeroPinBackupEnabled: Boolean = false,
+    val chatAblyEnabled: Boolean = false,
+    val chatR2MediaEnabled: Boolean = false
 )
 
 /**
@@ -46,6 +48,8 @@ object AppFlagsRepository {
     private const val KEY_ROOM_GAMES = "room_games_enabled"
     private const val KEY_CLOUD_BACKUP = "cloud_backup_enabled"
     private const val KEY_ZERO_PIN_BACKUP = "zero_pin_backup_enabled"
+    private const val KEY_CHAT_ABLY = "chat_ably_enabled"
+    private const val KEY_CHAT_R2_MEDIA = "chat_r2_media_enabled"
     private const val STALE_AFTER_MS = 10L * 60L * 1000L
     private const val RPC_TIMEOUT_MS = 3000L
 
@@ -90,6 +94,12 @@ object AppFlagsRepository {
     @Volatile
     private var debugOverrideZeroPinBackup: Boolean? = null
 
+    @Volatile
+    private var debugOverrideChatAbly: Boolean? = null
+
+    @Volatile
+    private var debugOverrideChatR2Media: Boolean? = null
+
     private val _flags = MutableStateFlow(AppFlags())
     val flags: StateFlow<AppFlags> = _flags.asStateFlow()
 
@@ -107,7 +117,9 @@ object AppFlagsRepository {
                     callsEnabled = prefs.getBoolean(KEY_CALLS, false),
                     roomGamesEnabled = prefs.getBoolean(KEY_ROOM_GAMES, false),
                     cloudBackupEnabled = prefs.getBoolean(KEY_CLOUD_BACKUP, false),
-                    zeroPinBackupEnabled = prefs.getBoolean(KEY_ZERO_PIN_BACKUP, false)
+                    zeroPinBackupEnabled = prefs.getBoolean(KEY_ZERO_PIN_BACKUP, false),
+                    chatAblyEnabled = prefs.getBoolean(KEY_CHAT_ABLY, false),
+                    chatR2MediaEnabled = prefs.getBoolean(KEY_CHAT_R2_MEDIA, false)
                 )
                 publishEffectiveFlags()
             } else {
@@ -179,6 +191,8 @@ object AppFlagsRepository {
                     .putBoolean(KEY_ROOM_GAMES, fetched.roomGamesEnabled)
                     .putBoolean(KEY_CLOUD_BACKUP, fetched.cloudBackupEnabled)
                     .putBoolean(KEY_ZERO_PIN_BACKUP, fetched.zeroPinBackupEnabled)
+                    .putBoolean(KEY_CHAT_ABLY, fetched.chatAblyEnabled)
+                    .putBoolean(KEY_CHAT_R2_MEDIA, fetched.chatR2MediaEnabled)
                     .apply()
             } else {
                 // Fail closed when RPC fails, times out, or returns an unexpected payload.
@@ -225,6 +239,14 @@ object AppFlagsRepository {
                 is Boolean -> v
                 else -> false
             }
+            val chatAbly = when (val v = obj.opt(KEY_CHAT_ABLY)) {
+                is Boolean -> v
+                else -> false
+            }
+            val chatR2Media = when (val v = obj.opt(KEY_CHAT_R2_MEDIA)) {
+                is Boolean -> v
+                else -> false
+            }
             AppFlags(
                 coinStoreEnabled = coinStore,
                 vipEnabled = vip,
@@ -233,7 +255,9 @@ object AppFlagsRepository {
                 callsEnabled = calls,
                 roomGamesEnabled = roomGames,
                 cloudBackupEnabled = cloudBackup,
-                zeroPinBackupEnabled = zeroPinBackup
+                zeroPinBackupEnabled = zeroPinBackup,
+                chatAblyEnabled = chatAbly,
+                chatR2MediaEnabled = chatR2Media
             )
         } catch (_: Exception) {
             null
@@ -250,7 +274,9 @@ object AppFlagsRepository {
                 callsEnabled = debugOverrideCalls ?: serverFlags.callsEnabled,
                 roomGamesEnabled = debugOverrideRoomGames ?: serverFlags.roomGamesEnabled,
                 cloudBackupEnabled = debugOverrideCloudBackup ?: serverFlags.cloudBackupEnabled,
-                zeroPinBackupEnabled = debugOverrideZeroPinBackup ?: serverFlags.zeroPinBackupEnabled
+                zeroPinBackupEnabled = debugOverrideZeroPinBackup ?: serverFlags.zeroPinBackupEnabled,
+                chatAblyEnabled = debugOverrideChatAbly ?: serverFlags.chatAblyEnabled,
+                chatR2MediaEnabled = debugOverrideChatR2Media ?: serverFlags.chatR2MediaEnabled
             )
         } else {
             serverFlags
@@ -308,6 +334,18 @@ object AppFlagsRepository {
         publishEffectiveFlags()
     }
 
+    fun setDebugChatAblyOverride(enabled: Boolean?) {
+        if (!BuildConfig.DEBUG) return
+        debugOverrideChatAbly = enabled
+        publishEffectiveFlags()
+    }
+
+    fun setDebugChatR2MediaOverride(enabled: Boolean?) {
+        if (!BuildConfig.DEBUG) return
+        debugOverrideChatR2Media = enabled
+        publishEffectiveFlags()
+    }
+
     fun hasDebugOverrides(): Boolean {
         if (!BuildConfig.DEBUG) return false
         return debugOverrideCoinStore != null ||
@@ -317,7 +355,9 @@ object AppFlagsRepository {
             debugOverrideCalls != null ||
             debugOverrideRoomGames != null ||
             debugOverrideCloudBackup != null ||
-            debugOverrideZeroPinBackup != null
+            debugOverrideZeroPinBackup != null ||
+            debugOverrideChatAbly != null ||
+            debugOverrideChatR2Media != null
     }
 
     fun clearDebugOverrides() {
@@ -330,6 +370,8 @@ object AppFlagsRepository {
         debugOverrideRoomGames = null
         debugOverrideCloudBackup = null
         debugOverrideZeroPinBackup = null
+        debugOverrideChatAbly = null
+        debugOverrideChatR2Media = null
         publishEffectiveFlags()
     }
 }

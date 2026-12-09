@@ -987,13 +987,24 @@ fun VideoAttachmentBubble(
                 }
 
                 isFailed -> {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    ) {
                         Surface(shape = CircleShape, color = Color(0xFFEF4444).copy(alpha = 0.88f)) {
                             Box(Modifier.padding(10.dp)) {
                                 ChatIconRetry(tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }
-                        Text("Failed. Tap to retry", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = failReason?.takeIf { it.isNotBlank() } ?: "Failed. Tap to retry",
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -1136,7 +1147,7 @@ fun AudioAttachmentBubble(
             ) {
                 val statusLabel = when {
                     isExpired -> failReason ?: "Expired"
-                    isFailed -> "Failed. Tap to retry"
+                    isFailed -> failReason?.takeIf { it.isNotBlank() } ?: "Failed. Tap to retry"
                     isDownloading -> "Downloading..."
                     isPending -> "Tap to download"
                     isPlaying || positionMs > 0 -> "${formatDuration(positionMs)} / ${formatDuration(durationMs)}"

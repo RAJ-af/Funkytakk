@@ -1085,6 +1085,30 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Text("Chat Ably Realtime enabled", fontSize = 12.sp, color = funkyColors.ink)
+                                Switch(
+                                    checked = appFlags.chatAblyEnabled,
+                                    onCheckedChange = { com.example.AppFlagsRepository.setDebugChatAblyOverride(it) },
+                                    modifier = Modifier.testTag("debug_flag_chat_ably_switch")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Chat R2 Media enabled", fontSize = 12.sp, color = funkyColors.ink)
+                                Switch(
+                                    checked = appFlags.chatR2MediaEnabled,
+                                    onCheckedChange = { com.example.AppFlagsRepository.setDebugChatR2MediaOverride(it) },
+                                    modifier = Modifier.testTag("debug_flag_chat_r2_media_switch")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text("Force Update Gate", fontSize = 12.sp, color = funkyColors.ink)
                                 Switch(
                                     checked = appFlags.minSupportedVersionCode > BuildConfig.VERSION_CODE,
