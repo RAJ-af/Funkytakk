@@ -23,6 +23,7 @@
     <string name="cd_refresh">Refresh</string>
     <string name="daily_streak_continue">Continue</string>
     <string name="daily_streak_title_format">Day %1$d Streak!</string>
+    <string name="daily_streak_subtitle_new_streak">New streak</string>
     <string name="daily_streak_bonus_badge">7-Day Streak Bonus!</string>
     <string name="daily_streak_xp_format">+%1$d XP earned</string>
     <string name="daily_streak_day_label">DAYS</string>
@@ -31,6 +32,14 @@
     <string name="room_apply_seat">Apply</string>
     <string name="room_requested_seat">Requested</string>
     <string name="room_more_options">Room Options</string>
-    <string name="room_theme_section">Room Theme</string>
+    <string name="room_more_game_section">Room game</string>
+    <string name="room_more_tools_section">Room Tools</string>
+    <string name="room_more_setup_section">Room setup</string>
+    <string name="room_theme_section">Decoration</string>
     <string name="room_system_notification">System Notification</string>
+    <string name="room_drawer_group_chat">Group Chat</string>
+    <string name="room_drawer_add_group_chat">Add Group Chat</string>
+    <string name="room_drawer_talkers_format">Talkers(%1$d)</string>
+    <string name="room_drawer_audience_format">Audience(%1$d)</string>
+    <string name="room_reactions_title">Reactions</string>
 </resources>

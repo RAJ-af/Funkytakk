@@ -79,6 +79,9 @@ import kotlinx.coroutines.launch
 fun ChatsTabContent(
     conversationsList: List<DirectChat> = emptyList(),
     supabaseProfiles: List<com.example.UserProfile> = emptyList(),
+    currentUserName: String = "",
+    currentUserAvatarUrl: String = "",
+    currentUserCountryCode: String = "",
     onSelectChat: (DirectChat) -> Unit,
     onOpenSupportChat: (reportId: String?) -> Unit = {},
     onNavigateToDiscover: () -> Unit = {},
@@ -98,6 +101,11 @@ fun ChatsTabContent(
     var showPendingInvitesSheet by remember { mutableStateOf(false) }
     var showBlockedUsersSheet by remember { mutableStateOf(false) }
     var showBlockedGroupsSheet by remember { mutableStateOf(false) }
+    val storiesNotesHolder = rememberStoriesNotesDemoHolder(
+        selfName = currentUserName,
+        selfAvatarUrl = currentUserAvatarUrl,
+        selfCountryCode = currentUserCountryCode
+    )
     var selectedChatForMenu by remember { mutableStateOf<DirectChat?>(null) }
     var showClearAllConfirmDialog by remember { mutableStateOf(false) }
 
@@ -270,14 +278,16 @@ fun ChatsTabContent(
         showPendingInvitesSheet,
         showBlockedUsersSheet,
         showBlockedGroupsSheet,
-        selectedPendingInvite
+        selectedPendingInvite,
+        storiesNotesHolder.isStoryViewerVisible
     ) {
         onOverlayVisibilityChange(
             showCreateGroupSheet ||
                 showPendingInvitesSheet ||
                 showBlockedUsersSheet ||
                 showBlockedGroupsSheet ||
-                selectedPendingInvite != null
+                selectedPendingInvite != null ||
+                storiesNotesHolder.isStoryViewerVisible
         )
     }
 
@@ -875,6 +885,12 @@ fun ChatsTabContent(
                         }
                     }
                 }
+            }
+
+            // Instagram-inspired Notes & Stories Preview Tray
+            item {
+                Spacer(modifier = Modifier.height(if (isModernChats) 6.dp else 10.dp))
+                InstagramNotesAndStoriesTray(holder = storiesNotesHolder)
             }
 
             // Filter Chips Row ("All", "Unread", "Language", "Groups")
@@ -1660,6 +1676,9 @@ fun ChatsTabContent(
                 }
             }
         }
+
+        // --- 4. INSTAGRAM STORIES & NOTES COMPOSER SHEETS + FULLSCREEN VIEWER ---
+        InstagramStoriesNotesOverlays(holder = storiesNotesHolder)
     }
 }
 

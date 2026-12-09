@@ -50,6 +50,23 @@ private sealed interface YeetalkStageSlot {
     data object ApplyMic : YeetalkStageSlot
 }
 
+object YeetalkStageSizing {
+    /**
+     * Computes stable speaker avatar size in dp.
+     * Opening chat / IME MUST NOT shrink speaker PFPs; only active video screen-share compacts seats.
+     */
+    fun computeAvatarSizeDp(
+        speakerCount: Int,
+        isWatchingScreenShare: Boolean,
+        @Suppress("UNUSED_PARAMETER") isImeVisible: Boolean = false
+    ): Int = when {
+        isWatchingScreenShare -> 54
+        speakerCount <= 1 -> 100
+        speakerCount <= 4 -> 74
+        else -> 64
+    }
+}
+
 @Composable
 fun SpeakerSeatsGrid(
     hostSeat: ChillRoomSpeaker,
@@ -171,17 +188,18 @@ fun SpeakerSeatsGrid(
     }
 
     val isSoloStage = allSpeakers.size == 1 && stageSlots.size == 1
-    val avatarSize = when {
-        compactForKeyboard -> 50.dp
-        isSoloStage -> 78.dp
-        else -> 60.dp
-    }
+    // Only compact when watching live screen share; NEVER shrink speaker PFPs when keyboard/chat opens
+    val avatarSize = YeetalkStageSizing.computeAvatarSizeDp(
+        speakerCount = allSpeakers.size,
+        isWatchingScreenShare = compactForKeyboard,
+        isImeVisible = false
+    ).dp
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(
-                vertical = if (compactForKeyboard) 4.dp else if (isSoloStage) 18.dp else 8.dp,
+                vertical = if (compactForKeyboard) 4.dp else if (isSoloStage) 20.dp else 10.dp,
                 horizontal = 12.dp
             )
             .testTag("room_speaker_stage"),
@@ -368,15 +386,17 @@ fun VoiceSpeakerItem(
     )
 
     val seatBadgeBg = when {
-        speaker.isHost -> Color(0xFFFACC15)
         speaker.isSpeaking && !speaker.isMuted -> Color(0xFFFACC15)
         effectiveDark -> Color.White.copy(alpha = 0.22f)
         else -> Color(0xFF0F172A).copy(alpha = 0.16f)
     }
     val seatBadgeText = when {
-        speaker.isHost || (speaker.isSpeaking && !speaker.isMuted) -> Color(0xFF1E1B18)
+        speaker.isSpeaking && !speaker.isMuted -> Color(0xFF1E1B18)
         effectiveDark -> Color.White
         else -> Color(0xFF0F172A)
+    }
+    val speakerLevel = remember(speaker.userId) {
+        if (speaker.userId.isNotBlank()) com.example.repository.LevelRepository.getCachedLevel(speaker.userId)?.level else null
     }
 
     Column(
@@ -444,7 +464,7 @@ fun VoiceSpeakerItem(
                 }
             }
 
-            // Speaker floating reactions overlay starting from avatar center
+            // Speaker reactions pop right at the center of the avatar (Yeetalk style)
             reactions.forEach { reaction ->
                 key(reaction.id) {
                     FloatingSpeakerEmoji(url = reaction.url, onComplete = { onReactionComplete(reaction.id) })
@@ -452,35 +472,36 @@ fun VoiceSpeakerItem(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(7.dp))
 
-        // YeeTalk-style single minimalist line: [Seat #] Name [tiny muted mic]
+        // YeeTalk-style single minimalist line: [Level / #] Name [tiny muted mic]
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.widthIn(max = 112.dp)
+            modifier = Modifier.widthIn(max = 132.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(15.dp)
-                    .clip(CircleShape)
-                    .background(seatBadgeBg),
+                    .defaultMinSize(minWidth = 17.dp, minHeight = 16.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(seatBadgeBg)
+                    .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "$seatNumber",
-                    fontSize = 9.sp,
+                    text = "${speakerLevel ?: seatNumber}",
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = seatBadgeText,
-                    lineHeight = 9.sp
+                    lineHeight = 10.sp
                 )
             }
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Box(modifier = Modifier.weight(1f, fill = false)) {
                 com.example.store.DecoratedUserName(
                     userId = speaker.userId,
                     name = speaker.name,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     defaultColor = primaryTextColor,
                     maxLines = 1,
@@ -488,11 +509,11 @@ fun VoiceSpeakerItem(
                 )
             }
             if (speaker.isMuted || speaker.isHostAway) {
-                Spacer(modifier = Modifier.width(3.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 CustomMicIcon(
                     tint = if (effectiveDark) Color.White.copy(alpha = 0.65f) else Color(0xFF64748B),
                     isMuted = true,
-                    modifier = Modifier.size(10.dp)
+                    modifier = Modifier.size(11.dp)
                 )
             }
         }
@@ -501,37 +522,45 @@ fun VoiceSpeakerItem(
 
 @Composable
 fun FloatingSpeakerEmoji(url: String, onComplete: () -> Unit) {
-    var isStarted by remember { mutableStateOf(false) }
+    var phase by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
-        isStarted = true
-        kotlinx.coroutines.delay(1800)
+        phase = 1
+        kotlinx.coroutines.delay(950)
+        phase = 2
+        kotlinx.coroutines.delay(850)
         onComplete()
     }
 
     val offsetY by animateFloatAsState(
-        targetValue = if (isStarted) -180f else 0f,
-        animationSpec = tween(durationMillis = 1800, easing = LinearOutSlowInEasing),
+        targetValue = when (phase) {
+            0 -> 6f
+            1 -> -4f
+            else -> -86f
+        },
+        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
         label = "offsetY"
     )
     val alpha by animateFloatAsState(
-        targetValue = if (isStarted) 0f else 1f,
-        animationSpec = tween(durationMillis = 1800, easing = LinearEasing),
+        targetValue = if (phase == 2) 0f else 1f,
+        animationSpec = tween(durationMillis = if (phase == 2) 780 else 180, easing = LinearEasing),
         label = "alpha"
     )
     val scale by animateFloatAsState(
-        targetValue = if (isStarted) 1.5f else 0.5f,
-        animationSpec = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+        targetValue = when (phase) {
+            0 -> 0.55f
+            1 -> 1.12f
+            else -> 1.25f
+        },
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
         label = "scale"
     )
-
-    val wobbleX = remember { (-25..25).random().dp }
 
     AsyncImage(
         model = url,
         contentDescription = null,
         modifier = Modifier
-            .offset(x = wobbleX, y = offsetY.dp)
-            .size(40.dp)
+            .offset(y = offsetY.dp)
+            .size(54.dp)
             .scale(scale)
             .alpha(alpha)
     )

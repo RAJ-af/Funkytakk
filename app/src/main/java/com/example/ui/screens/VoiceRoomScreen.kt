@@ -58,9 +58,10 @@ import com.example.ui.screens.voiceroom.GiftAnimationOverlay
 import com.example.ui.screens.voiceroom.GiftReceiverUser
 import com.example.ui.screens.voiceroom.RoomGiftBottomSheet
 import com.example.ui.screens.voiceroom.YeetalkBottomBar
-import com.example.ui.screens.voiceroom.YeetalkListenersStrip
+import com.example.ui.screens.voiceroom.YeetalkDrawerParticipant
 import com.example.ui.screens.voiceroom.YeetalkMoreBottomSheetContent
-import com.example.ui.screens.voiceroom.YeetalkParticipantThumb
+import com.example.ui.screens.voiceroom.YeetalkParticipantsSideDrawer
+import com.example.ui.screens.voiceroom.YeetalkReactionPickerGrid
 import com.example.ui.screens.voiceroom.YeetalkRoomTopHeader
 import com.example.ui.screens.voiceroom.parseEntryAnimationConfig
 import com.google.firebase.auth.FirebaseAuth
@@ -1651,6 +1652,97 @@ fun VoiceRoomScreen(
     var showEmojiPicker by remember { mutableStateOf(false) }
     var showReactionsBar by remember { mutableStateOf(false) }
     var showInviteFriendSheet by remember { mutableStateOf(false) }
+    var isRefreshingDrawer by remember { mutableStateOf(false) }
+
+    val handleRefreshAudience: () -> Unit = {
+        if (activeRoomId.isNotBlank() && !isRefreshingDrawer) {
+            isRefreshingDrawer = true
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val uid = SupabaseSessionManager.ensureActiveSession(context) ?: SupabaseSessionManager.getUserId(context) ?: currentUserId
+                    val isHost = (uid.isNotBlank() && roomHostId != null && uid.equals(roomHostId, ignoreCase = true))
+                    if (isHost) {
+                        viewModel?.checkPendingSpeakerRequestsForHost(activeRoomId, context)
+                    }
+                    val token = SupabaseSessionManager.getBearerToken(context)
+                    val partsRes = SupabaseClient.api.getRoomParticipants(auth = token, roomIdEq = "eq.$activeRoomId")
+                    if (partsRes.isSuccessful) {
+                        val list = partsRes.body() ?: emptyList()
+                        val uids = list.map { it.user_id }.filter { it.isNotBlank() }.distinct()
+                        if (uids.isNotEmpty()) {
+                            com.example.realtime.VoiceRoomProfileManager.loadParticipants(context, uids, viewModel)
+                            com.example.repository.LevelRepository.prefetchLevels(context, uids)
+                        }
+                        withContext(Dispatchers.Main) {
+                            participantsData = list
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        isRefreshingDrawer = false
+                    }
+                }
+            }
+        }
+    }
+
+    val handleInviteToMic: (String, String) -> Unit = { targetUserId, targetName ->
+        if (targetUserId.isNotBlank() && activeRoomId.isNotBlank()) {
+            viewModel?.inviteToSpeakerSeat(activeRoomId, targetUserId, context) { ok, msg ->
+                Toast.makeText(
+                    context,
+                    msg ?: if (ok) "Mic invitation sent to $targetName!" else "Could not invite $targetName",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val handleKickParticipant: (String, String) -> Unit = { targetUserId, targetUserName ->
+        if (targetUserId.isNotBlank() && activeRoomId.isNotBlank()) {
+            scope.launch(Dispatchers.IO) {
+                val bearerToken = SupabaseSessionManager.getBearerToken(context)
+                var kicked = false
+                try {
+                    val req = ModeratorActionRequest(
+                        target_user_id = targetUserId,
+                        action_type = "kick_from_room",
+                        room_id = activeRoomId,
+                        reason = "Host removed participant"
+                    )
+                    val res = SupabaseClient.api.executeModeratorAction(auth = bearerToken, request = req)
+                    if (res.isSuccessful) {
+                        kicked = true
+                    } else {
+                        val leaveRes = SupabaseClient.api.leaveRoomParticipant(
+                            auth = bearerToken,
+                            roomIdEq = "eq.$activeRoomId",
+                            userIdEq = "eq.$targetUserId"
+                        )
+                        kicked = leaveRes.isSuccessful
+                    }
+                } catch (_: Exception) {
+                    try {
+                        val leaveRes = SupabaseClient.api.leaveRoomParticipant(
+                            auth = bearerToken,
+                            roomIdEq = "eq.$activeRoomId",
+                            userIdEq = "eq.$targetUserId"
+                        )
+                        kicked = leaveRes.isSuccessful
+                    } catch (_: Exception) {}
+                }
+                withContext(Dispatchers.Main) {
+                    if (kicked) {
+                        participantsData = participantsData.filterNot { it.user_id == targetUserId }
+                        Toast.makeText(context, "$targetUserName removed from the room.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "Could not remove $targetUserName.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(showPeopleSheet) {
         if (showPeopleSheet && activeRoomId.isNotBlank()) {
@@ -1667,6 +1759,11 @@ fun VoiceRoomScreen(
                     val partsRes = SupabaseClient.api.getRoomParticipants(auth = token, roomIdEq = "eq.$activeRoomId")
                     if (partsRes.isSuccessful) {
                         val list = partsRes.body() ?: emptyList()
+                        val uids = list.map { it.user_id }.filter { it.isNotBlank() }.distinct()
+                        if (uids.isNotEmpty()) {
+                            com.example.realtime.VoiceRoomProfileManager.loadParticipants(context, uids, viewModel)
+                            com.example.repository.LevelRepository.prefetchLevels(context, uids)
+                        }
                         withContext(Dispatchers.Main) {
                             participantsData = list
                         }
@@ -3072,34 +3169,13 @@ fun VoiceRoomScreen(
                 isCurrentUserHostOrModerator = isHostOrModerator,
                 onHostInviteSeatClick = { showPeopleSheet = true },
                 onRequestSpeakerSeat = handleRequestSpeakerSeat,
-                compactForKeyboard = isImeVisible || isWatchingScreenShare
+                compactForKeyboard = isWatchingScreenShare
             )
 
-            // 2B. COMPACT LISTENERS STRIP (hidden smoothly when keyboard is open)
-            val participantThumbs = remember(allRoomSeats, blockedUserIds) {
-                allRoomSeats
-                    .filterNot { blockedUserIds.contains(it.userId) }
-                    .distinctBy { it.userId.ifBlank { it.name } }
-                    .map { seat ->
-                        YeetalkParticipantThumb(
-                            userId = seat.userId,
-                            name = seat.name,
-                            avatarUrl = seat.imageUrl,
-                            countryCode = seat.flagCode
-                        )
-                    }
+            // 3. MINIMAL COMPACT CHAT LOG ROW (flexes cleanly above keyboard without shrinking PFPs)
+            val speakerIdsSet = remember(speakers) {
+                speakers.map { it.userId }.filter { it.isNotBlank() }.toSet()
             }
-            if (!isImeVisible && !isWatchingScreenShare) {
-                Spacer(modifier = Modifier.height(6.dp))
-                YeetalkListenersStrip(
-                    realPeopleCount = realPeopleCount,
-                    participants = participantThumbs,
-                    currentTheme = currentTheme,
-                    onClick = { showPeopleSheet = true }
-                )
-            }
-
-            // 3. MINIMAL COMPACT CHAT LOG ROW (flexes cleanly above keyboard)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -3122,7 +3198,10 @@ fun VoiceRoomScreen(
                     activeRoomId = activeRoomId,
                     scope = scope,
                     isOverLiveVideo = isWatchingScreenShare,
-                    isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost
+                    isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost,
+                    isCurrentUserHost = (currentUserId == roomHostId && currentUserId.isNotBlank()),
+                    speakerUserIds = speakerIdsSet,
+                    onInviteUserToMic = handleInviteToMic
                 )
             }
 
@@ -3208,53 +3287,25 @@ fun VoiceRoomScreen(
             }
 
             androidx.compose.animation.AnimatedVisibility(visible = showReactionsBar) {
-                androidx.compose.foundation.lazy.LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                        .shadow(8.dp, RoundedCornerShape(22.dp))
-                        .background(
-                            if (currentTheme.isDark) Color(0xFF0F172A).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.94f),
-                            RoundedCornerShape(22.dp)
-                        )
-                        .border(
-                            1.dp,
-                            if (currentTheme.isDark) Color.White.copy(alpha = 0.16f) else Color.White,
-                            RoundedCornerShape(22.dp)
-                        )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(fluentEmojis.size) { index ->
-                        val (url, _) = fluentEmojis[index]
-                        AsyncImage(
-                            model = url,
-                            contentDescription = "Reaction",
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clickable {
-                                    val uid = currentUserId.ifBlank { SupabaseSessionManager.getUserId(context) ?: "anon_user" }
-                                    VoiceRoomRealtimeManager.broadcastEmoji(activeRoomId, url, uid)
+                YeetalkReactionPickerGrid(
+                    emojis = fluentEmojis,
+                    isDark = currentTheme.isDark || currentTheme.isNeonLuxe,
+                    onEmojiSelect = { url, _ ->
+                        val uid = currentUserId.ifBlank { SupabaseSessionManager.getUserId(context) ?: "anon_user" }
+                        VoiceRoomRealtimeManager.broadcastEmoji(activeRoomId, url, uid)
 
-                                    val reactionId = FloatingEmojiId(url, System.currentTimeMillis() + index)
-                                    activeReactions.add(reactionId)
+                        val reactionId = FloatingEmojiId(url, System.currentTimeMillis())
+                        activeReactions.add(reactionId)
 
-                                    val randomSpeaker = speakers.random().name
-                                    val current = speakerReactions[randomSpeaker] ?: emptyList()
-                                    speakerReactions[randomSpeaker] = current + reactionId
-
-                                    if (Math.random() > 0.4) {
-                                        val anotherSpeaker = speakers.random().name
-                                        if (anotherSpeaker != randomSpeaker) {
-                                            val anotherCurrent = speakerReactions[anotherSpeaker] ?: emptyList()
-                                            speakerReactions[anotherSpeaker] = anotherCurrent + FloatingEmojiId(url, System.currentTimeMillis() + index + 99)
-                                        }
-                                    }
-                                    showReactionsBar = false
-                                }
-                        )
+                        val primarySpeakerName = speakers.firstOrNull { it.userId == currentUserId }?.name
+                            ?: speakers.firstOrNull()?.name
+                        if (!primarySpeakerName.isNullOrBlank()) {
+                            val current = speakerReactions[primarySpeakerName] ?: emptyList()
+                            speakerReactions[primarySpeakerName] = current + reactionId
+                        }
+                        showReactionsBar = false
                     }
-                }
+                )
             }
 
             // 4. SINGLE MINIMALIST YEETALK BOTTOM BAR
@@ -3402,156 +3453,120 @@ fun VoiceRoomScreen(
         }
     }
 
-    if (showPeopleSheet) {
-        val currentTheme = roomThemes[selectedThemeIndex]
-        ModalBottomSheet(
-            onDismissRequest = { showPeopleSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = currentTheme.startColor,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(vertical = 12.dp)
-                            .width(40.dp)
-                            .height(4.dp)
-                            .background(
-                                if (currentTheme.isDark) Color.White.copy(alpha = 0.3f) else Color(0xFFE5E5EA),
-                                RoundedCornerShape(2.dp)
-                            )
-                    )
-                }
-            }
-        ) {
-            PeopleBottomSheetContent(
-                selectedThemeIndex = selectedThemeIndex,
-                hostSeat = hostSeat,
-                speakerSeats = speakerSeats,
-                listenerSeats = listenerSeats,
-                listenerUserIds = listenerUserIds,
-                isCurrentUserHost = (currentUserId == roomHostId && currentUserId.isNotBlank()),
-                currentUserId = currentUserId,
-                pendingSpeakerRequests = pendingSpeakerRequests,
-                blockedUserIds = blockedUserIds,
-                onPersonClick = { person ->
-                    showPeopleSheet = false
-                    selectedPersonTarget = person
-                },
-                onBlockUser = { targetUserId, targetName ->
-                    pendingBlockTarget = targetUserId to targetName
-                },
-                onRespondToSpeakerRequest = { reqId, accept ->
-                    viewModel?.respondToSpeakerRequest(reqId, accept, context)
-                },
-                onInviteToSpeakerSeat = { targetUserId ->
-                    viewModel?.inviteToSpeakerSeat(activeRoomId, targetUserId, context) { ok, msg ->
-                        Toast.makeText(context, msg ?: (if (ok) "Invitation sent!" else "Failed to send invitation"), Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onDemoteSpeaker = { targetUserId ->
-                    viewModel?.demoteSpeaker(activeRoomId, targetUserId, context) { ok, msg ->
-                        Toast.makeText(context, msg ?: (if (ok) "Speaker moved to listeners." else "Failed to demote speaker"), Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onUserClick = { chatUser ->
-                    oneToOneChatUser = chatUser
-                    showOneToOneChatSheet = true
-                    showPeopleSheet = false
-                },
-                onInviteClick = {
-                    showInviteFriendSheet = true
-                    showPeopleSheet = false
-                },
-                onModeratorAction = { targetUserId, targetUserName, actionType ->
-                    if (targetUserId.isNotBlank()) {
-                        scope.launch(Dispatchers.IO) {
-                            val bearerToken = SupabaseSessionManager.getBearerToken(context)
-                            try {
-                                val req = ModeratorActionRequest(
-                                    target_user_id = targetUserId,
-                                    action_type = actionType,
-                                    room_id = activeRoomId,
-                                    reason = "Host moderation action"
-                                )
-                                val res = SupabaseClient.api.executeModeratorAction(
-                                    auth = bearerToken,
-                                    request = req
-                                )
-                                withContext(Dispatchers.Main) {
-                                    if (res.isSuccessful) {
-                                        val actionDesc = when (actionType) {
-                                            "mute_mic" -> "muted"
-                                            "kick_from_room" -> "removed from the room"
-                                            "ban_user" -> "banned"
-                                            else -> "moderated"
-                                        }
-                                        Toast.makeText(context, "$targetUserName has been $actionDesc.", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        when (actionType) {
-                                            "mute_mic" -> {
-                                                SupabaseClient.api.updateRoomParticipantMic(
-                                                    auth = bearerToken,
-                                                    roomIdEq = "eq.$activeRoomId",
-                                                    userIdEq = "eq.$targetUserId",
-                                                    body = UpdateParticipantMicRequest(is_mic_enabled = false)
-                                                )
-                                                Toast.makeText(context, "$targetUserName has been muted.", Toast.LENGTH_SHORT).show()
-                                            }
-                                            "kick_from_room" -> {
-                                                SupabaseClient.api.leaveRoomParticipant(
-                                                    auth = bearerToken,
-                                                    roomIdEq = "eq.$activeRoomId",
-                                                    userIdEq = "eq.$targetUserId"
-                                                )
-                                                Toast.makeText(context, "$targetUserName has been removed from room.", Toast.LENGTH_SHORT).show()
-                                            }
-                                            else -> {
-                                                Toast.makeText(context, com.example.util.ErrorMapper.mapHttp(res.code()), Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    try {
-                                        when (actionType) {
-                                            "mute_mic" -> {
-                                                SupabaseClient.api.updateRoomParticipantMic(
-                                                    auth = bearerToken,
-                                                    roomIdEq = "eq.$activeRoomId",
-                                                    userIdEq = "eq.$targetUserId",
-                                                    body = UpdateParticipantMicRequest(is_mic_enabled = false)
-                                                )
-                                                Toast.makeText(context, "$targetUserName has been muted.", Toast.LENGTH_SHORT).show()
-                                            }
-                                            "kick_from_room" -> {
-                                                SupabaseClient.api.leaveRoomParticipant(
-                                                    auth = bearerToken,
-                                                    roomIdEq = "eq.$activeRoomId",
-                                                    userIdEq = "eq.$targetUserId"
-                                                )
-                                                Toast.makeText(context, "$targetUserName has been removed from room.", Toast.LENGTH_SHORT).show()
-                                            }
-                                            else -> {
-                                                Toast.makeText(context, com.example.util.ErrorMapper.map(e), Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    } catch (e2: Exception) {
-                                        Toast.makeText(context, com.example.util.ErrorMapper.map(e2), Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                onDismiss = { showPeopleSheet = false }
+    val drawerTalkers = remember(hostSeat, speakerSeats, supabaseProfiles, voiceProfilesState) {
+        (listOf(hostSeat) + speakerSeats).distinctBy { it.userId.ifBlank { it.name } }.map { sp ->
+            val pProfile = supabaseProfiles.find { it.uid == sp.userId }
+            val cachedProf = voiceProfilesState[sp.userId] ?: com.example.realtime.VoiceRoomProfileManager.getCachedProfile(sp.userId)
+            val nativeList = pProfile?.nativeLanguage?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }
+                ?: cachedProf?.nativeLanguages
+                ?: emptyList()
+            val learningList = pProfile?.learningLanguage?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }
+                ?: cachedProf?.learningLanguages
+                ?: emptyList()
+            val lvl = if (sp.userId.isNotBlank()) {
+                com.example.repository.LevelRepository.getCachedLevel(sp.userId)?.level ?: 1
+            } else 1
+            YeetalkDrawerParticipant(
+                userId = sp.userId,
+                name = sp.name,
+                avatarUrl = sp.imageUrl,
+                countryCode = sp.flagCode,
+                level = lvl,
+                isHost = sp.isHost,
+                isSpeaker = true,
+                isMuted = sp.isMuted,
+                nativeLanguages = nativeList,
+                learningLanguages = learningList
             )
         }
     }
+
+    val drawerAudience = remember(participantsData, supabaseProfiles, voiceProfilesState, roomHostId, blockedUserIds) {
+        participantsData.filter { p ->
+            val isHost = (p.role == "host") || (p.user_id == roomHostId)
+            !isHost && p.role != "speaker" && !blockedUserIds.contains(p.user_id)
+        }.map { p ->
+            val pProfile = supabaseProfiles.find { it.uid == p.user_id }
+            val cachedProf = voiceProfilesState[p.user_id] ?: com.example.realtime.VoiceRoomProfileManager.getCachedProfile(p.user_id)
+            val snippet = com.example.realtime.VoiceRoomRealtimeManager.getUserSnippet(p.user_id)
+            val name = pProfile?.displayName?.ifBlank { null }
+                ?: pProfile?.username?.ifBlank { null }
+                ?: cachedProf?.name?.ifBlank { null }
+                ?: snippet?.name?.ifBlank { null }
+                ?: if (p.user_id == currentUserId) (currentUserProfile?.displayName?.ifBlank { null } ?: currentUserProfile?.username?.ifBlank { null } ?: "Me") else "Listener"
+            val avatar = pProfile?.avatar?.ifBlank { null }
+                ?: cachedProf?.avatar?.ifBlank { null }
+                ?: snippet?.avatar?.ifBlank { null }
+                ?: "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=400"
+            val flag = pProfile?.countryCode?.ifBlank { null }
+                ?: cachedProf?.countryCode
+                ?: snippet?.countryCode
+                ?: "in"
+            val nativeList = pProfile?.nativeLanguage?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }
+                ?: cachedProf?.nativeLanguages
+                ?: emptyList()
+            val learningList = pProfile?.learningLanguage?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }
+                ?: cachedProf?.learningLanguages
+                ?: emptyList()
+            val lvl = if (p.user_id.isNotBlank()) {
+                com.example.repository.LevelRepository.getCachedLevel(p.user_id)?.level ?: 1
+            } else 1
+            YeetalkDrawerParticipant(
+                userId = p.user_id,
+                name = name,
+                avatarUrl = avatar,
+                countryCode = flag,
+                level = lvl,
+                isHost = false,
+                isSpeaker = false,
+                isMuted = true,
+                nativeLanguages = nativeList,
+                learningLanguages = learningList
+            )
+        }
+    }
+
+    YeetalkParticipantsSideDrawer(
+        visible = showPeopleSheet,
+        talkers = drawerTalkers,
+        audience = drawerAudience,
+        pendingRequests = pendingSpeakerRequests,
+        isCurrentUserHost = (currentUserId == roomHostId && currentUserId.isNotBlank()),
+        isRefreshing = isRefreshingDrawer,
+        currentTheme = roomThemes[selectedThemeIndex],
+        onDismiss = { showPeopleSheet = false },
+        onAddGroupChatClick = { showInviteFriendSheet = true },
+        onTalkerClick = { talker ->
+            if (talker.userId.isNotBlank() && talker.userId != currentUserId) {
+                showPeopleSheet = false
+                selectedPersonTarget = ModerationTargetUser(
+                    userId = talker.userId,
+                    name = talker.name,
+                    imageUrl = talker.avatarUrl,
+                    flagCode = talker.countryCode,
+                    role = if (talker.isHost) "host" else "speaker"
+                )
+            }
+        },
+        onAudienceClick = { listener ->
+            if (listener.userId.isNotBlank() && listener.userId != currentUserId) {
+                showPeopleSheet = false
+                selectedPersonTarget = ModerationTargetUser(
+                    userId = listener.userId,
+                    name = listener.name,
+                    imageUrl = listener.avatarUrl,
+                    flagCode = listener.countryCode,
+                    role = "listener"
+                )
+            }
+        },
+        onInviteToMicClick = handleInviteToMic,
+        onKickUserClick = handleKickParticipant,
+        onRespondToSpeakerRequest = { reqId, accept ->
+            viewModel?.respondToSpeakerRequest(reqId, accept, context)
+        },
+        onRefreshAudience = handleRefreshAudience
+    )
 
     if (showInviteFriendSheet) {
         val currentTheme = roomThemes[selectedThemeIndex]

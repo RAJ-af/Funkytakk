@@ -177,4 +177,56 @@ class MinimalGradientThemeUnitTest {
         assertTrue(com.example.ui.screens.roomThemes.any { it.isNeonLuxe && it.isDark })
         assertTrue(com.example.ui.screens.roomThemes.any { it.isNeonLuxe && !it.isDark })
     }
+
+    @Test
+    fun yeetalkStageSizingKeepsSoloAvatarLargeWhenKeyboardOpens() {
+        assertEquals(100, com.example.ui.screens.YeetalkStageSizing.computeAvatarSizeDp(1, isWatchingScreenShare = false, isImeVisible = false))
+        assertEquals(100, com.example.ui.screens.YeetalkStageSizing.computeAvatarSizeDp(1, isWatchingScreenShare = false, isImeVisible = true))
+        assertEquals(74, com.example.ui.screens.YeetalkStageSizing.computeAvatarSizeDp(3, isWatchingScreenShare = false, isImeVisible = true))
+        assertEquals(64, com.example.ui.screens.YeetalkStageSizing.computeAvatarSizeDp(6, isWatchingScreenShare = false, isImeVisible = false))
+        assertEquals(54, com.example.ui.screens.YeetalkStageSizing.computeAvatarSizeDp(1, isWatchingScreenShare = true, isImeVisible = false))
+    }
+
+    @Test
+    fun storiesNotesDemoStateHelpersUpdateNotesStoriesAndViewedStatus() {
+        val initial = com.example.ui.components.StoriesNotesDemoDefaults.createInitialItems(
+            selfName = "Aarav",
+            selfAvatar = "",
+            selfCountry = "in"
+        )
+        assertTrue(initial.first().isSelf)
+        assertEquals("Aarav", initial.first().displayName)
+
+        val longNote = "x".repeat(80)
+        val withNote = com.example.ui.components.StoriesNotesDemoDefaults.withUpdatedSelfNote(
+            items = initial,
+            noteText = longNote,
+            musicTag = "Lo-fi"
+        )
+        assertEquals(60, withNote.first().noteText?.length)
+        assertEquals("Lo-fi", withNote.first().musicTag)
+
+        val cleared = com.example.ui.components.StoriesNotesDemoDefaults.withUpdatedSelfNote(
+            items = withNote,
+            noteText = "   ",
+            musicTag = "Lo-fi"
+        )
+        assertNull(cleared.first().noteText)
+        assertNull(cleared.first().musicTag)
+
+        val slide = com.example.ui.components.DemoStorySlide(
+            id = "s_1",
+            gradientIndex = 0,
+            caption = "Hello",
+            stickerEmoji = "🔥",
+            createdAtLabel = "Just now"
+        )
+        val withStory = com.example.ui.components.StoriesNotesDemoDefaults.withAddedSelfStory(cleared, slide)
+        assertEquals(1, withStory.first().stories.size)
+        assertFalse(withStory.first().isViewed)
+
+        val viewed = com.example.ui.components.StoriesNotesDemoDefaults.withMarkedViewed(withStory, "demo_sora")
+        assertTrue(viewed.first { it.id == "demo_sora" }.isViewed)
+    }
 }
+

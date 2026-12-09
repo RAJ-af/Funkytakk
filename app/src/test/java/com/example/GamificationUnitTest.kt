@@ -181,4 +181,26 @@ class GamificationUnitTest {
             )
         )
     }
+
+    @Test
+    fun `streak calendar strip computes 4-day rolling letters and highlights today`() {
+        val fridayStreak4 = com.example.ui.components.StreakCalendarStripHelper.computeDaySlots(
+            streakDays = 4,
+            todayCalendarDay = java.util.Calendar.FRIDAY,
+            windowSize = 4
+        )
+        assertEquals(listOf("T", "W", "T", "F"), fridayStreak4.map { it.letter })
+        assertTrue(fridayStreak4.all { it.completed })
+        assertEquals(listOf(false, false, false, true), fridayStreak4.map { it.isToday })
+
+        val mondayStreak1 = com.example.ui.components.StreakCalendarStripHelper.computeDaySlots(
+            streakDays = 1,
+            todayCalendarDay = java.util.Calendar.MONDAY,
+            windowSize = 4
+        )
+        assertEquals(listOf("F", "S", "S", "M"), mondayStreak1.map { it.letter })
+        assertEquals(listOf(false, false, false, true), mondayStreak1.map { it.completed })
+        assertEquals(listOf(false, false, false, true), mondayStreak1.map { it.isToday })
+    }
 }
+

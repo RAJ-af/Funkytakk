@@ -81,13 +81,66 @@ import com.example.repository.GamificationStatus
 import com.example.ui.theme.LocalFunkyColors
 import com.example.ui.theme.LocalUiExperiments
 import kotlinx.coroutines.delay
+import java.util.Calendar
+import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
+data class StreakDaySlot(
+    val letter: String,
+    val completed: Boolean,
+    val isToday: Boolean
+)
+
+object StreakCalendarStripHelper {
+    private val dayLetters = mapOf(
+        Calendar.SUNDAY to "S",
+        Calendar.MONDAY to "M",
+        Calendar.TUESDAY to "T",
+        Calendar.WEDNESDAY to "W",
+        Calendar.THURSDAY to "T",
+        Calendar.FRIDAY to "F",
+        Calendar.SATURDAY to "S"
+    )
+
+    fun currentIstDayOfWeek(): Int {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
+        return cal.get(Calendar.DAY_OF_WEEK)
+    }
+
+    /**
+     * Builds the 4-day rolling streak strip ending on [todayCalendarDay] (1 = Sun .. 7 = Sat).
+     * Today is always highlighted on the rightmost slot when streak >= 1.
+     */
+    fun computeDaySlots(
+        streakDays: Int,
+        todayCalendarDay: Int = currentIstDayOfWeek(),
+        windowSize: Int = 4
+    ): List<StreakDaySlot> {
+        val safeWindow = windowSize.coerceIn(4, 7)
+        val clampedStreak = streakDays.coerceAtLeast(1)
+        return (0 until safeWindow).map { offset ->
+            val daysBack = (safeWindow - 1) - offset
+            // Calendar.SUNDAY..SATURDAY is 1..7
+            val zeroBasedToday = (todayCalendarDay - Calendar.SUNDAY).coerceIn(0, 6)
+            val targetZeroBased = ((zeroBasedToday - daysBack) % 7 + 7) % 7
+            val calDay = Calendar.SUNDAY + targetZeroBased
+            val letter = dayLetters[calDay] ?: "D"
+            val isToday = daysBack == 0
+            val completed = daysBack < clampedStreak
+            StreakDaySlot(
+                letter = letter,
+                completed = completed,
+                isToday = isToday
+            )
+        }
+    }
+}
+
 /**
- * Full-screen minimalist animated Star + Fire daily streak celebration.
+ * Full-screen animated Fire daily streak celebration matching reference aesthetic.
  * Shown strictly once per IST day when server claim_daily_checkin() marks claimed = true.
  */
 @Composable
@@ -110,13 +163,13 @@ fun DailyCheckinStreakOverlay(
         modifier = modifier.fillMaxSize()
     ) {
         if (result != null) {
-            val entranceScale = remember(result) { Animatable(0.55f) }
+            val numberScale = remember(result) { Animatable(0.45f) }
             LaunchedEffect(result) {
-                entranceScale.snapTo(0.55f)
-                entranceScale.animateTo(
+                numberScale.snapTo(0.45f)
+                numberScale.animateTo(
                     targetValue = 1f,
                     animationSpec = spring(
-                        dampingRatio = 0.58f,
+                        dampingRatio = 0.56f,
                         stiffness = Spring.StiffnessMediumLow
                     )
                 )
@@ -127,7 +180,7 @@ fun DailyCheckinStreakOverlay(
                 initialValue = 0f,
                 targetValue = (2f * PI).toFloat(),
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 3400, easing = LinearEasing),
+                    animation = tween(durationMillis = 3200, easing = LinearEasing),
                     repeatMode = RepeatMode.Restart
                 ),
                 label = "floatPhase"
@@ -136,45 +189,35 @@ fun DailyCheckinStreakOverlay(
                 initialValue = 0f,
                 targetValue = (2f * PI).toFloat(),
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1200, easing = LinearEasing),
+                    animation = tween(durationMillis = 1150, easing = LinearEasing),
                     repeatMode = RepeatMode.Restart
                 ),
                 label = "flameFlicker"
             )
             val haloPulse by infiniteTransition.animateFloat(
                 initialValue = 0.94f,
-                targetValue = 1.07f,
+                targetValue = 1.08f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+                    animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Reverse
                 ),
                 label = "haloPulse"
             )
 
-            val bobOffsetDp = sin(floatPhase.toDouble()).toFloat() * 6f
-            val starTiltDeg = sin(floatPhase.toDouble()).toFloat() * 2.4f
-
-            val serverGlow = remember(result.status.glowColorHex) {
-                GamificationJsonParser.parseServerGlowColor(result.status.glowColorHex)
+            val flameBobDp = sin(floatPhase.toDouble()).toFloat() * 4.5f
+            val daySlots = remember(result.status.streakDays) {
+                StreakCalendarStripHelper.computeDaySlots(streakDays = result.status.streakDays)
             }
-            val emberCoral = Color(0xFFFF5E3A)
-            val emberOrange = Color(0xFFFF8A3D)
-            val deepPlum = Color(0xFF280B3B)
-            val richMagenta = Color(0xFF8E1B4B)
+
+            val deepVoid = Color(0xFF060101)
+            val darkCrimson = Color(0xFF3E0703)
+            val radiantCrimson = Color(0xFFC22108)
+            val emberBright = Color(0xFFFF461A)
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                deepPlum,
-                                richMagenta,
-                                Color(0xFF9F1239),
-                                Color(0xFF4C0519)
-                            )
-                        )
-                    )
+                    .background(deepVoid)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -182,208 +225,171 @@ fun DailyCheckinStreakOverlay(
                     )
                     .testTag("daily_checkin_streak_toast")
             ) {
-                // Soft atmospheric glow + floating starfield dust behind the emblem
+                // Fiery radial spotlight + crisp diagonal stage beams + subtle rising embers
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val centerX = size.width * 0.5f
-                    val centerY = size.height * 0.40f
+                    val w = size.width
+                    val h = size.height
+                    val cx = w * 0.50f
+                    val cy = h * 0.44f
+
+                    // Base top-to-bottom atmospheric crimson wash
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                deepVoid,
+                                darkCrimson.copy(alpha = 0.72f),
+                                radiantCrimson.copy(alpha = 0.55f),
+                                darkCrimson.copy(alpha = 0.78f),
+                                Color(0xFF140302)
+                            )
+                        )
+                    )
+
+                    // Geometric angled spotlight beams crossing at center (reference aesthetic)
+                    val beamAlpha = 0.14f + (haloPulse - 0.94f) * 0.35f
+                    val topLeftBeam = Path().apply {
+                        moveTo(0f, h * 0.08f)
+                        lineTo(w * 0.52f, cy)
+                        lineTo(w * 0.38f, cy + h * 0.06f)
+                        lineTo(0f, h * 0.24f)
+                        close()
+                    }
+                    drawPath(
+                        path = topLeftBeam,
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color.Transparent, emberBright.copy(alpha = beamAlpha)),
+                            start = Offset(0f, h * 0.10f),
+                            end = Offset(cx, cy)
+                        )
+                    )
+
+                    val topRightBeam = Path().apply {
+                        moveTo(w, h * 0.08f)
+                        lineTo(w * 0.48f, cy)
+                        lineTo(w * 0.62f, cy + h * 0.06f)
+                        lineTo(w, h * 0.24f)
+                        close()
+                    }
+                    drawPath(
+                        path = topRightBeam,
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color.Transparent, emberBright.copy(alpha = beamAlpha)),
+                            start = Offset(w, h * 0.10f),
+                            end = Offset(cx, cy)
+                        )
+                    )
+
+                    val bottomLeftBeam = Path().apply {
+                        moveTo(w * 0.48f, cy)
+                        lineTo(0f, h * 0.80f)
+                        lineTo(0f, h * 0.92f)
+                        lineTo(w * 0.56f, cy + h * 0.03f)
+                        close()
+                    }
+                    drawPath(
+                        path = bottomLeftBeam,
+                        brush = Brush.linearGradient(
+                            colors = listOf(emberBright.copy(alpha = beamAlpha * 0.9f), Color.Transparent),
+                            start = Offset(cx, cy),
+                            end = Offset(0f, h * 0.86f)
+                        )
+                    )
+
+                    val bottomRightBeam = Path().apply {
+                        moveTo(w * 0.52f, cy)
+                        lineTo(w, h * 0.80f)
+                        lineTo(w, h * 0.92f)
+                        lineTo(w * 0.44f, cy + h * 0.03f)
+                        close()
+                    }
+                    drawPath(
+                        path = bottomRightBeam,
+                        brush = Brush.linearGradient(
+                            colors = listOf(emberBright.copy(alpha = beamAlpha * 0.9f), Color.Transparent),
+                            start = Offset(cx, cy),
+                            end = Offset(w, h * 0.86f)
+                        )
+                    )
+
+                    // Warm central fiery radial spotlight
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                emberOrange.copy(alpha = 0.46f),
-                                emberCoral.copy(alpha = 0.24f),
+                                emberBright.copy(alpha = 0.72f),
+                                radiantCrimson.copy(alpha = 0.48f),
+                                darkCrimson.copy(alpha = 0.20f),
                                 Color.Transparent
                             ),
-                            center = Offset(centerX, centerY),
-                            radius = size.minDimension * 0.62f * haloPulse
+                            center = Offset(cx, cy),
+                            radius = size.minDimension * 0.68f * haloPulse
                         ),
-                        center = Offset(centerX, centerY),
-                        radius = size.minDimension * 0.62f * haloPulse
+                        center = Offset(cx, cy),
+                        radius = size.minDimension * 0.68f * haloPulse
                     )
 
-                    if (serverGlow != null) {
+                    // Subtle ember particles floating cleanly
+                    for (i in 0 until 16) {
+                        val rx = ((i * 73 + 19) % 100) / 100f
+                        val baseRy = ((i * 41 + 11) % 80) / 100f + 0.08f
+                        val drift = ((floatPhase / (2f * PI.toFloat())) + i * 0.13f) % 1f
+                        val px = w * (0.12f + rx * 0.76f) + sin((floatPhase + i).toDouble()).toFloat() * 10f
+                        val py = h * ((baseRy - drift * 0.14f + 1f) % 0.88f + 0.06f)
+                        val twinkle = (0.25f + 0.75f * ((sin((flameFlicker + i * 1.1f).toDouble()) + 1.0) * 0.5).toFloat())
+                        val r = (1.3f + (i % 3) * 0.9f).dp.toPx()
                         drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    serverGlow.copy(alpha = 0.16f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(centerX, centerY * 0.92f),
-                                radius = size.minDimension * 0.48f
-                            ),
-                            center = Offset(centerX, centerY * 0.92f),
-                            radius = size.minDimension * 0.48f
-                        )
-                    }
-
-                    // Minimalist subtle orbital sparkles
-                    for (i in 0 until 14) {
-                        val angle = (i * (2f * PI.toFloat() / 14f)) + floatPhase * 0.22f
-                        val dist = size.minDimension * (0.28f + (i % 3) * 0.08f)
-                        val px = centerX + cos(angle) * dist
-                        val py = centerY + sin(angle) * dist * 0.92f
-                        val twinkle = (0.35f + 0.65f * ((sin((flameFlicker + i * 0.9f).toDouble()) + 1.0) * 0.5).toFloat())
-                        val r = (2.2f + (i % 3) * 1.3f).dp.toPx()
-                        drawCircle(
-                            color = Color(0xFFFFE4B5).copy(alpha = twinkle * 0.55f),
+                            color = Color(0xFFFFB280).copy(alpha = twinkle * 0.58f),
                             radius = r,
                             center = Offset(px, py)
                         )
                     }
                 }
 
-                // Top minimalist close/back button
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.28f))
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                            .clickable { onDismiss() }
-                            .testTag("daily_streak_close_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        SoftBackIcon(size = 18.dp, color = Color.White)
-                    }
-                }
-
-                // Centerpiece: Large Animated Glowing Star + Flickering Fire Emblem + Clear Streak Typography
+                // Vertical layout: Top Animated Flame -> Giant Centered Streak Number + "New streak" -> Day Strip Card -> Continue > CTA
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(horizontal = 28.dp, vertical = 20.dp),
+                        .padding(horizontal = 24.dp, vertical = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Spacer(modifier = Modifier.height(36.dp))
+                    // Top Animated Fire Icon
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 26.dp)
+                            .offset(y = flameBobDp.dp)
+                            .size(72.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedStreakFlame(
+                            phase = flameFlicker,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
+                    // Center Hero: Giant Bold Number + "New streak"
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .scale(numberScale.value)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(258.dp)
-                                .offset(y = bobOffsetDp.dp)
-                                .scale(entranceScale.value),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            // Rounded 5-Point Glowing Star Canvas
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                            ) {
-                                rotate(degrees = starTiltDeg - 4f, pivot = center) {
-                                    val starPath = buildRoundedStarPath(
-                                        cx = size.width * 0.5f,
-                                        cy = size.height * 0.54f,
-                                        outerRadius = size.minDimension * 0.44f,
-                                        innerRadius = size.minDimension * 0.24f,
-                                        points = 5
-                                    )
-                                    // Outer soft bloom stroke
-                                    drawPath(
-                                        path = starPath,
-                                        color = Color(0xFFFFB074).copy(alpha = 0.34f),
-                                        style = Stroke(
-                                            width = 16.dp.toPx(),
-                                            cap = StrokeCap.Round,
-                                            join = StrokeJoin.Round
-                                        )
-                                    )
-                                    // Main luminous star gradient body
-                                    drawPath(
-                                        path = starPath,
-                                        brush = Brush.linearGradient(
-                                            colors = listOf(
-                                                Color(0xFFFFA952),
-                                                Color(0xFFFF5F38),
-                                                Color(0xFFE11D48)
-                                            ),
-                                            start = Offset(0f, 0f),
-                                            end = Offset(size.width, size.height)
-                                        )
-                                    )
-                                    // Crisp inner highlight rim
-                                    drawPath(
-                                        path = starPath,
-                                        brush = Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color.White.copy(alpha = 0.72f),
-                                                Color(0xFFFFD6A5).copy(alpha = 0.25f)
-                                            )
-                                        ),
-                                        style = Stroke(
-                                            width = 2.5.dp.toPx(),
-                                            cap = StrokeCap.Round,
-                                            join = StrokeJoin.Round
-                                        )
-                                    )
-                                }
-                            }
-
-                            // Animated Flickering Fire/Flame Icon perched cleanly above the streak count
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .offset(y = 14.dp)
-                                    .size(64.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                AnimatedStreakFlame(
-                                    phase = flameFlicker,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-
-                            // Crisp bold streak count centered inside the Star (just like the reference)
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(top = 26.dp)
-                            ) {
-                                Text(
-                                    text = "${result.status.streakDays}",
-                                    fontSize = 54.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = Color.White,
-                                    lineHeight = 56.sp
-                                )
-                                Text(
-                                    text = stringResource(R.string.daily_streak_day_label),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White.copy(alpha = 0.88f),
-                                    letterSpacing = 2.2.sp
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
                         Text(
-                            text = stringResource(R.string.daily_streak_title_format, result.status.streakDays),
-                            fontSize = 27.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            text = "${result.status.streakDays}",
+                            fontSize = 104.sp,
+                            fontWeight = FontWeight.Black,
                             color = Color.White,
-                            textAlign = TextAlign.Center
+                            lineHeight = 106.sp,
+                            letterSpacing = (-2).sp
                         )
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = stringResource(R.string.daily_streak_xp_format, result.xpGained),
-                            fontSize = 15.5.sp,
+                            text = stringResource(R.string.daily_streak_subtitle_new_streak),
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = 0.95f),
                             textAlign = TextAlign.Center
                         )
 
@@ -391,44 +397,160 @@ fun DailyCheckinStreakOverlay(
                             Spacer(modifier = Modifier.height(12.dp))
                             Surface(
                                 shape = RoundedCornerShape(100.dp),
-                                color = Color(0xFFFFD54F).copy(alpha = 0.20f),
-                                border = BorderStroke(1.dp, Color(0xFFFFE082).copy(alpha = 0.65f))
+                                color = Color.White.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, Color(0xFFFFB280).copy(alpha = 0.65f))
                             ) {
                                 Text(
                                     text = stringResource(R.string.daily_streak_bonus_badge),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFFFFE082),
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFFD8B0),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                                 )
                             }
                         }
                     }
 
-                    // Bottom White Pill CTA ("Continue")
-                    Button(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(100.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color(0xFF1F122B)
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 8.dp,
-                            pressedElevation = 2.dp
-                        ),
+                    // Bottom Frosted Day-Tracker Card + Single "Continue >" Button
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 320.dp)
-                            .padding(bottom = 18.dp)
-                            .heightIn(min = 52.dp)
-                            .testTag("daily_streak_continue_button")
+                            .widthIn(max = 360.dp)
+                            .padding(bottom = 12.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.daily_streak_continue),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        // Frosted Day Strip Card (T W T F + Checkmarks)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(Color(0xFF1A0704).copy(alpha = 0.72f))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("daily_streak_day_strip_card"),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceAround,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                daySlots.forEach { slot ->
+                                    Text(
+                                        text = slot.letter,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (slot.isToday) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (slot.isToday) Color.White else Color.White.copy(alpha = 0.80f),
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.width(34.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0xFF310904).copy(alpha = 0.75f),
+                                                Color(0xFF6B1609).copy(alpha = 0.85f)
+                                            )
+                                        )
+                                    )
+                                    .padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceAround,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                daySlots.forEach { slot ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .then(
+                                                if (slot.isToday) {
+                                                    Modifier
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            Brush.radialGradient(
+                                                                listOf(Color(0xFFFF6D3B), Color(0xFFE9320B))
+                                                            )
+                                                        )
+                                                        .border(
+                                                            1.dp,
+                                                            Color(0xFFFFB296).copy(alpha = 0.65f),
+                                                            CircleShape
+                                                        )
+                                                } else Modifier
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (slot.completed) {
+                                            StreakCheckmarkIcon(
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.28f))
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Single Glossy Dark Capsule CTA: "Continue  >"
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp)
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color(0xFF1A0C0B).copy(alpha = 0.94f),
+                                            Color(0xFF080404).copy(alpha = 0.98f)
+                                        )
+                                    )
+                                )
+                                .border(
+                                    width = 1.1.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.42f),
+                                            Color.White.copy(alpha = 0.14f)
+                                        )
+                                    ),
+                                    shape = RoundedCornerShape(100.dp)
+                                )
+                                .clickable { onDismiss() }
+                                .testTag("daily_streak_continue_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.daily_streak_continue),
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = ">",
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -437,48 +559,73 @@ fun DailyCheckinStreakOverlay(
 }
 
 @Composable
+private fun StreakCheckmarkIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.18f, h * 0.54f)
+            lineTo(w * 0.42f, h * 0.78f)
+            lineTo(w * 0.84f, h * 0.26f)
+        }
+        drawPath(
+            path = path,
+            color = tint,
+            style = Stroke(
+                width = w * 0.16f,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+    }
+}
+
+@Composable
 private fun AnimatedStreakFlame(
     phase: Float,
     modifier: Modifier = Modifier
 ) {
-    val sway = sin(phase.toDouble()).toFloat() * 0.08f
-    val tipStretch = 1f + sin((phase * 1.5f).toDouble()).toFloat() * 0.06f
+    val sway = sin(phase.toDouble()).toFloat() * 0.06f
+    val tipStretch = 1f + sin((phase * 1.6f).toDouble()).toFloat() * 0.05f
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
 
-        // Ambient glow behind flame
+        // Ambient warm radial glow behind 3D flame
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFFFFD54F).copy(alpha = 0.55f),
-                    Color(0xFFFF6D00).copy(alpha = 0.22f),
+                    Color(0xFFFF6D3B).copy(alpha = 0.56f),
+                    Color(0xFFFF2E00).copy(alpha = 0.24f),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.5f, h * 0.62f),
-                radius = w * 0.48f
+                center = Offset(w * 0.5f, h * 0.58f),
+                radius = w * 0.56f
             ),
-            center = Offset(w * 0.5f, h * 0.62f),
-            radius = w * 0.48f
+            center = Offset(w * 0.5f, h * 0.58f),
+            radius = w * 0.56f
         )
 
-        // Outer flame tongue
+        // Outer sculpted 3D-style coral-red flame body
         val outerPath = Path().apply {
             val tipX = w * (0.50f + sway)
             val tipY = h * (0.08f / tipStretch)
             moveTo(tipX, tipY)
             cubicTo(
                 w * 0.72f, h * 0.26f,
-                w * 0.88f, h * 0.48f,
-                w * 0.80f, h * 0.74f
+                w * 0.89f, h * 0.48f,
+                w * 0.80f, h * 0.75f
             )
             cubicTo(
-                w * 0.74f, h * 0.92f,
-                w * 0.26f, h * 0.92f,
-                w * 0.20f, h * 0.74f
+                w * 0.72f, h * 0.92f,
+                w * 0.28f, h * 0.92f,
+                w * 0.20f, h * 0.75f
             )
             cubicTo(
-                w * 0.12f, h * 0.48f,
+                w * 0.11f, h * 0.48f,
                 w * 0.30f, h * 0.28f,
                 tipX, tipY
             )
@@ -487,27 +634,27 @@ private fun AnimatedStreakFlame(
         drawPath(
             path = outerPath,
             brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFFFFAB00), Color(0xFFFF5722), Color(0xFFD50000))
+                colors = listOf(Color(0xFFFF9A6C), Color(0xFFFF4B22), Color(0xFFD81E05))
             )
         )
 
-        // Inner bright golden core flame
+        // Soft glossy white-hot inner flame core
         val innerPath = Path().apply {
-            val tipX = w * (0.50f - sway * 0.7f)
+            val tipX = w * (0.48f - sway * 0.5f)
             val tipY = h * 0.36f
             moveTo(tipX, tipY)
             cubicTo(
-                w * 0.64f, h * 0.50f,
-                w * 0.69f, h * 0.66f,
-                w * 0.64f, h * 0.80f
+                w * 0.64f, h * 0.52f,
+                w * 0.70f, h * 0.68f,
+                w * 0.62f, h * 0.82f
             )
             cubicTo(
-                w * 0.58f, h * 0.90f,
+                w * 0.54f, h * 0.90f,
                 w * 0.42f, h * 0.90f,
                 w * 0.36f, h * 0.80f
             )
             cubicTo(
-                w * 0.31f, h * 0.66f,
+                w * 0.30f, h * 0.66f,
                 w * 0.36f, h * 0.50f,
                 tipX, tipY
             )
@@ -516,7 +663,7 @@ private fun AnimatedStreakFlame(
         drawPath(
             path = innerPath,
             brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFFFFF8E1), Color(0xFFFFD54F), Color(0xFFFF9100))
+                colors = listOf(Color.White, Color(0xFFFFD8C2), Color(0xFFFF7A52))
             )
         )
     }

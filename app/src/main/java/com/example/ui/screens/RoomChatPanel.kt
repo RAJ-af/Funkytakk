@@ -86,7 +86,10 @@ fun RoomChatPanel(
     scope: CoroutineScope,
     modifier: Modifier = Modifier,
     isOverLiveVideo: Boolean = false,
-    isCurrentUserSpeakerOrHost: Boolean = false
+    isCurrentUserSpeakerOrHost: Boolean = false,
+    isCurrentUserHost: Boolean = false,
+    speakerUserIds: Set<String> = emptySet(),
+    onInviteUserToMic: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val blockedUserIds by com.example.repository.BlockRepository.blockedUserIds.collectAsState()
@@ -130,16 +133,16 @@ fun RoomChatPanel(
     }
 
     val bubbleBg = when {
-        isOverLiveVideo -> Color(0xFF090D16).copy(alpha = 0.62f)
-        currentTheme.isNeonLuxe -> currentTheme.chatBubbleBg
+        isOverLiveVideo -> Color(0xFF090D16).copy(alpha = 0.56f)
+        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xFF0A0F1D).copy(alpha = 0.38f)
         currentTheme.isDark -> Color.Black.copy(alpha = 0.28f)
-        else -> Color.White.copy(alpha = 0.80f)
+        else -> Color.White.copy(alpha = 0.72f)
     }
     val bubbleBorder = when {
         isOverLiveVideo -> Color.White.copy(alpha = 0.14f)
-        currentTheme.isNeonLuxe -> currentTheme.cardBorderColor
-        currentTheme.isDark -> Color.White.copy(alpha = 0.09f)
-        else -> Color.White.copy(alpha = 0.92f)
+        currentTheme.isNeonLuxe && currentTheme.isDark -> Color.White.copy(alpha = 0.10f)
+        currentTheme.isDark -> Color.White.copy(alpha = 0.08f)
+        else -> Color.White.copy(alpha = 0.88f)
     }
     val primaryText = if (isOverLiveVideo || currentTheme.isDark) Color.White else currentTheme.primaryTextColor
     val secondaryText = if (isOverLiveVideo || currentTheme.isDark) Color.White.copy(alpha = 0.72f) else currentTheme.secondaryTextColor
@@ -371,7 +374,24 @@ fun RoomChatPanel(
                                         )
                                     }
 
-                                    if (msg.userId == currentUserId && !isCurrentUserSpeakerOrHost) {
+                                    val canHostInviteThisSender = isCurrentUserHost &&
+                                        !msg.userId.isNullOrBlank() &&
+                                        msg.userId != currentUserId &&
+                                        !speakerUserIds.contains(msg.userId)
+                                    if (canHostInviteThisSender) {
+                                        YeetalkChatMicPlusButton(
+                                            bgColor = bubbleBg,
+                                            borderColor = bubbleBorder,
+                                            tint = primaryText,
+                                            onClick = {
+                                                onInviteUserToMic(
+                                                    msg.userId.orEmpty(),
+                                                    msg.senderName.ifBlank { "Member" }
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("room_chat_invite_mic_join")
+                                        )
+                                    } else if (msg.userId == currentUserId && !isCurrentUserSpeakerOrHost) {
                                         Box(
                                             modifier = Modifier
                                                 .size(34.dp)
@@ -574,6 +594,25 @@ fun RoomChatPanel(
                                             }
                                         }
                                     }
+
+                                    val canHostInviteThisSender = isCurrentUserHost &&
+                                        !msg.userId.isNullOrBlank() &&
+                                        msg.userId != currentUserId &&
+                                        !speakerUserIds.contains(msg.userId)
+                                    if (canHostInviteThisSender) {
+                                        YeetalkChatMicPlusButton(
+                                            bgColor = bubbleBg,
+                                            borderColor = bubbleBorder,
+                                            tint = primaryText,
+                                            onClick = {
+                                                onInviteUserToMic(
+                                                    msg.userId.orEmpty(),
+                                                    msg.senderName.ifBlank { "Member" }
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("room_chat_invite_mic_msg")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -610,6 +649,50 @@ fun RoomChatPanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun YeetalkChatMicPlusButton(
+    bgColor: Color,
+    borderColor: Color,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(0.7.dp, borderColor, CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(16.dp)) {
+            val w = size.width
+            val h = size.height
+            val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            // Mic capsule slightly shifted left to leave clean room for '+'
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(w * 0.24f, h * 0.12f),
+                size = androidx.compose.ui.geometry.Size(w * 0.28f, h * 0.44f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.14f, w * 0.14f),
+                style = stroke
+            )
+            // Mic arc & stem
+            val arcPath = Path().apply {
+                moveTo(w * 0.16f, h * 0.44f)
+                cubicTo(w * 0.16f, h * 0.72f, w * 0.60f, h * 0.72f, w * 0.60f, h * 0.44f)
+            }
+            drawPath(path = arcPath, color = tint, style = stroke)
+            drawLine(tint, Offset(w * 0.38f, h * 0.66f), Offset(w * 0.38f, h * 0.86f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
+            drawLine(tint, Offset(w * 0.24f, h * 0.86f), Offset(w * 0.52f, h * 0.86f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
+            // '+' badge on top-right
+            drawLine(tint, Offset(w * 0.64f, h * 0.28f), Offset(w * 0.90f, h * 0.28f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
+            drawLine(tint, Offset(w * 0.77f, h * 0.15f), Offset(w * 0.77f, h * 0.41f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
         }
     }
 }

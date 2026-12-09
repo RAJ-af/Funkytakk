@@ -748,6 +748,9 @@ fun HomeScreen(
                         ChatsTabContent(
                             conversationsList = dynamicInitiatedChats,
                             supabaseProfiles = supabaseProfiles,
+                            currentUserName = currentUserProfile.displayName ?: currentUserProfile.username.orEmpty(),
+                            currentUserAvatarUrl = currentUserProfile.avatar.orEmpty(),
+                            currentUserCountryCode = currentUserProfile.countryCode.orEmpty(),
                             onSelectChat = { chat ->
                                 requireUnlockedVault {
                                     activeChatWindowContact = chat

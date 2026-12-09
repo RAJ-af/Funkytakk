@@ -23,7 +23,9 @@ data class CachedVoiceProfile(
     val name: String,
     val avatar: String,
     val countryCode: String = "in",
-    val username: String? = null
+    val username: String? = null,
+    val nativeLanguages: List<String> = emptyList(),
+    val learningLanguages: List<String> = emptyList()
 )
 
 /**
@@ -57,7 +59,9 @@ object VoiceRoomProfileManager {
         name: String?,
         avatar: String?,
         countryCode: String? = null,
-        username: String? = null
+        username: String? = null,
+        nativeLanguages: List<String>? = null,
+        learningLanguages: List<String>? = null
     ) {
         if (userId.isBlank()) return
         val current = profileCache[userId]
@@ -70,14 +74,22 @@ object VoiceRoomProfileManager {
             ?: "in"
         val cleanUsername = username?.trim()?.takeIf { it.isNotBlank() }
             ?: current?.username
+        val cleanNative = nativeLanguages?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
+            ?: current?.nativeLanguages
+            ?: emptyList()
+        val cleanLearning = learningLanguages?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
+            ?: current?.learningLanguages
+            ?: emptyList()
 
-        if (cleanName != null || cleanAvatar != null) {
+        if (cleanName != null || cleanAvatar != null || cleanNative.isNotEmpty() || cleanLearning.isNotEmpty()) {
             val updated = CachedVoiceProfile(
                 userId = userId,
                 name = cleanName ?: current?.name ?: "",
                 avatar = cleanAvatar ?: current?.avatar ?: "",
                 countryCode = cleanCountry,
-                username = cleanUsername
+                username = cleanUsername,
+                nativeLanguages = cleanNative,
+                learningLanguages = cleanLearning
             )
             profileCache[userId] = updated
             _profilesFlow.value = HashMap(profileCache)
@@ -180,7 +192,15 @@ object VoiceRoomProfileManager {
                 val avatar = profile.avatar_url?.takeIf { it.isNotBlank() } ?: ""
                 val country = profile.country_code?.takeIf { it.isNotBlank() } ?: "in"
 
-                recordProfile(userId, name, avatar, country, profile.username)
+                recordProfile(
+                    userId = userId,
+                    name = name,
+                    avatar = avatar,
+                    countryCode = country,
+                    username = profile.username,
+                    nativeLanguages = profile.native_languages,
+                    learningLanguages = profile.learning_languages
+                )
                 Log.d(TAG, "Successfully loaded profile for user $userId: name='$name', avatar='$avatar'")
 
                 // Also update AuthViewModel's global list if available
@@ -193,7 +213,9 @@ object VoiceRoomProfileManager {
                         username = profile.username,
                         avatar = avatar.ifBlank { null },
                         country = profile.country,
-                        countryCode = country
+                        countryCode = country,
+                        nativeLanguage = profile.native_languages?.joinToString(", ")?.ifBlank { null },
+                        learningLanguage = profile.learning_languages?.joinToString(", ")?.ifBlank { null }
                     )
                     authViewModel.updateOrAddProfile(converted)
                 }
@@ -263,7 +285,15 @@ object VoiceRoomProfileManager {
                         ?: ""
                     val avatar = p.avatar_url?.takeIf { it.isNotBlank() } ?: ""
                     val country = p.country_code?.takeIf { it.isNotBlank() } ?: "in"
-                    recordProfile(uid, name, avatar, country, p.username)
+                    recordProfile(
+                        userId = uid,
+                        name = name,
+                        avatar = avatar,
+                        countryCode = country,
+                        username = p.username,
+                        nativeLanguages = p.native_languages,
+                        learningLanguages = p.learning_languages
+                    )
 
                     if (authViewModel != null) {
                         val converted = UserProfile(
@@ -274,7 +304,9 @@ object VoiceRoomProfileManager {
                             username = p.username,
                             avatar = avatar.ifBlank { null },
                             country = p.country,
-                            countryCode = country
+                            countryCode = country,
+                            nativeLanguage = p.native_languages?.joinToString(", ")?.ifBlank { null },
+                            learningLanguage = p.learning_languages?.joinToString(", ")?.ifBlank { null }
                         )
                         authViewModel.updateOrAddProfile(converted)
                     }
