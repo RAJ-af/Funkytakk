@@ -15,6 +15,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -26,6 +28,7 @@ import androidx.core.view.WindowCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.max
 
 private const val PREFS_NAME = "funky_talk_prefs"
 private const val KEY_APP_DARK_THEME = "app_dark_theme"
@@ -36,6 +39,20 @@ private const val KEY_GRADIENT_USE_SECOND_COLOR = "app_gradient_use_second_color
 private const val KEY_GRADIENT_FLOW_STYLE = "app_gradient_flow_style"
 private const val KEY_GRADIENT_GLOW_INTENSITY = "app_gradient_glow_intensity"
 private const val KEY_GRADIENT_SURFACE_STYLE = "app_gradient_surface_style"
+private const val KEY_NEON_LUXE_DEFAULT_APPLIED_V1 = "app_neon_luxe_default_v1"
+
+// Backup keys for instant 1-tap theme & UI rollback
+private const val KEY_BACKUP_EXISTS = "app_theme_backup_exists"
+private const val KEY_BACKUP_LABEL = "app_theme_backup_label"
+private const val KEY_BACKUP_STYLE = "app_theme_backup_style"
+private const val KEY_BACKUP_DARK = "app_theme_backup_dark"
+private const val KEY_BACKUP_PRIMARY_ARGB = "app_theme_backup_primary"
+private const val KEY_BACKUP_SECONDARY_ARGB = "app_theme_backup_secondary"
+private const val KEY_BACKUP_USE_SECOND = "app_theme_backup_use_second"
+private const val KEY_BACKUP_FLOW_STYLE = "app_theme_backup_flow"
+private const val KEY_BACKUP_GLOW = "app_theme_backup_glow"
+private const val KEY_BACKUP_SURFACE = "app_theme_backup_surface"
+private const val KEY_BACKUP_UI_MODE = "app_theme_backup_ui_mode"
 
 private const val KEY_EXPERIMENT_UI_MODE = "exp_main_ui_mode"
 private const val KEY_EXPERIMENT_HOME = "exp_redesigned_home"
@@ -43,8 +60,15 @@ private const val KEY_EXPERIMENT_BOTTOM_BAR = "exp_floating_bottom_bar"
 private const val KEY_EXPERIMENT_DISCOVER_CHATS = "exp_redesigned_discover_chats"
 private const val KEY_EXPERIMENT_PROFILE = "exp_redesigned_profile"
 
-private const val DEFAULT_GRADIENT_PRIMARY_ARGB = 0xFF6366F1.toInt()
-private const val DEFAULT_GRADIENT_SECONDARY_ARGB = 0xFF22D3EE.toInt()
+// Neon Luxe core palette (#EFF8FF, #BBEF1F, #0D0303, #FF0055)
+val NeonLuxeIceMist = Color(0xFFEFF8FF)
+val NeonLuxeVoltLime = Color(0xFFBBEF1F)
+val NeonLuxeObsidian = Color(0xFF0D0303)
+val NeonLuxeCrimson = Color(0xFFFF0055)
+
+private const val DEFAULT_GRADIENT_PRIMARY_ARGB = 0xFFBBEF1F.toInt()
+private const val DEFAULT_GRADIENT_SECONDARY_ARGB = 0xFFFF0055.toInt()
+private const val DEFAULT_GRADIENT_GLOW_INTENSITY = 0.58f
 
 enum class AppThemeStyle {
     CLASSIC,
@@ -95,13 +119,22 @@ data class CustomGradientThemeConfig(
     val secondaryArgb: Int = DEFAULT_GRADIENT_SECONDARY_ARGB,
     val useSecondColor: Boolean = true,
     val flowStyle: GradientFlowStyle = GradientFlowStyle.AURORA_GLOW,
-    val glowIntensity: Float = 0.65f,
+    val glowIntensity: Float = DEFAULT_GRADIENT_GLOW_INTENSITY,
     val surfaceStyle: MinimalSurfaceStyle = MinimalSurfaceStyle.FROSTED_GLASS
 ) {
     val primaryColor: Color get() = Color(primaryArgb)
     val secondaryColor: Color? get() = if (useSecondColor) Color(secondaryArgb) else null
     val activeColorCount: Int get() = if (useSecondColor) 2 else 1
 }
+
+@Immutable
+data class ThemeRollbackBackup(
+    val label: String,
+    val themeStyle: AppThemeStyle,
+    val isDark: Boolean,
+    val gradientConfig: CustomGradientThemeConfig,
+    val uiMode: MainScreenUiMode
+)
 
 @Immutable
 data class MinimalGradientPreset(
@@ -115,6 +148,15 @@ data class MinimalGradientPreset(
 )
 
 val MinimalGradientPresets: List<MinimalGradientPreset> = listOf(
+    MinimalGradientPreset(
+        id = "neon_luxe",
+        name = "Neon Luxe",
+        subtitle = "Obsidian · Lime · Rose",
+        primaryArgb = 0xFFBBEF1F.toInt(),
+        secondaryArgb = 0xFFFF0055.toInt(),
+        useSecondColor = true,
+        flowStyle = GradientFlowStyle.AURORA_GLOW
+    ),
     MinimalGradientPreset(
         id = "aurora_indigo",
         name = "Aurora Indigo",
@@ -189,21 +231,32 @@ val MinimalGradientPresets: List<MinimalGradientPreset> = listOf(
     )
 )
 
+fun isNeonLuxePalette(primaryArgb: Int, secondaryArgb: Int, useSecondColor: Boolean): Boolean {
+    if (!useSecondColor) return false
+    val lime = NeonLuxeVoltLime.toArgb()
+    val rose = NeonLuxeCrimson.toArgb()
+    return (primaryArgb == lime && secondaryArgb == rose) ||
+        (primaryArgb == rose && secondaryArgb == lime)
+}
+
 /**
  * Global multi-theme controller:
+ *  - MINIMAL_GRADIENT (Default): Neon Luxe (#0D0303 / #EFF8FF / #BBEF1F / #FF0055) and custom dual-color gradients
  *  - CLASSIC: Warm Cream White + Mango / Cocoa Dark + Mango
- *  - MINIMAL_GRADIENT: Minimalist gradient engine with Dark/Light modes,
- *    flow direction, surface frost, glow strength, and max 2 user-customizable colors.
+ *  Includes automatic snapshot backup so users can roll back cleanly with 1 tap.
  */
 object AppThemeManager {
-    private val _isDarkTheme = MutableStateFlow(false)
+    private val _isDarkTheme = MutableStateFlow(true)
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
 
-    private val _themeStyle = MutableStateFlow(AppThemeStyle.CLASSIC)
+    private val _themeStyle = MutableStateFlow(AppThemeStyle.MINIMAL_GRADIENT)
     val themeStyle: StateFlow<AppThemeStyle> = _themeStyle.asStateFlow()
 
     private val _customGradientConfig = MutableStateFlow(CustomGradientThemeConfig())
     val customGradientConfig: StateFlow<CustomGradientThemeConfig> = _customGradientConfig.asStateFlow()
+
+    private val _rollbackBackup = MutableStateFlow<ThemeRollbackBackup?>(null)
+    val rollbackBackup: StateFlow<ThemeRollbackBackup?> = _rollbackBackup.asStateFlow()
 
     @Volatile
     private var initialized = false
@@ -212,11 +265,15 @@ object AppThemeManager {
     fun init(context: Context) {
         if (initialized) return
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        _isDarkTheme.value = prefs.getBoolean(KEY_APP_DARK_THEME, false)
-        val rawStyle = prefs.getString(KEY_APP_THEME_STYLE, AppThemeStyle.CLASSIC.name)
-        _themeStyle.value = when (rawStyle) {
+        val hasMigratedNeonDefault = prefs.getBoolean(KEY_NEON_LUXE_DEFAULT_APPLIED_V1, false)
+        val hasSavedStyle = prefs.contains(KEY_APP_THEME_STYLE)
+
+        val storedDark = prefs.getBoolean(KEY_APP_DARK_THEME, !hasSavedStyle)
+        val rawStyle = prefs.getString(KEY_APP_THEME_STYLE, AppThemeStyle.MINIMAL_GRADIENT.name)
+        val parsedStyle = when (rawStyle) {
             AppThemeStyle.MINIMAL_GRADIENT.name, "YEETALK_GRADIENT" -> AppThemeStyle.MINIMAL_GRADIENT
-            else -> AppThemeStyle.CLASSIC
+            AppThemeStyle.CLASSIC.name -> AppThemeStyle.CLASSIC
+            else -> AppThemeStyle.MINIMAL_GRADIENT
         }
         val pArgb = prefs.getInt(KEY_GRADIENT_PRIMARY_ARGB, DEFAULT_GRADIENT_PRIMARY_ARGB)
         val sArgb = prefs.getInt(KEY_GRADIENT_SECONDARY_ARGB, DEFAULT_GRADIENT_SECONDARY_ARGB)
@@ -227,7 +284,8 @@ object AppThemeManager {
                     ?: GradientFlowStyle.AURORA_GLOW.name
             )
         }.getOrDefault(GradientFlowStyle.AURORA_GLOW)
-        val glowIntensity = prefs.getFloat(KEY_GRADIENT_GLOW_INTENSITY, 0.65f).coerceIn(0.25f, 1.0f)
+        val glowIntensity = prefs.getFloat(KEY_GRADIENT_GLOW_INTENSITY, DEFAULT_GRADIENT_GLOW_INTENSITY)
+            .coerceIn(0.25f, 1.0f)
         val surfaceStyle = runCatching {
             MinimalSurfaceStyle.valueOf(
                 prefs.getString(KEY_GRADIENT_SURFACE_STYLE, MinimalSurfaceStyle.FROSTED_GLASS.name)
@@ -235,7 +293,7 @@ object AppThemeManager {
             )
         }.getOrDefault(MinimalSurfaceStyle.FROSTED_GLASS)
 
-        _customGradientConfig.value = CustomGradientThemeConfig(
+        val storedGradConfig = CustomGradientThemeConfig(
             primaryArgb = pArgb,
             secondaryArgb = sArgb,
             useSecondColor = useSecond,
@@ -243,15 +301,157 @@ object AppThemeManager {
             glowIntensity = glowIntensity,
             surfaceStyle = surfaceStyle
         )
+
+        if (!hasMigratedNeonDefault) {
+            val storedUiMode = runCatching {
+                MainScreenUiMode.valueOf(
+                    prefs.getString(KEY_EXPERIMENT_UI_MODE, MainScreenUiMode.MODERN_MINIMAL.name)
+                        ?: MainScreenUiMode.MODERN_MINIMAL.name
+                )
+            }.getOrDefault(MainScreenUiMode.MODERN_MINIMAL)
+
+            // Snapshot any pre-existing user theme (or classic default) for effortless rollback
+            val priorStyle = if (hasSavedStyle) parsedStyle else AppThemeStyle.CLASSIC
+            val priorDark = if (prefs.contains(KEY_APP_DARK_THEME)) storedDark else false
+            val priorUiMode = if (prefs.contains(KEY_EXPERIMENT_UI_MODE)) storedUiMode else MainScreenUiMode.CLASSIC
+            val priorBackup = ThemeRollbackBackup(
+                label = describeThemeLabel(priorStyle, priorDark, storedGradConfig, priorUiMode),
+                themeStyle = priorStyle,
+                isDark = priorDark,
+                gradientConfig = storedGradConfig,
+                uiMode = priorUiMode
+            )
+            persistBackupToPrefs(prefs, priorBackup)
+            _rollbackBackup.value = priorBackup
+
+            val neonConfig = CustomGradientThemeConfig(
+                primaryArgb = DEFAULT_GRADIENT_PRIMARY_ARGB,
+                secondaryArgb = DEFAULT_GRADIENT_SECONDARY_ARGB,
+                useSecondColor = true,
+                flowStyle = GradientFlowStyle.AURORA_GLOW,
+                glowIntensity = DEFAULT_GRADIENT_GLOW_INTENSITY,
+                surfaceStyle = MinimalSurfaceStyle.FROSTED_GLASS
+            )
+            _themeStyle.value = AppThemeStyle.MINIMAL_GRADIENT
+            _isDarkTheme.value = true
+            _customGradientConfig.value = neonConfig
+
+            prefs.edit()
+                .putBoolean(KEY_NEON_LUXE_DEFAULT_APPLIED_V1, true)
+                .putString(KEY_APP_THEME_STYLE, AppThemeStyle.MINIMAL_GRADIENT.name)
+                .putBoolean(KEY_APP_DARK_THEME, true)
+                .putInt(KEY_GRADIENT_PRIMARY_ARGB, neonConfig.primaryArgb)
+                .putInt(KEY_GRADIENT_SECONDARY_ARGB, neonConfig.secondaryArgb)
+                .putBoolean(KEY_GRADIENT_USE_SECOND_COLOR, true)
+                .putString(KEY_GRADIENT_FLOW_STYLE, neonConfig.flowStyle.name)
+                .putFloat(KEY_GRADIENT_GLOW_INTENSITY, neonConfig.glowIntensity)
+                .putString(KEY_GRADIENT_SURFACE_STYLE, neonConfig.surfaceStyle.name)
+                .apply()
+        } else {
+            _isDarkTheme.value = storedDark
+            _themeStyle.value = parsedStyle
+            _customGradientConfig.value = storedGradConfig
+            _rollbackBackup.value = readBackupFromPrefs(prefs)
+        }
         initialized = true
+    }
+
+    private fun describeThemeLabel(
+        style: AppThemeStyle,
+        isDark: Boolean,
+        grad: CustomGradientThemeConfig,
+        uiMode: MainScreenUiMode
+    ): String {
+        val modeSuffix = if (isDark) "Dark" else "Light"
+        val uiTag = if (uiMode == MainScreenUiMode.CLASSIC) "Classic UI" else "Minimal UI"
+        val paletteName = when {
+            style == AppThemeStyle.CLASSIC -> if (isDark) "Cocoa + Mango" else "Cream + Mango"
+            isNeonLuxePalette(grad.primaryArgb, grad.secondaryArgb, grad.useSecondColor) -> "Neon Luxe"
+            else -> MinimalGradientPresets.firstOrNull {
+                it.primaryArgb == grad.primaryArgb &&
+                    it.useSecondColor == grad.useSecondColor &&
+                    (!it.useSecondColor || it.secondaryArgb == grad.secondaryArgb)
+            }?.name ?: "Custom Gradient"
+        }
+        return "$paletteName · $modeSuffix ($uiTag)"
+    }
+
+    private fun snapshotCurrentState(context: Context): ThemeRollbackBackup {
+        UiExperimentManager.init(context)
+        val uiMode = UiExperimentManager.config.value.uiMode
+        val style = _themeStyle.value
+        val dark = _isDarkTheme.value
+        val grad = _customGradientConfig.value
+        return ThemeRollbackBackup(
+            label = describeThemeLabel(style, dark, grad, uiMode),
+            themeStyle = style,
+            isDark = dark,
+            gradientConfig = grad,
+            uiMode = uiMode
+        )
+    }
+
+    private fun persistBackupToPrefs(prefs: android.content.SharedPreferences, backup: ThemeRollbackBackup) {
+        prefs.edit()
+            .putBoolean(KEY_BACKUP_EXISTS, true)
+            .putString(KEY_BACKUP_LABEL, backup.label)
+            .putString(KEY_BACKUP_STYLE, backup.themeStyle.name)
+            .putBoolean(KEY_BACKUP_DARK, backup.isDark)
+            .putInt(KEY_BACKUP_PRIMARY_ARGB, backup.gradientConfig.primaryArgb)
+            .putInt(KEY_BACKUP_SECONDARY_ARGB, backup.gradientConfig.secondaryArgb)
+            .putBoolean(KEY_BACKUP_USE_SECOND, backup.gradientConfig.useSecondColor)
+            .putString(KEY_BACKUP_FLOW_STYLE, backup.gradientConfig.flowStyle.name)
+            .putFloat(KEY_BACKUP_GLOW, backup.gradientConfig.glowIntensity)
+            .putString(KEY_BACKUP_SURFACE, backup.gradientConfig.surfaceStyle.name)
+            .putString(KEY_BACKUP_UI_MODE, backup.uiMode.name)
+            .apply()
+    }
+
+    private fun readBackupFromPrefs(prefs: android.content.SharedPreferences): ThemeRollbackBackup? {
+        if (!prefs.getBoolean(KEY_BACKUP_EXISTS, false)) return null
+        val style = runCatching {
+            AppThemeStyle.valueOf(prefs.getString(KEY_BACKUP_STYLE, AppThemeStyle.CLASSIC.name) ?: AppThemeStyle.CLASSIC.name)
+        }.getOrDefault(AppThemeStyle.CLASSIC)
+        val dark = prefs.getBoolean(KEY_BACKUP_DARK, false)
+        val uiMode = runCatching {
+            MainScreenUiMode.valueOf(prefs.getString(KEY_BACKUP_UI_MODE, MainScreenUiMode.CLASSIC.name) ?: MainScreenUiMode.CLASSIC.name)
+        }.getOrDefault(MainScreenUiMode.CLASSIC)
+        val grad = CustomGradientThemeConfig(
+            primaryArgb = prefs.getInt(KEY_BACKUP_PRIMARY_ARGB, DEFAULT_GRADIENT_PRIMARY_ARGB),
+            secondaryArgb = prefs.getInt(KEY_BACKUP_SECONDARY_ARGB, DEFAULT_GRADIENT_SECONDARY_ARGB),
+            useSecondColor = prefs.getBoolean(KEY_BACKUP_USE_SECOND, true),
+            flowStyle = runCatching {
+                GradientFlowStyle.valueOf(prefs.getString(KEY_BACKUP_FLOW_STYLE, GradientFlowStyle.AURORA_GLOW.name) ?: GradientFlowStyle.AURORA_GLOW.name)
+            }.getOrDefault(GradientFlowStyle.AURORA_GLOW),
+            glowIntensity = prefs.getFloat(KEY_BACKUP_GLOW, DEFAULT_GRADIENT_GLOW_INTENSITY).coerceIn(0.25f, 1.0f),
+            surfaceStyle = runCatching {
+                MinimalSurfaceStyle.valueOf(prefs.getString(KEY_BACKUP_SURFACE, MinimalSurfaceStyle.FROSTED_GLASS.name) ?: MinimalSurfaceStyle.FROSTED_GLASS.name)
+            }.getOrDefault(MinimalSurfaceStyle.FROSTED_GLASS)
+        )
+        val label = prefs.getString(KEY_BACKUP_LABEL, null)
+            ?: describeThemeLabel(style, dark, grad, uiMode)
+        return ThemeRollbackBackup(
+            label = label,
+            themeStyle = style,
+            isDark = dark,
+            gradientConfig = grad,
+            uiMode = uiMode
+        )
+    }
+
+    private fun saveBackupIfMeaningfullyDifferent(context: Context, candidate: ThemeRollbackBackup) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        _rollbackBackup.value = candidate
+        persistBackupToPrefs(prefs, candidate)
     }
 
     @Synchronized
     fun setDarkTheme(context: Context, isDark: Boolean) {
+        init(context)
         _isDarkTheme.value = isDark
-        initialized = true
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
+            .putBoolean(KEY_NEON_LUXE_DEFAULT_APPLIED_V1, true)
             .putBoolean(KEY_APP_DARK_THEME, isDark)
             .commit()
     }
@@ -268,8 +468,11 @@ object AppThemeManager {
         isDark: Boolean = _isDarkTheme.value,
         flowStyle: GradientFlowStyle = _customGradientConfig.value.flowStyle,
         glowIntensity: Float = _customGradientConfig.value.glowIntensity,
-        surfaceStyle: MinimalSurfaceStyle = _customGradientConfig.value.surfaceStyle
+        surfaceStyle: MinimalSurfaceStyle = _customGradientConfig.value.surfaceStyle,
+        saveRollbackSnapshot: Boolean = true
     ) {
+        init(context)
+        val previous = snapshotCurrentState(context)
         val pArgb = primaryColor.toArgb()
         val sArgb = (secondaryColor ?: primaryColor).toArgb()
         val useSecond = secondaryColor != null
@@ -282,12 +485,21 @@ object AppThemeManager {
             glowIntensity = clampedGlow,
             surfaceStyle = surfaceStyle
         )
+        if (saveRollbackSnapshot &&
+            (previous.themeStyle != AppThemeStyle.MINIMAL_GRADIENT ||
+                previous.isDark != isDark ||
+                previous.gradientConfig.primaryArgb != nextConfig.primaryArgb ||
+                previous.gradientConfig.secondaryArgb != nextConfig.secondaryArgb ||
+                previous.gradientConfig.useSecondColor != nextConfig.useSecondColor)
+        ) {
+            saveBackupIfMeaningfullyDifferent(context, previous)
+        }
         _customGradientConfig.value = nextConfig
         _themeStyle.value = AppThemeStyle.MINIMAL_GRADIENT
         _isDarkTheme.value = isDark
-        initialized = true
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
+            .putBoolean(KEY_NEON_LUXE_DEFAULT_APPLIED_V1, true)
             .putString(KEY_APP_THEME_STYLE, AppThemeStyle.MINIMAL_GRADIENT.name)
             .putBoolean(KEY_APP_DARK_THEME, isDark)
             .putInt(KEY_GRADIENT_PRIMARY_ARGB, pArgb)
@@ -300,18 +512,112 @@ object AppThemeManager {
     }
 
     @Synchronized
+    fun applyNeonLuxeTheme(
+        context: Context,
+        isDark: Boolean = true,
+        uiMode: MainScreenUiMode? = null
+    ) {
+        init(context)
+        val previous = snapshotCurrentState(context)
+        if (uiMode != null) {
+            UiExperimentManager.setMasterUiMode(context, uiMode)
+        }
+        applyMinimalGradientTheme(
+            context = context,
+            primaryColor = NeonLuxeVoltLime,
+            secondaryColor = NeonLuxeCrimson,
+            isDark = isDark,
+            flowStyle = GradientFlowStyle.AURORA_GLOW,
+            glowIntensity = DEFAULT_GRADIENT_GLOW_INTENSITY,
+            surfaceStyle = MinimalSurfaceStyle.FROSTED_GLASS,
+            saveRollbackSnapshot = false
+        )
+        if (previous.themeStyle != AppThemeStyle.MINIMAL_GRADIENT ||
+            previous.isDark != isDark ||
+            !isNeonLuxePalette(
+                previous.gradientConfig.primaryArgb,
+                previous.gradientConfig.secondaryArgb,
+                previous.gradientConfig.useSecondColor
+            ) ||
+            (uiMode != null && previous.uiMode != uiMode)
+        ) {
+            saveBackupIfMeaningfullyDifferent(context, previous)
+        }
+    }
+
+    @Synchronized
     fun resetToClassicTheme(
         context: Context,
-        isDark: Boolean = _isDarkTheme.value
+        isDark: Boolean = _isDarkTheme.value,
+        saveRollbackSnapshot: Boolean = true
     ) {
+        init(context)
+        val previous = snapshotCurrentState(context)
+        if (saveRollbackSnapshot && (previous.themeStyle != AppThemeStyle.CLASSIC || previous.isDark != isDark)) {
+            saveBackupIfMeaningfullyDifferent(context, previous)
+        }
         _themeStyle.value = AppThemeStyle.CLASSIC
         _isDarkTheme.value = isDark
-        initialized = true
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
+            .putBoolean(KEY_NEON_LUXE_DEFAULT_APPLIED_V1, true)
             .putString(KEY_APP_THEME_STYLE, AppThemeStyle.CLASSIC.name)
             .putBoolean(KEY_APP_DARK_THEME, isDark)
             .commit()
+    }
+
+    @Synchronized
+    fun rollbackToClassicOriginal(
+        context: Context,
+        isDark: Boolean = false
+    ) {
+        init(context)
+        val previous = snapshotCurrentState(context)
+        saveBackupIfMeaningfullyDifferent(context, previous)
+        resetToClassicTheme(context, isDark = isDark, saveRollbackSnapshot = false)
+        UiExperimentManager.setMasterUiMode(context, MainScreenUiMode.CLASSIC)
+    }
+
+    @Synchronized
+    fun restoreThemeBackup(context: Context): Boolean {
+        init(context)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val target = _rollbackBackup.value ?: readBackupFromPrefs(prefs) ?: return false
+        val currentSnapshot = snapshotCurrentState(context)
+
+        UiExperimentManager.setMasterUiMode(context, target.uiMode)
+        if (target.themeStyle == AppThemeStyle.CLASSIC) {
+            resetToClassicTheme(context, isDark = target.isDark, saveRollbackSnapshot = false)
+        } else {
+            applyMinimalGradientTheme(
+                context = context,
+                primaryColor = target.gradientConfig.primaryColor,
+                secondaryColor = target.gradientConfig.secondaryColor,
+                isDark = target.isDark,
+                flowStyle = target.gradientConfig.flowStyle,
+                glowIntensity = target.gradientConfig.glowIntensity,
+                surfaceStyle = target.gradientConfig.surfaceStyle,
+                saveRollbackSnapshot = false
+            )
+        }
+        // Swap current into backup so user can toggle back cleanly if needed
+        saveBackupIfMeaningfullyDifferent(context, currentSnapshot)
+        return true
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun resetForTesting(context: Context, clearPrefs: Boolean = true) {
+        if (clearPrefs) {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+        }
+        initialized = false
+        _isDarkTheme.value = true
+        _themeStyle.value = AppThemeStyle.MINIMAL_GRADIENT
+        _customGradientConfig.value = CustomGradientThemeConfig()
+        _rollbackBackup.value = null
     }
 }
 
@@ -391,6 +697,18 @@ object UiExperimentManager {
             .putBoolean(KEY_EXPERIMENT_PROFILE, next.redesignedProfile)
             .commit()
     }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun resetForTesting(context: Context, clearPrefs: Boolean = false) {
+        if (clearPrefs) {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+        }
+        initialized = false
+        _config.value = UiExperimentConfig()
+    }
 }
 
 @Immutable
@@ -411,16 +729,22 @@ data class FunkyColors(
     val accentGradient: List<Color> = listOf(mango, mango),
     val bgGradient: List<Color> = listOf(bg, bg),
     val flowStyle: GradientFlowStyle = GradientFlowStyle.AURORA_GLOW,
-    val glowIntensity: Float = 0.65f,
-    val surfaceStyle: MinimalSurfaceStyle = MinimalSurfaceStyle.FROSTED_GLASS
+    val glowIntensity: Float = DEFAULT_GRADIENT_GLOW_INTENSITY,
+    val surfaceStyle: MinimalSurfaceStyle = MinimalSurfaceStyle.FROSTED_GLASS,
+    val isNeonLuxe: Boolean = false,
+    val ctaGradient: List<Color> = accentGradient,
+    val borderGradient: List<Color> = accentGradient
 ) {
-    fun accentBrush(): Brush = Brush.linearGradient(accentGradient)
+    fun accentBrush(): Brush = Brush.linearGradient(ctaGradient)
 
     fun softAccentBrush(alpha: Float = 0.18f): Brush =
         Brush.linearGradient(accentGradient.map { it.copy(alpha = alpha) })
 
     fun accentBorderBrush(alpha: Float = 0.45f): Brush =
-        Brush.linearGradient(accentGradient.map { it.copy(alpha = alpha) })
+        Brush.linearGradient(borderGradient.mapIndexed { idx, color ->
+            val factor = if (borderGradient.size == 3 && idx == 1) 0.42f else 1f
+            color.copy(alpha = (alpha * factor).coerceIn(0f, 1f))
+        })
 
     fun glassSurfaceColor(alphaOverride: Float? = null): Color {
         if (!isMinimalGradient) return surface
@@ -448,6 +772,79 @@ data class FunkyColors(
     }
 }
 
+/**
+ * Draws the restrained Yeetalk-style ambient canvas with diffused radial glow orbs
+ * over a deep obsidian/ice canvas so frosted glass cards glow softly without over-saturation.
+ */
+fun Modifier.minimalAmbientBackground(funkyColors: FunkyColors): Modifier {
+    if (!funkyColors.isMinimalGradient) {
+        return this.drawBehind { drawRect(funkyColors.bg) }
+    }
+    return this.drawBehind {
+        drawRect(brush = funkyColors.ambientBgBrush())
+
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@drawBehind
+
+        val glow = funkyColors.glowIntensity.coerceIn(0.25f, 1.0f)
+        val topAlpha = if (funkyColors.isDark) {
+            if (funkyColors.isNeonLuxe) 0.09f + (0.10f * glow) else 0.08f + (0.09f * glow)
+        } else {
+            if (funkyColors.isNeonLuxe) 0.09f + (0.08f * glow) else 0.07f + (0.07f * glow)
+        }
+        val bottomAlpha = if (funkyColors.isDark) {
+            if (funkyColors.isNeonLuxe) 0.11f + (0.12f * glow) else 0.08f + (0.10f * glow)
+        } else {
+            if (funkyColors.isNeonLuxe) 0.06f + (0.06f * glow) else 0.05f + (0.06f * glow)
+        }
+
+        val topCenter = when (funkyColors.flowStyle) {
+            GradientFlowStyle.AURORA_GLOW -> Offset(w * 0.14f, h * 0.07f)
+            GradientFlowStyle.SILK_ANGLE -> Offset(w * 0.86f, h * 0.10f)
+            GradientFlowStyle.HORIZON -> Offset(w * 0.50f, h * 0.04f)
+            GradientFlowStyle.DUAL_MESH -> Offset(w * 0.85f, h * 0.08f)
+        }
+        val bottomCenter = when (funkyColors.flowStyle) {
+            GradientFlowStyle.AURORA_GLOW -> Offset(w * 0.88f, h * 0.86f)
+            GradientFlowStyle.SILK_ANGLE -> Offset(w * 0.14f, h * 0.84f)
+            GradientFlowStyle.HORIZON -> Offset(w * 0.50f, h * 0.94f)
+            GradientFlowStyle.DUAL_MESH -> Offset(w * 0.14f, h * 0.88f)
+        }
+
+        val topRadius = max(w, h) * 0.56f
+        val bottomRadius = max(w, h) * 0.60f
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    funkyColors.mango.copy(alpha = topAlpha),
+                    funkyColors.mango.copy(alpha = topAlpha * 0.30f),
+                    Color.Transparent
+                ),
+                center = topCenter,
+                radius = topRadius
+            ),
+            center = topCenter,
+            radius = topRadius
+        )
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    funkyColors.secondaryAccent.copy(alpha = bottomAlpha),
+                    funkyColors.secondaryAccent.copy(alpha = bottomAlpha * 0.30f),
+                    Color.Transparent
+                ),
+                center = bottomCenter,
+                radius = bottomRadius
+            ),
+            center = bottomCenter,
+            radius = bottomRadius
+        )
+    }
+}
+
 fun contrastInkFor(background: Color): Color {
     val luminance = 0.2126f * background.red + 0.7152f * background.green + 0.0722f * background.blue
     return if (luminance > 0.50f) Color(0xFF090D16) else Color(0xFFFFFFFF)
@@ -458,7 +855,7 @@ fun buildMinimalGradientFunkyColors(
     primaryColor: Color,
     secondaryColor: Color?,
     flowStyle: GradientFlowStyle = GradientFlowStyle.AURORA_GLOW,
-    glowIntensity: Float = 0.65f,
+    glowIntensity: Float = DEFAULT_GRADIENT_GLOW_INTENSITY,
     surfaceStyle: MinimalSurfaceStyle = MinimalSurfaceStyle.FROSTED_GLASS
 ): FunkyColors {
     val glow = glowIntensity.coerceIn(0.25f, 1.0f)
@@ -467,16 +864,88 @@ fun buildMinimalGradientFunkyColors(
         if (isDark) Color(0xFF94A3B8) else Color(0xFF475569),
         0.38f
     )
+    val neonLuxeActive = isNeonLuxePalette(primaryColor.toArgb(), resolvedSecondary.toArgb(), secondaryColor != null)
+
+    if (neonLuxeActive) {
+        val ctaPair = if (primaryColor == NeonLuxeVoltLime) {
+            listOf(NeonLuxeVoltLime, Color(0xFFD6F95D))
+        } else {
+            listOf(NeonLuxeCrimson, Color(0xFFFF4D88))
+        }
+        val borderStops = listOf(primaryColor, NeonLuxeIceMist, resolvedSecondary)
+        return if (isDark) {
+            val topTint = 0.04f + (0.04f * glow)
+            val bottomTint = 0.05f + (0.06f * glow)
+            FunkyColors(
+                isDark = true,
+                bg = NeonLuxeObsidian,
+                surface = Color(0xFF170B0D),
+                soft = Color(0xFF231115),
+                ink = NeonLuxeIceMist,
+                mute = Color(0xFFAEBECE),
+                line = NeonLuxeIceMist.copy(alpha = 0.13f),
+                mango = primaryColor,
+                onMango = if (primaryColor == NeonLuxeVoltLime) NeonLuxeObsidian else NeonLuxeIceMist,
+                ok = NeonLuxeVoltLime,
+                danger = NeonLuxeCrimson,
+                isMinimalGradient = true,
+                secondaryAccent = resolvedSecondary,
+                accentGradient = listOf(primaryColor, resolvedSecondary),
+                bgGradient = listOf(
+                    lerp(NeonLuxeObsidian, primaryColor, topTint),
+                    NeonLuxeObsidian,
+                    lerp(NeonLuxeObsidian, resolvedSecondary, bottomTint)
+                ),
+                flowStyle = flowStyle,
+                glowIntensity = glow,
+                surfaceStyle = surfaceStyle,
+                isNeonLuxe = true,
+                ctaGradient = ctaPair,
+                borderGradient = borderStops
+            )
+        } else {
+            val topTint = 0.05f + (0.05f * glow)
+            val bottomTint = 0.03f + (0.04f * glow)
+            FunkyColors(
+                isDark = false,
+                bg = NeonLuxeIceMist,
+                surface = Color(0xFFFFFFFF),
+                soft = Color(0xFFE2F0FC),
+                ink = NeonLuxeObsidian,
+                mute = Color(0xFF524447),
+                line = NeonLuxeObsidian.copy(alpha = 0.10f),
+                mango = primaryColor,
+                onMango = if (primaryColor == NeonLuxeVoltLime) NeonLuxeObsidian else NeonLuxeIceMist,
+                ok = Color(0xFF16A34A),
+                danger = NeonLuxeCrimson,
+                isMinimalGradient = true,
+                secondaryAccent = resolvedSecondary,
+                accentGradient = listOf(primaryColor, resolvedSecondary),
+                bgGradient = listOf(
+                    lerp(NeonLuxeIceMist, primaryColor, topTint),
+                    Color(0xFFF6FBFF),
+                    lerp(NeonLuxeIceMist, resolvedSecondary, bottomTint)
+                ),
+                flowStyle = flowStyle,
+                glowIntensity = glow,
+                surfaceStyle = surfaceStyle,
+                isNeonLuxe = true,
+                ctaGradient = ctaPair,
+                borderGradient = borderStops
+            )
+        }
+    }
+
     val onPrimary = contrastInkFor(primaryColor)
 
     return if (isDark) {
         val baseObsidian = Color(0xFF070A11)
         val baseSurface = Color(0xFF101624)
         val baseSoft = Color(0xFF172034)
-        val topTintStrength = 0.10f + (0.20f * glow)
-        val midTintStrength = 0.05f + (0.14f * glow)
+        val topTintStrength = 0.08f + (0.14f * glow)
+        val midTintStrength = 0.04f + (0.09f * glow)
         val bottomColor = if (flowStyle == GradientFlowStyle.DUAL_MESH) {
-            lerp(Color(0xFF06080F), resolvedSecondary, 0.09f * glow)
+            lerp(Color(0xFF06080F), resolvedSecondary, 0.08f * glow)
         } else {
             Color(0xFF05070D)
         }
@@ -506,10 +975,10 @@ fun buildMinimalGradientFunkyColors(
         )
     } else {
         val baseMist = Color(0xFFF7F9FC)
-        val topTintStrength = 0.08f + (0.15f * glow)
-        val midTintStrength = 0.04f + (0.10f * glow)
+        val topTintStrength = 0.07f + (0.11f * glow)
+        val midTintStrength = 0.03f + (0.08f * glow)
         val bottomColor = if (flowStyle == GradientFlowStyle.DUAL_MESH) {
-            lerp(Color(0xFFF4F7FB), resolvedSecondary, 0.08f * glow)
+            lerp(Color(0xFFF4F7FB), resolvedSecondary, 0.07f * glow)
         } else {
             Color(0xFFF4F6FA)
         }

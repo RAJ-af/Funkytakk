@@ -63,6 +63,7 @@ import com.example.ui.components.LanguageItem
 import com.example.ui.components.LanguageResolver
 import com.example.ui.components.MultiLanguageExchangeCard
 import com.example.ui.components.PresetAvatarList
+import com.example.ui.theme.minimalAmbientBackground
 import com.example.ui.components.ProfileBadgesRow
 import com.example.ui.components.MomentsV2FeedViewerDialog
 import com.example.ui.components.toFallbackMomentDto
@@ -545,7 +546,7 @@ fun ProfileTabContent(
         modifier = Modifier
             .fillMaxSize()
             .then(
-                if (funkyColors.isMinimalGradient) Modifier.background(funkyColors.ambientBgBrush())
+                if (funkyColors.isMinimalGradient) Modifier.minimalAmbientBackground(funkyColors)
                 else Modifier.background(funkyColors.bg)
             )
     ) {

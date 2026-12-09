@@ -29,6 +29,7 @@ import com.example.ui.screens.home.components.HomeBottomBar
 import com.example.ui.screens.home.dialogs.*
 import com.example.ui.screens.home.models.*
 import com.example.ui.screens.home.tabs.*
+import com.example.ui.theme.minimalAmbientBackground
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -627,7 +628,7 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .then(
-                if (funkyColors.isMinimalGradient) Modifier.background(funkyColors.ambientBgBrush())
+                if (funkyColors.isMinimalGradient) Modifier.minimalAmbientBackground(funkyColors)
                 else Modifier.background(funkyColors.bg)
             )
     ) {

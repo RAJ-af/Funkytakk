@@ -47,6 +47,7 @@ import com.example.ui.screens.ProfileVerifiedBadge
 import com.example.ui.theme.AppThemeManager
 import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
+import com.example.ui.theme.minimalAmbientBackground
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -97,13 +98,16 @@ fun SettingsScreen(
         com.example.repository.AchievementsChestReferralRepository.refreshMyReferral(context)
     }
 
+    val rollbackBackup by AppThemeManager.rollbackBackup.collectAsState()
+    val customGradient by AppThemeManager.customGradientConfig.collectAsState()
+
     BackHandler(enabled = !showMinimalGradientStudio) { onBack() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .then(
-                if (funkyColors.isMinimalGradient) Modifier.background(funkyColors.ambientBgBrush())
+                if (funkyColors.isMinimalGradient) Modifier.minimalAmbientBackground(funkyColors)
                 else Modifier.background(funkyColors.bg)
             )
     ) {
@@ -263,7 +267,12 @@ fun SettingsScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Column {
+                            val isNeonLuxe = com.example.ui.theme.isNeonLuxePalette(
+                                customGradient.primaryArgb,
+                                customGradient.secondaryArgb,
+                                customGradient.useSecondColor
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "App Color Theme",
                                     fontSize = 15.sp,
@@ -271,18 +280,43 @@ fun SettingsScreen(
                                     color = funkyColors.ink
                                 )
                                 val themeSummary = when {
+                                    themeStyle == com.example.ui.theme.AppThemeStyle.MINIMAL_GRADIENT && isNeonLuxe && isDark ->
+                                        "Neon Luxe · Obsidian Glow"
+                                    themeStyle == com.example.ui.theme.AppThemeStyle.MINIMAL_GRADIENT && isNeonLuxe ->
+                                        "Neon Luxe · Ice Mist"
                                     themeStyle == com.example.ui.theme.AppThemeStyle.MINIMAL_GRADIENT && isDark ->
                                         "Minimal Gradient · Dark"
                                     themeStyle == com.example.ui.theme.AppThemeStyle.MINIMAL_GRADIENT ->
                                         "Minimal Gradient · Light"
                                     isDark -> "Warm Brownish Dark + Mango"
-                                    else -> "Cream White + Mango (Default)"
+                                    else -> "Cream White + Mango (Classic)"
                                 }
                                 Text(
                                     text = themeSummary,
                                     fontSize = 12.sp,
                                     color = funkyColors.mute
                                 )
+                            }
+                            if (rollbackBackup != null) {
+                                Surface(
+                                    onClick = {
+                                        if (AppThemeManager.restoreThemeBackup(context)) {
+                                            Toast.makeText(context, "Restored previous theme", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(100.dp),
+                                    color = funkyColors.soft,
+                                    border = BorderStroke(1.dp, funkyColors.line),
+                                    modifier = Modifier.testTag("settings_rollback_theme_button")
+                                ) {
+                                    Text(
+                                        text = "Rollback",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = funkyColors.mango,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
 

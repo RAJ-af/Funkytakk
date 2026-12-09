@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.example.ui.theme.LocalFunkyColors
+import com.example.ui.theme.minimalAmbientBackground
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -284,7 +285,7 @@ fun ChatsTabContent(
         modifier = Modifier
             .fillMaxSize()
             .then(
-                if (funkyColors.isMinimalGradient) Modifier.background(funkyColors.ambientBgBrush())
+                if (funkyColors.isMinimalGradient) Modifier.minimalAmbientBackground(funkyColors)
                 else Modifier.background(funkyColors.bg)
             )
     ) {

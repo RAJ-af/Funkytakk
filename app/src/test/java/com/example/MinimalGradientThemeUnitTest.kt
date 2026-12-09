@@ -134,4 +134,44 @@ class MinimalGradientThemeUnitTest {
         assertTrue(selective.useModernDiscoverAndChats)
         assertFalse(selective.useModernProfile)
     }
+
+    @Test
+    fun neonLuxePaletteProducesRestrainedObsidianAndIceMistThemes() {
+        val dark = buildMinimalGradientFunkyColors(
+            isDark = true,
+            primaryColor = com.example.ui.theme.NeonLuxeVoltLime,
+            secondaryColor = com.example.ui.theme.NeonLuxeCrimson,
+            flowStyle = GradientFlowStyle.AURORA_GLOW,
+            glowIntensity = 0.58f,
+            surfaceStyle = MinimalSurfaceStyle.FROSTED_GLASS
+        )
+        assertTrue(dark.isNeonLuxe)
+        assertEquals(com.example.ui.theme.NeonLuxeObsidian, dark.bg)
+        assertEquals(com.example.ui.theme.NeonLuxeIceMist, dark.ink)
+        assertEquals(com.example.ui.theme.NeonLuxeVoltLime, dark.mango)
+        assertEquals(com.example.ui.theme.NeonLuxeObsidian, dark.onMango)
+        assertEquals(com.example.ui.theme.NeonLuxeCrimson, dark.secondaryAccent)
+        assertEquals(2, dark.accentGradient.size)
+        assertEquals(3, dark.borderGradient.size)
+
+        val light = buildMinimalGradientFunkyColors(
+            isDark = false,
+            primaryColor = com.example.ui.theme.NeonLuxeVoltLime,
+            secondaryColor = com.example.ui.theme.NeonLuxeCrimson
+        )
+        assertTrue(light.isNeonLuxe)
+        assertFalse(light.isDark)
+        assertEquals(com.example.ui.theme.NeonLuxeIceMist, light.bg)
+        assertEquals(com.example.ui.theme.NeonLuxeObsidian, light.ink)
+        assertEquals(com.example.ui.theme.NeonLuxeObsidian, light.onMango)
+    }
+
+    @Test
+    fun neonLuxePresetAndYeetalkRoomThemesArePresent() {
+        val neonPreset = MinimalGradientPresets.firstOrNull { it.id == "neon_luxe" }
+        assertEquals(0xFFBBEF1F.toInt(), neonPreset?.primaryArgb)
+        assertEquals(0xFFFF0055.toInt(), neonPreset?.secondaryArgb)
+        assertTrue(com.example.ui.screens.roomThemes.any { it.isNeonLuxe && it.isDark })
+        assertTrue(com.example.ui.screens.roomThemes.any { it.isNeonLuxe && !it.isDark })
+    }
 }

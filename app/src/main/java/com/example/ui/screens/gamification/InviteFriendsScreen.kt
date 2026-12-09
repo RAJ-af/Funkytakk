@@ -59,6 +59,7 @@ import com.example.repository.AchievementsChestReferralRepository
 import com.example.repository.Step2GamificationParser
 import com.example.ui.components.SoftGiftBoxIcon
 import com.example.ui.theme.LocalFunkyColors
+import com.example.ui.theme.minimalAmbientBackground
 import kotlinx.coroutines.launch
 
 @Composable
@@ -94,7 +95,7 @@ fun InviteFriendsScreen(
         modifier = Modifier
             .fillMaxSize()
             .then(
-                if (funkyColors.isMinimalGradient) Modifier.background(funkyColors.ambientBgBrush())
+                if (funkyColors.isMinimalGradient) Modifier.minimalAmbientBackground(funkyColors)
                 else Modifier.background(funkyColors.bg)
             )
     ) {

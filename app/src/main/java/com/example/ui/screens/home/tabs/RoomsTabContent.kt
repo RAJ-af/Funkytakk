@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.FunkyMicIcon
 import com.example.ui.theme.LocalFunkyColors
+import com.example.ui.theme.minimalAmbientBackground
 
 @Composable
 fun RoomsTabContent(
@@ -30,7 +31,7 @@ fun RoomsTabContent(
         modifier = Modifier
             .fillMaxSize()
             .then(
-                if (funkyColors.isMinimalGradient) Modifier.background(funkyColors.ambientBgBrush())
+                if (funkyColors.isMinimalGradient) Modifier.minimalAmbientBackground(funkyColors)
                 else Modifier.background(funkyColors.bg)
             )
             .padding(20.dp),

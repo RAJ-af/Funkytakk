@@ -72,8 +72,16 @@ fun LiveVoiceRoomCard(
         } else {
             Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
         }
-        val scrimTop = if (isDark) Color(0xFF0A0F1C).copy(alpha = 0.56f) else Color.White.copy(alpha = 0.72f)
-        val scrimBottom = if (isDark) Color(0xFF070B14).copy(alpha = 0.90f) else funkyColors.surface.copy(alpha = 0.94f)
+        val scrimTop = when {
+            isDark && funkyColors.isNeonLuxe -> Color(0xFF0D0303).copy(alpha = 0.60f)
+            isDark -> Color(0xFF0A0F1C).copy(alpha = 0.56f)
+            else -> Color.White.copy(alpha = 0.72f)
+        }
+        val scrimBottom = when {
+            isDark && funkyColors.isNeonLuxe -> Color(0xFF140709).copy(alpha = 0.92f)
+            isDark -> Color(0xFF070B14).copy(alpha = 0.90f)
+            else -> funkyColors.surface.copy(alpha = 0.94f)
+        }
 
         Surface(
             modifier = Modifier
@@ -113,8 +121,20 @@ fun LiveVoiceRoomCard(
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
-                                    funkyColors.mango.copy(alpha = if (isDark) 0.22f else 0.14f),
-                                    funkyColors.secondaryAccent.copy(alpha = if (isDark) 0.10f else 0.08f),
+                                    funkyColors.mango.copy(
+                                        alpha = if (funkyColors.isNeonLuxe) {
+                                            if (isDark) 0.14f else 0.11f
+                                        } else {
+                                            if (isDark) 0.22f else 0.14f
+                                        }
+                                    ),
+                                    funkyColors.secondaryAccent.copy(
+                                        alpha = if (funkyColors.isNeonLuxe) {
+                                            if (isDark) 0.08f else 0.06f
+                                        } else {
+                                            if (isDark) 0.10f else 0.08f
+                                        }
+                                    ),
                                     Color.Transparent
                                 )
                             )
@@ -166,8 +186,11 @@ fun LiveVoiceRoomCard(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(100.dp))
                                     .background(
-                                        if (isLiveBadge) room.badgeColor.copy(alpha = 0.92f)
-                                        else funkyColors.mango.copy(alpha = 0.92f)
+                                        when {
+                                            isLiveBadge && funkyColors.isNeonLuxe -> funkyColors.secondaryAccent.copy(alpha = 0.94f)
+                                            isLiveBadge -> room.badgeColor.copy(alpha = 0.92f)
+                                            else -> funkyColors.mango.copy(alpha = 0.92f)
+                                        }
                                     )
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {

@@ -53,6 +53,7 @@ import com.example.ui.components.FramedAvatar
 import com.example.ui.components.SoftCheckIcon
 import com.example.ui.components.SoftFilterIcon
 import com.example.ui.components.SoftWarningIcon
+import com.example.ui.theme.minimalAmbientBackground
 import com.example.ui.theme.AppThemeManager
 import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
@@ -255,7 +256,7 @@ fun DecorationStoreScreen(
     Scaffold(
         containerColor = if (funkyColors.isMinimalGradient) Color.Transparent else ColorBg,
         modifier = if (funkyColors.isMinimalGradient) {
-            Modifier.background(funkyColors.ambientBgBrush())
+            Modifier.minimalAmbientBackground(funkyColors)
         } else {
             Modifier
         },

@@ -93,8 +93,16 @@ fun YeetalkRoomTopHeader(
     onPeopleCountClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pillBg = if (currentTheme.isDark) Color.Black.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.80f)
-    val pillBorder = if (currentTheme.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.94f)
+    val pillBg = when {
+        currentTheme.isNeonLuxe -> currentTheme.cardBgColor
+        currentTheme.isDark -> Color.Black.copy(alpha = 0.30f)
+        else -> Color.White.copy(alpha = 0.80f)
+    }
+    val pillBorder = when {
+        currentTheme.isNeonLuxe -> currentTheme.cardBorderColor
+        currentTheme.isDark -> Color.White.copy(alpha = 0.14f)
+        else -> Color.White.copy(alpha = 0.94f)
+    }
     val textColor = currentTheme.primaryTextColor
     val subTextColor = currentTheme.secondaryTextColor
 
@@ -160,8 +168,11 @@ fun YeetalkRoomTopHeader(
                     .size(32.dp)
                     .clip(CircleShape)
                     .background(
-                        if (currentTheme.isDark) Color.White.copy(alpha = 0.12f)
-                        else currentTheme.accentColor.copy(alpha = 0.12f)
+                        when {
+                            currentTheme.isNeonLuxe && currentTheme.isDark -> currentTheme.accentColor.copy(alpha = 0.16f)
+                            currentTheme.isDark -> Color.White.copy(alpha = 0.12f)
+                            else -> currentTheme.accentColor.copy(alpha = 0.14f)
+                        }
                     )
                     .clickable { onToolsClick() }
                     .testTag("room_header_tools_button"),
@@ -187,7 +198,10 @@ fun YeetalkRoomTopHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            YeetalkMiniFlameIcon(modifier = Modifier.size(14.dp))
+            YeetalkMiniFlameIcon(
+                useNeonLuxe = currentTheme.isNeonLuxe,
+                modifier = Modifier.size(14.dp)
+            )
             Text(
                 text = "$realPeopleCount",
                 fontSize = 12.sp,
@@ -226,8 +240,16 @@ fun YeetalkListenersStrip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pillBg = if (currentTheme.isDark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.78f)
-    val pillBorder = if (currentTheme.isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.90f)
+    val pillBg = when {
+        currentTheme.isNeonLuxe -> currentTheme.cardBgColor
+        currentTheme.isDark -> Color.Black.copy(alpha = 0.28f)
+        else -> Color.White.copy(alpha = 0.78f)
+    }
+    val pillBorder = when {
+        currentTheme.isNeonLuxe -> currentTheme.cardBorderColor
+        currentTheme.isDark -> Color.White.copy(alpha = 0.10f)
+        else -> Color.White.copy(alpha = 0.90f)
+    }
     val iconColor = currentTheme.primaryTextColor
 
     Row(
@@ -316,13 +338,22 @@ fun YeetalkBottomBar(
     onGiftClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pillBg = if (currentTheme.isDark) Color.Black.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.88f)
+    val pillBg = when {
+        currentTheme.isNeonLuxe -> currentTheme.cardBgColor
+        currentTheme.isDark -> Color.Black.copy(alpha = 0.34f)
+        else -> Color.White.copy(alpha = 0.88f)
+    }
     val pillBorder = when {
-        isImeVisible -> currentTheme.accentColor.copy(alpha = 0.70f)
+        isImeVisible -> currentTheme.accentColor.copy(alpha = 0.72f)
+        currentTheme.isNeonLuxe -> currentTheme.cardBorderColor
         currentTheme.isDark -> Color.White.copy(alpha = 0.14f)
         else -> Color.White.copy(alpha = 0.96f)
     }
-    val iconTint = if (currentTheme.isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF1E293B)
+    val iconTint = when {
+        currentTheme.isNeonLuxe -> currentTheme.primaryTextColor.copy(alpha = 0.92f)
+        currentTheme.isDark -> Color.White.copy(alpha = 0.92f)
+        else -> Color(0xFF1E293B)
+    }
 
     Row(
         modifier = modifier
@@ -405,13 +436,20 @@ fun YeetalkBottomBar(
                             .size(32.dp)
                             .clip(CircleShape)
                             .background(
-                                Brush.linearGradient(listOf(currentTheme.accentColor, ChillPurpleAccent))
+                                if (currentTheme.isNeonLuxe) {
+                                    Brush.linearGradient(listOf(Color(0xFFBBEF1F), Color(0xFFD6F95D)))
+                                } else {
+                                    Brush.linearGradient(listOf(currentTheme.accentColor, ChillPurpleAccent))
+                                }
                             )
                             .clickable { onSendMessage(chatInputValue) }
                             .testTag("room_send_chat_button"),
                         contentAlignment = Alignment.Center
                     ) {
-                        FunkySendIcon(color = Color.White, modifier = Modifier.size(14.dp))
+                        FunkySendIcon(
+                            color = if (currentTheme.isNeonLuxe) Color(0xFF0D0303) else Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
             }
@@ -467,7 +505,7 @@ fun YeetalkBottomBar(
                             .offset(x = (-3).dp, y = 4.dp)
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFEF4444))
+                            .background(if (currentTheme.isNeonLuxe) currentTheme.secondaryGlowColor else Color(0xFFEF4444))
                             .border(1.dp, Color.White, CircleShape)
                     )
                 }
@@ -494,13 +532,17 @@ fun YeetalkBottomBar(
             }
 
             // Gift circular button
+            val giftPink = if (currentTheme.isNeonLuxe) currentTheme.secondaryGlowColor else Color(0xFFEC4899)
             YeetalkBottomCircleButton(
-                bgColor = Color(0xFFEC4899).copy(alpha = if (currentTheme.isDark) 0.26f else 0.15f),
-                borderColor = Color(0xFFEC4899).copy(alpha = 0.42f),
+                bgColor = giftPink.copy(alpha = if (currentTheme.isDark) 0.24f else 0.14f),
+                borderColor = giftPink.copy(alpha = 0.42f),
                 onClick = onGiftClick,
                 testTagName = "room_gift_button"
             ) {
-                CustomGiftBoxIcon(tint = Color(0xFFF472B6), modifier = Modifier.size(18.dp))
+                CustomGiftBoxIcon(
+                    tint = if (currentTheme.isNeonLuxe) Color(0xFFFF4D88) else Color(0xFFF472B6),
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -562,9 +604,24 @@ fun YeetalkMoreBottomSheetContent(
     onLeaveClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val textColor = if (isDarkMode) Color.White else Color(0xFF0F172A)
-    val mutedColor = if (isDarkMode) Color.White.copy(alpha = 0.65f) else Color(0xFF64748B)
-    val tileBg = if (isDarkMode) Color.White.copy(alpha = 0.08f) else Color(0xFFF1F5F9)
+    val activeTheme = roomThemes.getOrNull(currentThemeIndex)
+    val isNeonLuxeSheet = activeTheme?.isNeonLuxe == true
+    val textColor = when {
+        isNeonLuxeSheet -> activeTheme!!.primaryTextColor
+        isDarkMode -> Color.White
+        else -> Color(0xFF0F172A)
+    }
+    val mutedColor = when {
+        isNeonLuxeSheet -> activeTheme!!.secondaryTextColor
+        isDarkMode -> Color.White.copy(alpha = 0.65f)
+        else -> Color(0xFF64748B)
+    }
+    val tileBg = when {
+        isNeonLuxeSheet -> activeTheme!!.cardBgColor
+        isDarkMode -> Color.White.copy(alpha = 0.08f)
+        else -> Color(0xFFF1F5F9)
+    }
+    val highlightAccent = activeTheme?.accentColor ?: Color(0xFFFBBF24)
 
     data class MoreActionItem(
         val label: String,
@@ -809,23 +866,52 @@ fun YeetalkMoreBottomSheetContent(
                             .background(Brush.verticalGradient(listOf(theme.startColor, theme.endColor)))
                             .border(
                                 width = if (isSel) 2.dp else 1.dp,
-                                color = if (isSel) Color(0xFFFBBF24) else (if (isDarkMode) Color.White.copy(alpha = 0.14f) else Color(0xFFE2E8F0)),
+                                color = if (isSel) theme.accentColor else (if (isDarkMode) Color.White.copy(alpha = 0.14f) else Color(0xFFE2E8F0)),
                                 shape = RoundedCornerShape(14.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
+                        if (theme.isNeonLuxe) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFBBEF1F))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(theme.secondaryGlowColor)
+                            )
+                        }
                         if (theme.isDark) {
-                            SoftMoonIcon(size = 22.dp, color = Color(0xFFFBBF24))
+                            SoftMoonIcon(
+                                size = 20.dp,
+                                color = if (theme.isNeonLuxe) Color(0xFFEFF8FF) else Color(0xFFFBBF24)
+                            )
                         } else {
-                            SoftSunIcon(size = 22.dp, color = Color(0xFFF59E0B))
+                            SoftSunIcon(
+                                size = 20.dp,
+                                color = if (theme.isNeonLuxe) Color(0xFF0D0303) else Color(0xFFF59E0B)
+                            )
                         }
                     }
                     Spacer(modifier = Modifier.height(5.dp))
+                    val displayLabel = if (theme.isNeonLuxe) {
+                        if (theme.isDark) "Neon Luxe" else "Neon Mist"
+                    } else {
+                        theme.name.replace(Regex("^[^\\p{L}\\p{N}]+\\s*"), "").split(" ").firstOrNull().orEmpty()
+                    }
                     Text(
-                        text = theme.name.replace(Regex("^[^\\p{L}\\p{N}]+\\s*"), "").split(" ").firstOrNull().orEmpty(),
+                        text = displayLabel,
                         fontSize = 11.sp,
                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSel) textColor else mutedColor,
+                        color = if (isSel) (if (isNeonLuxeSheet) highlightAccent else textColor) else mutedColor,
                         maxLines = 1
                     )
                 }
@@ -835,7 +921,10 @@ fun YeetalkMoreBottomSheetContent(
 }
 
 @Composable
-private fun YeetalkMiniFlameIcon(modifier: Modifier = Modifier) {
+private fun YeetalkMiniFlameIcon(
+    useNeonLuxe: Boolean = false,
+    modifier: Modifier = Modifier
+) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -848,7 +937,11 @@ private fun YeetalkMiniFlameIcon(modifier: Modifier = Modifier) {
         }
         drawPath(
             path = outer,
-            brush = Brush.verticalGradient(listOf(Color(0xFFFF8A00), Color(0xFFFB7185), Color(0xFFEC4899)))
+            brush = if (useNeonLuxe) {
+                Brush.verticalGradient(listOf(Color(0xFFBBEF1F), Color(0xFFFF0055)))
+            } else {
+                Brush.verticalGradient(listOf(Color(0xFFFF8A00), Color(0xFFFB7185), Color(0xFFEC4899)))
+            }
         )
         val inner = Path().apply {
             moveTo(w * 0.50f, h * 0.42f)
@@ -859,7 +952,11 @@ private fun YeetalkMiniFlameIcon(modifier: Modifier = Modifier) {
         }
         drawPath(
             path = inner,
-            brush = Brush.verticalGradient(listOf(Color(0xFFFFF3B0), Color(0xFFFFB703)))
+            brush = if (useNeonLuxe) {
+                Brush.verticalGradient(listOf(Color(0xFFEFF8FF), Color(0xFFBBEF1F)))
+            } else {
+                Brush.verticalGradient(listOf(Color(0xFFFFF3B0), Color(0xFFFFB703)))
+            }
         )
     }
 }

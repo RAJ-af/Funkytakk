@@ -1,5 +1,6 @@
 package com.example.ui.screens.experiments
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -52,7 +54,12 @@ import com.example.ui.theme.LocalUiExperiments
 import com.example.ui.theme.MainScreenUiMode
 import com.example.ui.theme.MinimalGradientPresets
 import com.example.ui.theme.MinimalSurfaceStyle
+import com.example.ui.theme.NeonLuxeCrimson
+import com.example.ui.theme.NeonLuxeIceMist
+import com.example.ui.theme.NeonLuxeObsidian
+import com.example.ui.theme.NeonLuxeVoltLime
 import com.example.ui.theme.UiExperimentManager
+import com.example.ui.theme.isNeonLuxePalette
 
 @Composable
 fun ExperimentsHubContent(
@@ -64,6 +71,7 @@ fun ExperimentsHubContent(
     val isDark = LocalAppDarkTheme.current
     val themeStyle by AppThemeManager.themeStyle.collectAsState()
     val customGradient by AppThemeManager.customGradientConfig.collectAsState()
+    val rollbackBackup by AppThemeManager.rollbackBackup.collectAsState()
     val uiExperiments = LocalUiExperiments.current
 
     LazyColumn(
@@ -141,7 +149,7 @@ fun ExperimentsHubContent(
                         )
                         UiModePreviewCard(
                             title = "Classic (Old)",
-                            subtitle = "Original warm card layout",
+                            subtitle = "Original layout (+ Neon option)",
                             isSelected = !uiExperiments.isModernMinimalActive,
                             isModernPreview = false,
                             onClick = {
@@ -161,7 +169,11 @@ fun ExperimentsHubContent(
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = funkyColors.glassSurfaceColor(),
-                border = BorderStroke(1.dp, funkyColors.line),
+                border = BorderStroke(
+                    width = 1.dp,
+                    brush = if (funkyColors.isMinimalGradient) funkyColors.accentBorderBrush(0.30f)
+                    else Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -181,7 +193,7 @@ fun ExperimentsHubContent(
                                 color = funkyColors.ink
                             )
                             Text(
-                                text = "Up to 2 custom colors, flow angle & frost depth",
+                                text = "Neon Luxe default · up to 2 colors, flow & frost",
                                 fontSize = 12.sp,
                                 color = funkyColors.mute
                             )
@@ -220,13 +232,18 @@ fun ExperimentsHubContent(
                                 customGradient.useSecondColor == preset.useSecondColor
                             val pColor = Color(preset.primaryArgb)
                             val sColor = if (preset.useSecondColor) Color(preset.secondaryArgb) else pColor
+                            val isNeonPreset = isNeonLuxePalette(
+                                preset.primaryArgb,
+                                preset.secondaryArgb,
+                                preset.useSecondColor
+                            )
                             Surface(
                                 onClick = {
                                     AppThemeManager.applyMinimalGradientTheme(
                                         context = context,
                                         primaryColor = pColor,
                                         secondaryColor = if (preset.useSecondColor) sColor else null,
-                                        isDark = isDark,
+                                        isDark = if (isNeonPreset) true else isDark,
                                         flowStyle = preset.flowStyle,
                                         glowIntensity = customGradient.glowIntensity,
                                         surfaceStyle = customGradient.surfaceStyle
@@ -239,22 +256,37 @@ fun ExperimentsHubContent(
                                     color = if (isCurrent) pColor else funkyColors.line
                                 ),
                                 modifier = Modifier
-                                    .width(126.dp)
+                                    .width(130.dp)
                                     .testTag("experiment_preset_${preset.id}")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(22.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(Brush.horizontalGradient(listOf(pColor, sColor)))
-                                    )
+                                    if (isNeonPreset) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(22.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(NeonLuxeObsidian, NeonLuxeVoltLime, NeonLuxeCrimson)
+                                                    )
+                                                )
+                                                .border(0.6.dp, NeonLuxeIceMist.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(22.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Brush.horizontalGradient(listOf(pColor, sColor)))
+                                        )
+                                    }
                                     Text(
-                                        text = preset.name,
+                                        text = if (isNeonPreset) "${preset.name} ★" else preset.name,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = funkyColors.ink,
@@ -295,7 +327,213 @@ fun ExperimentsHubContent(
             }
         }
 
-        // 3. Screen-by-Screen Toggles
+        // 3. One-Tap Looks (Covers both New Minimalist & Classic Old UI + Neon Luxe)
+        item {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = funkyColors.glassSurfaceColor(),
+                border = BorderStroke(1.dp, funkyColors.line),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "One-Tap Looks (New & Old UI)",
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = funkyColors.ink
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        QuickLookChip(
+                            label = "Neon Luxe ★",
+                            colors = listOf(NeonLuxeObsidian, NeonLuxeVoltLime, NeonLuxeCrimson),
+                            onClick = {
+                                AppThemeManager.applyNeonLuxeTheme(
+                                    context = context,
+                                    isDark = true,
+                                    uiMode = MainScreenUiMode.MODERN_MINIMAL
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("experiment_look_neon_new")
+                        )
+                        QuickLookChip(
+                            label = "Neon · Old UI",
+                            colors = listOf(NeonLuxeVoltLime, NeonLuxeCrimson),
+                            onClick = {
+                                AppThemeManager.applyNeonLuxeTheme(
+                                    context = context,
+                                    isDark = true,
+                                    uiMode = MainScreenUiMode.CLASSIC
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("experiment_look_neon_old")
+                        )
+                        QuickLookChip(
+                            label = "Neon Mist",
+                            colors = listOf(NeonLuxeIceMist, NeonLuxeVoltLime, NeonLuxeCrimson),
+                            onClick = {
+                                AppThemeManager.applyNeonLuxeTheme(
+                                    context = context,
+                                    isDark = false,
+                                    uiMode = MainScreenUiMode.MODERN_MINIMAL
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("experiment_look_neon_light")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        QuickLookChip(
+                            label = "Obsidian Glow",
+                            colors = listOf(Color(0xFF6366F1), Color(0xFF22D3EE)),
+                            onClick = {
+                                AppThemeManager.applyMinimalGradientTheme(
+                                    context = context,
+                                    primaryColor = Color(0xFF6366F1),
+                                    secondaryColor = Color(0xFF22D3EE),
+                                    isDark = true,
+                                    flowStyle = GradientFlowStyle.AURORA_GLOW,
+                                    glowIntensity = 0.70f,
+                                    surfaceStyle = MinimalSurfaceStyle.FROSTED_GLASS
+                                )
+                                UiExperimentManager.setMasterUiMode(context, MainScreenUiMode.MODERN_MINIMAL)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickLookChip(
+                            label = "Glass Daylight",
+                            colors = listOf(Color(0xFF10B981), Color(0xFF0EA5E9)),
+                            onClick = {
+                                AppThemeManager.applyMinimalGradientTheme(
+                                    context = context,
+                                    primaryColor = Color(0xFF10B981),
+                                    secondaryColor = Color(0xFF0EA5E9),
+                                    isDark = false,
+                                    flowStyle = GradientFlowStyle.SILK_ANGLE,
+                                    glowIntensity = 0.52f,
+                                    surfaceStyle = MinimalSurfaceStyle.CRISP_MINIMAL
+                                )
+                                UiExperimentManager.setMasterUiMode(context, MainScreenUiMode.MODERN_MINIMAL)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickLookChip(
+                            label = "Original Old",
+                            colors = listOf(Color(0xFFFFB627), Color(0xFFF59E0B)),
+                            onClick = {
+                                AppThemeManager.rollbackToClassicOriginal(context, isDark = false)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("experiment_look_original_old")
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Rollback & Theme Backup Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = funkyColors.glassSurfaceColor(),
+                border = BorderStroke(
+                    width = 1.dp,
+                    brush = if (funkyColors.isMinimalGradient) funkyColors.accentBorderBrush(0.30f)
+                    else Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Rollback & Backup",
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = funkyColors.ink
+                    )
+                    Text(
+                        text = rollbackBackup?.let { "Saved snapshot: ${it.label}" }
+                            ?: "Changes save automatically so you can roll back anytime.",
+                        fontSize = 12.sp,
+                        color = funkyColors.mute
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val restored = AppThemeManager.restoreThemeBackup(context)
+                                Toast.makeText(
+                                    context,
+                                    if (restored) "Restored previous theme backup" else "No prior backup saved yet",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            enabled = rollbackBackup != null,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, funkyColors.line),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("experiment_restore_backup_button")
+                        ) {
+                            Text(
+                                text = "Restore Backup",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (rollbackBackup != null) funkyColors.ink else funkyColors.mute,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                AppThemeManager.rollbackToClassicOriginal(context, isDark = false)
+                                Toast.makeText(
+                                    context,
+                                    "Rolled back to Classic Cream + Old UI",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, funkyColors.danger.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("experiment_rollback_classic_button")
+                        ) {
+                            Text(
+                                text = "Rollback Classic",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = funkyColors.danger,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Screen-by-Screen Toggles
         item {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -345,76 +583,6 @@ fun ExperimentsHubContent(
                             UiExperimentManager.updateScreenExperiments(context, redesignedProfile = checked)
                         }
                     )
-                }
-            }
-        }
-
-        // 4. One-Tap Looks
-        item {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = funkyColors.glassSurfaceColor(),
-                border = BorderStroke(1.dp, funkyColors.line),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "One-Tap Looks",
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = funkyColors.ink
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        QuickLookChip(
-                            label = "Obsidian Glow",
-                            colors = listOf(Color(0xFF6366F1), Color(0xFF22D3EE)),
-                            onClick = {
-                                AppThemeManager.applyMinimalGradientTheme(
-                                    context = context,
-                                    primaryColor = Color(0xFF6366F1),
-                                    secondaryColor = Color(0xFF22D3EE),
-                                    isDark = true,
-                                    flowStyle = GradientFlowStyle.AURORA_GLOW,
-                                    glowIntensity = 0.78f,
-                                    surfaceStyle = MinimalSurfaceStyle.FROSTED_GLASS
-                                )
-                                UiExperimentManager.setMasterUiMode(context, MainScreenUiMode.MODERN_MINIMAL)
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        QuickLookChip(
-                            label = "Glass Daylight",
-                            colors = listOf(Color(0xFF10B981), Color(0xFF0EA5E9)),
-                            onClick = {
-                                AppThemeManager.applyMinimalGradientTheme(
-                                    context = context,
-                                    primaryColor = Color(0xFF10B981),
-                                    secondaryColor = Color(0xFF0EA5E9),
-                                    isDark = false,
-                                    flowStyle = GradientFlowStyle.SILK_ANGLE,
-                                    glowIntensity = 0.55f,
-                                    surfaceStyle = MinimalSurfaceStyle.CRISP_MINIMAL
-                                )
-                                UiExperimentManager.setMasterUiMode(context, MainScreenUiMode.MODERN_MINIMAL)
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        QuickLookChip(
-                            label = "Original Old",
-                            colors = listOf(Color(0xFFFFB627), Color(0xFFF59E0B)),
-                            onClick = {
-                                AppThemeManager.resetToClassicTheme(context, isDark = false)
-                                UiExperimentManager.setMasterUiMode(context, MainScreenUiMode.CLASSIC)
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                 }
             }
         }

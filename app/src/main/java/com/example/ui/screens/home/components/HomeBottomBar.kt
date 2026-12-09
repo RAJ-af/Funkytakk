@@ -40,11 +40,12 @@ fun HomeBottomBar(
     val uiExperiments = LocalUiExperiments.current
 
     if (uiExperiments.useFloatingDock) {
-        val dockBg = funkyColors.glassSurfaceColor(if (isAppDark) 0.88f else 0.94f)
+        val dockBg = funkyColors.glassSurfaceColor(if (isAppDark) 0.90f else 0.94f)
         val activeIconColor = funkyColors.onMango
         val inactiveIconColor = funkyColors.mute
+        val badgeBg = if (funkyColors.isNeonLuxe) funkyColors.secondaryAccent else Color(0xFFEF4444)
         val dockBorder = if (funkyColors.isMinimalGradient) {
-            funkyColors.accentBorderBrush(0.35f)
+            funkyColors.accentBorderBrush(if (funkyColors.isNeonLuxe) 0.30f else 0.35f)
         } else {
             Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
         }
@@ -128,6 +129,7 @@ fun HomeBottomBar(
                         onClick = { onTabSelected("chats") },
                         badgeCount = unreadChatCount.coerceAtLeast(0),
                         badgeBorderColor = dockBg,
+                        badgeColor = badgeBg,
                         icon = {
                             FunkyChatIcon(
                                 color = if (activeTab == "chats") activeIconColor else inactiveIconColor,
@@ -146,6 +148,7 @@ fun HomeBottomBar(
                         onClick = { onTabSelected("profile") },
                         badgeCount = profileBadgeCount.coerceAtLeast(0),
                         badgeBorderColor = dockBg,
+                        badgeColor = badgeBg,
                         icon = {
                             FunkyProfileIcon(
                                 color = if (activeTab == "profile") activeIconColor else inactiveIconColor,
@@ -287,7 +290,8 @@ private fun BottomNavItem(
     onClick: () -> Unit,
     icon: @Composable () -> Unit,
     badgeCount: Int = 0,
-    badgeBorderColor: Color = Color.White
+    badgeBorderColor: Color = Color.White,
+    badgeColor: Color = Color(0xFFEF4444)
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pillShape = RoundedCornerShape(if (isModernDock) 22.dp else 18.dp)
@@ -334,7 +338,7 @@ private fun BottomNavItem(
                         .offset(x = 10.dp, y = (-6).dp)
                         .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFEF4444))
+                        .background(badgeColor)
                         .border(1.5.dp, badgeBorderColor, CircleShape)
                         .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center

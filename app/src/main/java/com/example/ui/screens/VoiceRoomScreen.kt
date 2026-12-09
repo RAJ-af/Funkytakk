@@ -256,7 +256,9 @@ data class RoomTheme(
     val primaryTextColor: Color = if (isDark) Color.White else Color(0xFF1F2937),
     val secondaryTextColor: Color = if (isDark) Color.White.copy(alpha = 0.65f) else Color.Gray,
     val chatBubbleBg: Color = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF3F4F6),
-    val chatBubbleText: Color = if (isDark) Color.White else Color(0xFF1F2937)
+    val chatBubbleText: Color = if (isDark) Color.White else Color(0xFF1F2937),
+    val secondaryGlowColor: Color = accentColor,
+    val isNeonLuxe: Boolean = false
 )
 
 val roomThemes = listOf(
@@ -359,8 +361,49 @@ val roomThemes = listOf(
     RoomTheme("Crimson Eclipse", "Blood red stellar twilight shadow", true, Color(0xFF7F1D1D), Color(0xFF020205), Color(0xFFF87171), null, Color(0xFFEF4444), Color(0xFF7F1D1D).copy(alpha = 0.65f), Color(0xFF991B1B), Color(0xFFFEF2F2), Color(0xFFFCA5A5)),
     RoomTheme("Emerald Velvet", "Luxurious rich green royalty shade", true, Color(0xFF14532D), Color(0xFF022C22), Color(0xFF4ADE80), null, Color(0xFF22C55E), Color(0xFF14532D).copy(alpha = 0.65f), Color(0xFF15803D), Color(0xFFF0FDF4), Color(0xFF86EFAC)),
     RoomTheme("Rose Dust", "Elegant sweet romantic rose shade", true, Color(0xFF4C0519), Color(0xFF030005), Color(0xFFF472B6), null, Color(0xFFF43F5E), Color(0xFF4C0519).copy(alpha = 0.65f), Color(0xFF881337), Color(0xFFFFF1F2), Color(0xFFFBCFE8)),
-    RoomTheme("Satin Charcoal", "Soft satin slate aesthetic space", true, Color(0xFF374151), Color(0xFF111827), Color(0xFF9CA3AF), null, Color(0xFF9CA3AF), Color(0xFF374151).copy(alpha = 0.65f), Color(0xFF4B5563), Color(0xFFF9FAFB), Color(0xFFD1D5DB))
+    RoomTheme("Satin Charcoal", "Soft satin slate aesthetic space", true, Color(0xFF374151), Color(0xFF111827), Color(0xFF9CA3AF), null, Color(0xFF9CA3AF), Color(0xFF374151).copy(alpha = 0.65f), Color(0xFF4B5563), Color(0xFFF9FAFB), Color(0xFFD1D5DB)),
+
+    // YEETALK NEON LUXE MINIMALIST THEMES (Appended at end so existing saved indices stay intact)
+    RoomTheme(
+        name = "⚡ Neon Luxe",
+        description = "Obsidian minimalism with restrained volt lime & crimson glow",
+        isDark = true,
+        startColor = Color(0xFF0D0303),
+        endColor = Color(0xFF130609),
+        themeColor = Color(0xFFBBEF1F),
+        bgImageResId = null,
+        accentColor = Color(0xFFBBEF1F),
+        cardBgColor = Color(0xFF170B0D).copy(alpha = 0.78f),
+        cardBorderColor = Color(0xFFEFF8FF).copy(alpha = 0.14f),
+        primaryTextColor = Color(0xFFEFF8FF),
+        secondaryTextColor = Color(0xFFEFF8FF).copy(alpha = 0.66f),
+        chatBubbleBg = Color(0xFF170B0D).copy(alpha = 0.72f),
+        chatBubbleText = Color(0xFFEFF8FF),
+        secondaryGlowColor = Color(0xFFFF0055),
+        isNeonLuxe = true
+    ),
+    RoomTheme(
+        name = "❄️ Neon Mist",
+        description = "Ice mist minimal canvas with subtle volt lime & crimson glow",
+        isDark = false,
+        startColor = Color(0xFFEFF8FF),
+        endColor = Color(0xFFE2EFFB),
+        themeColor = Color(0xFF7CAB00),
+        bgImageResId = null,
+        accentColor = Color(0xFF7CAB00),
+        cardBgColor = Color.White.copy(alpha = 0.84f),
+        cardBorderColor = Color(0xFF0D0303).copy(alpha = 0.10f),
+        primaryTextColor = Color(0xFF0D0303),
+        secondaryTextColor = Color(0xFF0D0303).copy(alpha = 0.64f),
+        chatBubbleBg = Color.White.copy(alpha = 0.84f),
+        chatBubbleText = Color(0xFF0D0303),
+        secondaryGlowColor = Color(0xFFFF0055),
+        isNeonLuxe = true
+    )
 )
+
+val NEON_LUXE_DARK_ROOM_THEME_INDEX = roomThemes.indexOfFirst { it.isNeonLuxe && it.isDark }.coerceAtLeast(1)
+val NEON_LUXE_LIGHT_ROOM_THEME_INDEX = roomThemes.indexOfFirst { it.isNeonLuxe && !it.isDark }.coerceAtLeast(0)
 
 val roomGradients = listOf(
     // Name, GradStart, GradEnd
@@ -2083,8 +2126,17 @@ fun VoiceRoomScreen(
         }
     }
 
-    val appIsDarkMode = LocalFunkyColors.current.isDark
-    var selectedThemeIndex by remember { mutableStateOf(if (appIsDarkMode) 1 else 0) }
+    val funkyColors = LocalFunkyColors.current
+    val appIsDarkMode = funkyColors.isDark
+    val initialThemeIdx = remember(funkyColors.isMinimalGradient, funkyColors.isNeonLuxe, appIsDarkMode) {
+        when {
+            funkyColors.isMinimalGradient && funkyColors.isNeonLuxe && appIsDarkMode -> NEON_LUXE_DARK_ROOM_THEME_INDEX
+            funkyColors.isMinimalGradient && funkyColors.isNeonLuxe -> NEON_LUXE_LIGHT_ROOM_THEME_INDEX
+            appIsDarkMode -> 1
+            else -> 0
+        }
+    }
+    var selectedThemeIndex by remember { mutableStateOf(initialThemeIdx) }
     var isRoomDarkMode by remember { mutableStateOf(roomThemes[selectedThemeIndex].isDark) }
     var selectedDarkBgIndex by remember { mutableStateOf(0) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -2406,7 +2458,92 @@ fun VoiceRoomScreen(
                                 colors = listOf(rawTheme.startColor, rawTheme.endColor)
                             )
                         )
-                )
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        if (w > 0f && h > 0f) {
+                            val topCenter = Offset(w * 0.14f, h * 0.10f)
+                            val bottomCenter = Offset(w * 0.88f, h * 0.82f)
+                            val topRadius = maxOf(w, h) * 0.52f
+                            val bottomRadius = maxOf(w, h) * 0.56f
+                            val topAlpha = if (rawTheme.isNeonLuxe) 0.15f else 0.09f
+                            val bottomAlpha = if (rawTheme.isNeonLuxe) 0.14f else 0.08f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        rawTheme.accentColor.copy(alpha = topAlpha),
+                                        rawTheme.accentColor.copy(alpha = topAlpha * 0.28f),
+                                        Color.Transparent
+                                    ),
+                                    center = topCenter,
+                                    radius = topRadius
+                                ),
+                                center = topCenter,
+                                radius = topRadius
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        rawTheme.secondaryGlowColor.copy(alpha = bottomAlpha),
+                                        rawTheme.secondaryGlowColor.copy(alpha = bottomAlpha * 0.25f),
+                                        Color.Transparent
+                                    ),
+                                    center = bottomCenter,
+                                    radius = bottomRadius
+                                ),
+                                center = bottomCenter,
+                                radius = bottomRadius
+                            )
+                        }
+                    }
+                }
+            } else if (rawTheme.isNeonLuxe) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(rawTheme.startColor, rawTheme.endColor)
+                            )
+                        )
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        if (w > 0f && h > 0f) {
+                            val topCenter = Offset(w * 0.16f, h * 0.10f)
+                            val bottomCenter = Offset(w * 0.86f, h * 0.84f)
+                            val topRadius = maxOf(w, h) * 0.50f
+                            val bottomRadius = maxOf(w, h) * 0.52f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFFBBEF1F).copy(alpha = 0.14f),
+                                        Color(0xFFBBEF1F).copy(alpha = 0.04f),
+                                        Color.Transparent
+                                    ),
+                                    center = topCenter,
+                                    radius = topRadius
+                                ),
+                                center = topCenter,
+                                radius = topRadius
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        rawTheme.secondaryGlowColor.copy(alpha = 0.07f),
+                                        Color.Transparent
+                                    ),
+                                    center = bottomCenter,
+                                    radius = bottomRadius
+                                ),
+                                center = bottomCenter,
+                                radius = bottomRadius
+                            )
+                        }
+                    }
+                }
             } else {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Image(
@@ -2432,6 +2569,7 @@ fun VoiceRoomScreen(
             }
 
             // Subtle atmospheric bottom scrim to preserve wallpaper depth while keeping chat legible
+            val darkScrimBase = if (rawTheme.isNeonLuxe) Color(0xFF0D0303) else Color.Black
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2440,9 +2578,9 @@ fun VoiceRoomScreen(
                             Brush.verticalGradient(
                                 colors = listOf(
                                     Color.Transparent,
-                                    Color.Black.copy(alpha = 0.24f),
-                                    Color.Black.copy(alpha = 0.52f),
-                                    Color.Black.copy(alpha = 0.72f)
+                                    darkScrimBase.copy(alpha = 0.22f),
+                                    darkScrimBase.copy(alpha = 0.48f),
+                                    darkScrimBase.copy(alpha = 0.68f)
                                 ),
                                 startY = 300f,
                                 endY = 2200f

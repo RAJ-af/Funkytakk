@@ -46,8 +46,14 @@ import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
 import com.example.ui.theme.MinimalGradientPresets
 import com.example.ui.theme.MinimalSurfaceStyle
+import com.example.ui.theme.NeonLuxeCrimson
+import com.example.ui.theme.NeonLuxeIceMist
+import com.example.ui.theme.NeonLuxeObsidian
+import com.example.ui.theme.NeonLuxeVoltLime
 import com.example.ui.theme.buildMinimalGradientFunkyColors
 import com.example.ui.theme.contrastInkFor
+import com.example.ui.theme.isNeonLuxePalette
+import com.example.ui.theme.minimalAmbientBackground
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -58,6 +64,10 @@ private data class StudioSwatch(
 )
 
 private val MinimalStudioSwatches = listOf(
+    StudioSwatch("Volt Lime", NeonLuxeVoltLime),
+    StudioSwatch("Neon Rose", NeonLuxeCrimson),
+    StudioSwatch("Ice Mist", NeonLuxeIceMist),
+    StudioSwatch("Obsidian", NeonLuxeObsidian),
     StudioSwatch("Indigo", Color(0xFF6366F1)),
     StudioSwatch("Cyan", Color(0xFF22D3EE)),
     StudioSwatch("Violet", Color(0xFF8B5CF6)),
@@ -223,8 +233,13 @@ fun MinimalGradientThemeStoreBanner(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val isNeonLuxe = isNeonLuxePalette(
+                        customConfig.primaryArgb,
+                        customConfig.secondaryArgb,
+                        customConfig.useSecondColor
+                    )
                     Text(
-                        text = "Minimal Gradient",
+                        text = if (isNeonLuxe) "Neon Luxe" else "Minimal Gradient",
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = funkyColors.ink,
@@ -340,7 +355,7 @@ fun MinimalGradientThemeStudioDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(animBgTop, animBgMid, animBgBottom)))
+                .minimalAmbientBackground(previewColors)
         ) {
             Column(
                 modifier = Modifier.fillMaxSize()
@@ -995,7 +1010,7 @@ private fun StudioLivePreviewCard(
     ) {
         Column(
             modifier = Modifier
-                .background(previewColors.ambientBgBrush())
+                .minimalAmbientBackground(previewColors)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
