@@ -368,16 +368,16 @@ val roomThemes = listOf(
         name = "⚡ Neon Luxe",
         description = "Obsidian minimalism with restrained volt lime & crimson glow",
         isDark = true,
-        startColor = Color(0xFF0D0303),
-        endColor = Color(0xFF130609),
+        startColor = Color(0xFF0A0A0D),
+        endColor = Color(0xFF0D0303),
         themeColor = Color(0xFFBBEF1F),
         bgImageResId = null,
         accentColor = Color(0xFFBBEF1F),
-        cardBgColor = Color(0xFF170B0D).copy(alpha = 0.78f),
-        cardBorderColor = Color(0xFFEFF8FF).copy(alpha = 0.14f),
+        cardBgColor = Color(0xFF141418).copy(alpha = 0.80f),
+        cardBorderColor = Color(0xFFEFF8FF).copy(alpha = 0.10f),
         primaryTextColor = Color(0xFFEFF8FF),
-        secondaryTextColor = Color(0xFFEFF8FF).copy(alpha = 0.66f),
-        chatBubbleBg = Color(0xFF170B0D).copy(alpha = 0.72f),
+        secondaryTextColor = Color(0xFF98A4B3),
+        chatBubbleBg = Color(0xFF141418).copy(alpha = 0.76f),
         chatBubbleText = Color(0xFFEFF8FF),
         secondaryGlowColor = Color(0xFFFF0055),
         isNeonLuxe = true
@@ -387,15 +387,15 @@ val roomThemes = listOf(
         description = "Ice mist minimal canvas with subtle volt lime & crimson glow",
         isDark = false,
         startColor = Color(0xFFEFF8FF),
-        endColor = Color(0xFFE2EFFB),
-        themeColor = Color(0xFF7CAB00),
+        endColor = Color(0xFFF7FBFF),
+        themeColor = Color(0xFF5D8200),
         bgImageResId = null,
-        accentColor = Color(0xFF7CAB00),
-        cardBgColor = Color.White.copy(alpha = 0.84f),
-        cardBorderColor = Color(0xFF0D0303).copy(alpha = 0.10f),
+        accentColor = Color(0xFF5D8200),
+        cardBgColor = Color.White.copy(alpha = 0.88f),
+        cardBorderColor = Color(0xFF0D0303).copy(alpha = 0.08f),
         primaryTextColor = Color(0xFF0D0303),
-        secondaryTextColor = Color(0xFF0D0303).copy(alpha = 0.64f),
-        chatBubbleBg = Color.White.copy(alpha = 0.84f),
+        secondaryTextColor = Color(0xFF5B6470),
+        chatBubbleBg = Color.White.copy(alpha = 0.88f),
         chatBubbleText = Color(0xFF0D0303),
         secondaryGlowColor = Color(0xFFFF0055),
         isNeonLuxe = true
@@ -2467,8 +2467,8 @@ fun VoiceRoomScreen(
                             val bottomCenter = Offset(w * 0.88f, h * 0.82f)
                             val topRadius = maxOf(w, h) * 0.52f
                             val bottomRadius = maxOf(w, h) * 0.56f
-                            val topAlpha = if (rawTheme.isNeonLuxe) 0.15f else 0.09f
-                            val bottomAlpha = if (rawTheme.isNeonLuxe) 0.14f else 0.08f
+                            val topAlpha = if (rawTheme.isNeonLuxe) 0.10f else 0.08f
+                            val bottomAlpha = if (rawTheme.isNeonLuxe) 0.10f else 0.07f
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(

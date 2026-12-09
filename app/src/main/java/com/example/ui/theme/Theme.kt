@@ -733,16 +733,17 @@ data class FunkyColors(
     val surfaceStyle: MinimalSurfaceStyle = MinimalSurfaceStyle.FROSTED_GLASS,
     val isNeonLuxe: Boolean = false,
     val ctaGradient: List<Color> = accentGradient,
-    val borderGradient: List<Color> = accentGradient
+    val borderGradient: List<Color> = accentGradient,
+    val inkAccent: Color = mango
 ) {
     fun accentBrush(): Brush = Brush.linearGradient(ctaGradient)
 
     fun softAccentBrush(alpha: Float = 0.18f): Brush =
         Brush.linearGradient(accentGradient.map { it.copy(alpha = alpha) })
 
-    fun accentBorderBrush(alpha: Float = 0.45f): Brush =
+    fun accentBorderBrush(alpha: Float = 0.36f): Brush =
         Brush.linearGradient(borderGradient.mapIndexed { idx, color ->
-            val factor = if (borderGradient.size == 3 && idx == 1) 0.42f else 1f
+            val factor = if (borderGradient.size == 3 && idx == 1) 0.38f else 1f
             color.copy(alpha = (alpha * factor).coerceIn(0f, 1f))
         })
 
@@ -789,14 +790,14 @@ fun Modifier.minimalAmbientBackground(funkyColors: FunkyColors): Modifier {
 
         val glow = funkyColors.glowIntensity.coerceIn(0.25f, 1.0f)
         val topAlpha = if (funkyColors.isDark) {
-            if (funkyColors.isNeonLuxe) 0.09f + (0.10f * glow) else 0.08f + (0.09f * glow)
+            if (funkyColors.isNeonLuxe) 0.055f + (0.065f * glow) else 0.07f + (0.08f * glow)
         } else {
-            if (funkyColors.isNeonLuxe) 0.09f + (0.08f * glow) else 0.07f + (0.07f * glow)
+            if (funkyColors.isNeonLuxe) 0.075f + (0.065f * glow) else 0.06f + (0.06f * glow)
         }
         val bottomAlpha = if (funkyColors.isDark) {
-            if (funkyColors.isNeonLuxe) 0.11f + (0.12f * glow) else 0.08f + (0.10f * glow)
+            if (funkyColors.isNeonLuxe) 0.065f + (0.075f * glow) else 0.07f + (0.08f * glow)
         } else {
-            if (funkyColors.isNeonLuxe) 0.06f + (0.06f * glow) else 0.05f + (0.06f * glow)
+            if (funkyColors.isNeonLuxe) 0.045f + (0.045f * glow) else 0.045f + (0.055f * glow)
         }
 
         val topCenter = when (funkyColors.flowStyle) {
@@ -868,52 +869,54 @@ fun buildMinimalGradientFunkyColors(
 
     if (neonLuxeActive) {
         val ctaPair = if (primaryColor == NeonLuxeVoltLime) {
-            listOf(NeonLuxeVoltLime, Color(0xFFD6F95D))
+            listOf(NeonLuxeVoltLime, Color(0xFFCEF746))
         } else {
             listOf(NeonLuxeCrimson, Color(0xFFFF4D88))
         }
         val borderStops = listOf(primaryColor, NeonLuxeIceMist, resolvedSecondary)
         return if (isDark) {
-            val topTint = 0.04f + (0.04f * glow)
-            val bottomTint = 0.05f + (0.06f * glow)
+            val topTint = 0.025f + (0.025f * glow)
+            val bottomTint = 0.03f + (0.035f * glow)
             FunkyColors(
                 isDark = true,
                 bg = NeonLuxeObsidian,
-                surface = Color(0xFF170B0D),
-                soft = Color(0xFF231115),
+                surface = Color(0xFF131317),
+                soft = Color(0xFF1C1D23),
                 ink = NeonLuxeIceMist,
-                mute = Color(0xFFAEBECE),
-                line = NeonLuxeIceMist.copy(alpha = 0.13f),
+                mute = Color(0xFF98A4B3),
+                line = NeonLuxeIceMist.copy(alpha = 0.10f),
                 mango = primaryColor,
                 onMango = if (primaryColor == NeonLuxeVoltLime) NeonLuxeObsidian else NeonLuxeIceMist,
-                ok = NeonLuxeVoltLime,
+                ok = Color(0xFF34D399),
                 danger = NeonLuxeCrimson,
                 isMinimalGradient = true,
                 secondaryAccent = resolvedSecondary,
                 accentGradient = listOf(primaryColor, resolvedSecondary),
                 bgGradient = listOf(
-                    lerp(NeonLuxeObsidian, primaryColor, topTint),
+                    lerp(Color(0xFF0A0A0D), primaryColor, topTint),
                     NeonLuxeObsidian,
-                    lerp(NeonLuxeObsidian, resolvedSecondary, bottomTint)
+                    lerp(Color(0xFF0B070A), resolvedSecondary, bottomTint)
                 ),
                 flowStyle = flowStyle,
                 glowIntensity = glow,
                 surfaceStyle = surfaceStyle,
                 isNeonLuxe = true,
                 ctaGradient = ctaPair,
-                borderGradient = borderStops
+                borderGradient = borderStops,
+                inkAccent = primaryColor
             )
         } else {
-            val topTint = 0.05f + (0.05f * glow)
-            val bottomTint = 0.03f + (0.04f * glow)
+            val topTint = 0.04f + (0.04f * glow)
+            val bottomTint = 0.02f + (0.03f * glow)
+            val lightInkAccent = if (primaryColor == NeonLuxeVoltLime) Color(0xFF5D8200) else NeonLuxeCrimson
             FunkyColors(
                 isDark = false,
                 bg = NeonLuxeIceMist,
                 surface = Color(0xFFFFFFFF),
-                soft = Color(0xFFE2F0FC),
+                soft = Color(0xFFE7F2FC),
                 ink = NeonLuxeObsidian,
-                mute = Color(0xFF524447),
-                line = NeonLuxeObsidian.copy(alpha = 0.10f),
+                mute = Color(0xFF5B6470),
+                line = NeonLuxeObsidian.copy(alpha = 0.08f),
                 mango = primaryColor,
                 onMango = if (primaryColor == NeonLuxeVoltLime) NeonLuxeObsidian else NeonLuxeIceMist,
                 ok = Color(0xFF16A34A),
@@ -923,7 +926,7 @@ fun buildMinimalGradientFunkyColors(
                 accentGradient = listOf(primaryColor, resolvedSecondary),
                 bgGradient = listOf(
                     lerp(NeonLuxeIceMist, primaryColor, topTint),
-                    Color(0xFFF6FBFF),
+                    Color(0xFFF7FBFF),
                     lerp(NeonLuxeIceMist, resolvedSecondary, bottomTint)
                 ),
                 flowStyle = flowStyle,
@@ -931,7 +934,8 @@ fun buildMinimalGradientFunkyColors(
                 surfaceStyle = surfaceStyle,
                 isNeonLuxe = true,
                 ctaGradient = ctaPair,
-                borderGradient = borderStops
+                borderGradient = borderStops,
+                inkAccent = lightInkAccent
             )
         }
     }

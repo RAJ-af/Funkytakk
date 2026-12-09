@@ -96,7 +96,7 @@ fun HomeTabContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp)
+        contentPadding = PaddingValues(bottom = 96.dp)
     ) {
         // 1. BRAND HEADER & CREATION PILL
         item {
@@ -226,7 +226,7 @@ fun HomeTabContent(
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_alert),
                                 contentDescription = "Connection status",
-                                tint = funkyColors.mango,
+                                tint = funkyColors.inkAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))

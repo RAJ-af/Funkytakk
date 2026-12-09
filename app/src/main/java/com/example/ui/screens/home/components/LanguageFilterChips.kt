@@ -44,8 +44,8 @@ fun LanguageFilterChips(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 18.dp, vertical = if (isModern) 5.dp else 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isModern) 7.dp else 8.dp)
     ) {
         categories.forEach { (label, flagCode) ->
             val isAll = label == "All"
@@ -67,15 +67,21 @@ fun LanguageFilterChips(
                 modifier = Modifier
                     .clip(RoundedCornerShape(100.dp))
                     .then(chipBgMod)
-                    .border(
-                        width = 1.dp,
-                        color = if (isActive) funkyColors.mango else funkyColors.line,
-                        shape = RoundedCornerShape(100.dp)
+                    .then(
+                        if (isActive && isModern) Modifier
+                        else Modifier.border(
+                            width = 1.dp,
+                            color = if (isActive) funkyColors.mango else funkyColors.line,
+                            shape = RoundedCornerShape(100.dp)
+                        )
                     )
                     .clickable {
                         onLanguageSelected(label)
                     }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(
+                        horizontal = if (isModern) 12.dp else 14.dp,
+                        vertical = if (isModern) 6.5.dp else 8.dp
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Row(
@@ -86,22 +92,22 @@ fun LanguageFilterChips(
                         Icon(
                             painter = painterResource(id = R.drawable.ic_globe),
                             contentDescription = null,
-                            tint = if (isActive) funkyColors.onMango else funkyColors.mango,
-                            modifier = Modifier.size(16.dp)
+                            tint = if (isActive) funkyColors.onMango else funkyColors.inkAccent,
+                            modifier = Modifier.size(if (isModern) 14.dp else 16.dp)
                         )
                     } else {
                         CircleFlag(
                             countryCode = flagCode,
                             allowProgramming = false,
                             modifier = Modifier
-                                .size(16.dp)
+                                .size(if (isModern) 15.dp else 16.dp)
                                 .clip(CircleShape)
                         )
                     }
                     Text(
                         text = label,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = if (isModern) 12.5.sp else 13.sp,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
                         color = if (isActive) funkyColors.onMango else funkyColors.ink
                     )
                 }

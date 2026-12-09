@@ -593,7 +593,7 @@ fun ProfileTabContent(
                 val contentMargin = 16.dp
                 val avatarPhotoSize = com.example.ui.components.FramedAvatar.PROFILE_AVATAR_SIZE
                 val avatarOuterSize = com.example.ui.components.FramedAvatar.outerSize(avatarPhotoSize, ownFrameConfig)
-                val coverHeight = 185.dp
+                val coverHeight = if (isModernProfile) 152.dp else 185.dp
                 val headerBoxHeight = coverHeight + avatarOuterSize * 0.60f
 
                 Box(
@@ -653,47 +653,50 @@ fun ProfileTabContent(
                     }
 
                     // Floating Frosted Round Actions (Labs, Share & Settings Menu) (Top Right)
-                    val actionBtnShape = if (isModernProfile) RoundedCornerShape(16.dp) else CircleShape
+                    val actionBtnShape = if (isModernProfile) RoundedCornerShape(12.dp) else CircleShape
                     Row(
                         modifier = Modifier
-                            .padding(end = contentMargin, top = 16.dp)
+                            .padding(end = contentMargin, top = 12.dp)
                             .align(Alignment.TopEnd),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isModernProfile) 4.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // Quick Experiments / Labs pill when Modern Profile is active
                         if (isModernProfile) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = funkyColors.glassSurfaceColor(),
-                                border = BorderStroke(1.dp, funkyColors.line),
-                                shadowElevation = 4.dp,
+                            Box(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(16.dp))
                                     .clickable {
                                         settingsInitialTab = 1
                                         showSettingsScreen = true
                                     }
-                                    .testTag("profile_experiments_pill_button")
+                                    .testTag("profile_experiments_pill_button"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = funkyColors.glassSurfaceColor(),
+                                    border = BorderStroke(0.8.dp, funkyColors.line),
+                                    shadowElevation = 0.dp
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(funkyColors.accentBrush())
-                                    )
-                                    Text(
-                                        text = "Labs",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = funkyColors.ink
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.5.dp)
+                                                .clip(CircleShape)
+                                                .background(funkyColors.accentBrush())
+                                        )
+                                        Text(
+                                            text = "Labs",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = funkyColors.ink
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -702,26 +705,40 @@ fun ProfileTabContent(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .shadow(elevation = 6.dp, shape = actionBtnShape)
                                 .clip(actionBtnShape)
-                                .background(funkyColors.surface.copy(alpha = 0.88f), actionBtnShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.45f), actionBtnShape)
                                 .clickable {
                                     Toast.makeText(context, "Profile link copied to clipboard!", Toast.LENGTH_SHORT).show()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            ProfileShareIcon(modifier = Modifier.size(16.dp), color = funkyColors.ink)
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isModernProfile) 38.dp else 46.dp)
+                                    .then(
+                                        if (isModernProfile) Modifier
+                                        else Modifier.shadow(elevation = 6.dp, shape = actionBtnShape)
+                                    )
+                                    .clip(actionBtnShape)
+                                    .background(
+                                        if (isModernProfile) funkyColors.glassSurfaceColor() else funkyColors.surface.copy(alpha = 0.88f),
+                                        actionBtnShape
+                                    )
+                                    .border(
+                                        0.8.dp,
+                                        if (isModernProfile) funkyColors.line else Color.White.copy(alpha = 0.45f),
+                                        actionBtnShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ProfileShareIcon(modifier = Modifier.size(16.dp), color = funkyColors.ink)
+                            }
                         }
 
                         // Three Dots Menu Button (opens full-screen SettingsScreen)
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .shadow(elevation = 6.dp, shape = actionBtnShape)
                                 .clip(actionBtnShape)
-                                .background(funkyColors.surface.copy(alpha = 0.88f), actionBtnShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.45f), actionBtnShape)
                                 .clickable {
                                     settingsInitialTab = 0
                                     showSettingsScreen = true
@@ -729,7 +746,27 @@ fun ProfileTabContent(
                                 .testTag("profile_more_options_button"),
                             contentAlignment = Alignment.Center
                         ) {
-                            ProfileMoreDotsIcon(modifier = Modifier.size(16.dp), color = funkyColors.ink)
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isModernProfile) 38.dp else 46.dp)
+                                    .then(
+                                        if (isModernProfile) Modifier
+                                        else Modifier.shadow(elevation = 6.dp, shape = actionBtnShape)
+                                    )
+                                    .clip(actionBtnShape)
+                                    .background(
+                                        if (isModernProfile) funkyColors.glassSurfaceColor() else funkyColors.surface.copy(alpha = 0.88f),
+                                        actionBtnShape
+                                    )
+                                    .border(
+                                        0.8.dp,
+                                        if (isModernProfile) funkyColors.line else Color.White.copy(alpha = 0.45f),
+                                        actionBtnShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ProfileMoreDotsIcon(modifier = Modifier.size(16.dp), color = funkyColors.ink)
+                            }
                         }
                     }
                 }
@@ -873,10 +910,10 @@ fun ProfileTabContent(
                     // ---------------------------------------------------------
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        color = funkyColors.surface,
+                        shape = RoundedCornerShape(if (isModernProfile) 18.dp else 22.dp),
+                        color = if (isModernProfile) funkyColors.glassSurfaceColor() else funkyColors.surface,
                         border = BorderStroke(1.dp, funkyColors.line),
-                        shadowElevation = 3.dp
+                        shadowElevation = if (isModernProfile) 0.dp else 3.dp
                     ) {
                         Row(
                             modifier = Modifier
@@ -1029,18 +1066,21 @@ fun ProfileTabContent(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(if (isModernProfile) 16.dp else 18.dp))
                                 .clickable { showMysteryChestScreen = true }
                                 .testTag("profile_mystery_chest_card"),
-                            shape = RoundedCornerShape(18.dp),
-                            color = funkyColors.surface,
-                            border = BorderStroke(1.dp, funkyColors.mango.copy(alpha = 0.5f)),
-                            shadowElevation = 1.dp
+                            shape = RoundedCornerShape(if (isModernProfile) 16.dp else 18.dp),
+                            color = if (isModernProfile) funkyColors.glassSurfaceColor() else funkyColors.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isModernProfile) funkyColors.line else funkyColors.mango.copy(alpha = 0.5f)
+                            ),
+                            shadowElevation = if (isModernProfile) 0.dp else 1.dp
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -1051,20 +1091,20 @@ fun ProfileTabContent(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(funkyColors.mango.copy(alpha = 0.16f)),
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(funkyColors.mango.copy(alpha = if (funkyColors.isDark) 0.14f else 0.16f)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         com.example.ui.components.SoftGiftBoxIcon(
-                                            size = 20.dp,
-                                            color = funkyColors.mango
+                                            size = 19.dp,
+                                            color = funkyColors.inkAccent
                                         )
                                     }
                                     Column {
                                         Text(
                                             text = "Mystery Chest",
-                                            fontSize = 14.5.sp,
+                                            fontSize = 14.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = funkyColors.ink
                                         )
@@ -1106,17 +1146,18 @@ fun ProfileTabContent(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(if (isModernProfile) 16.dp else 18.dp))
                             .clickable { showBadgesScreen = true }
                             .testTag("profile_badges_card"),
-                        shape = RoundedCornerShape(18.dp),
-                        color = funkyColors.surface,
-                        border = BorderStroke(1.dp, funkyColors.line)
+                        shape = RoundedCornerShape(if (isModernProfile) 16.dp else 18.dp),
+                        color = if (isModernProfile) funkyColors.glassSurfaceColor() else funkyColors.surface,
+                        border = BorderStroke(1.dp, funkyColors.line),
+                        shadowElevation = 0.dp
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -1127,20 +1168,20 @@ fun ProfileTabContent(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(funkyColors.mango.copy(alpha = 0.14f)),
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(funkyColors.mango.copy(alpha = if (funkyColors.isDark) 0.14f else 0.16f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     com.example.ui.components.SoftStarIcon(
-                                        size = 20.dp,
-                                        color = funkyColors.mango
+                                        size = 19.dp,
+                                        color = funkyColors.inkAccent
                                     )
                                 }
                                 Column {
                                     Text(
                                         text = "Badges",
-                                        fontSize = 14.5.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = funkyColors.ink
                                     )
@@ -1162,23 +1203,26 @@ fun ProfileTabContent(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     // Chat Theme Store & Bubbles Banner Card
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(if (isModernProfile) 16.dp else 18.dp))
                             .clickable { showThemeStoreSheet = true },
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(if (isModernProfile) 16.dp else 18.dp),
                         color = if (isModernProfile) funkyColors.glassSurfaceColor() else funkyColors.soft,
-                        border = BorderStroke(1.dp, funkyColors.mango.copy(alpha = 0.55f)),
-                        shadowElevation = 1.dp
+                        border = BorderStroke(
+                            1.dp,
+                            if (isModernProfile) funkyColors.line else funkyColors.mango.copy(alpha = 0.55f)
+                        ),
+                        shadowElevation = if (isModernProfile) 0.dp else 1.dp
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -1189,8 +1233,8 @@ fun ProfileTabContent(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(11.dp))
                                         .background(
                                             if (isModernProfile || funkyColors.isMinimalGradient) funkyColors.accentBrush()
                                             else Brush.linearGradient(listOf(funkyColors.mango.copy(alpha = 0.22f), funkyColors.mango.copy(alpha = 0.22f)))
@@ -1201,13 +1245,13 @@ fun ProfileTabContent(
                                         painter = painterResource(id = com.example.R.drawable.ic_palette),
                                         contentDescription = null,
                                         tint = if (isModernProfile || funkyColors.isMinimalGradient) funkyColors.onMango else Color(0xFFD97706),
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                                 Column {
                                     Text(
                                         text = "Theme & Cosmetics Store",
-                                        fontSize = 14.5.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = funkyColors.ink
                                     )
@@ -1222,11 +1266,11 @@ fun ProfileTabContent(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(100.dp))
                                     .background(funkyColors.accentBrush())
-                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                                    .padding(horizontal = 11.dp, vertical = 5.5.dp)
                             ) {
                                 Text(
                                     text = "Store",
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = funkyColors.onMango
                                 )
@@ -1240,11 +1284,11 @@ fun ProfileTabContent(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(if (isModernProfile) 16.dp else 18.dp))
                             .clickable { onOpenHelpSupport() }
                             .testTag("profile_help_support_card"),
-                        shape = RoundedCornerShape(18.dp),
-                        color = funkyColors.surface,
+                        shape = RoundedCornerShape(if (isModernProfile) 16.dp else 18.dp),
+                        color = if (isModernProfile) funkyColors.glassSurfaceColor() else funkyColors.surface,
                         border = BorderStroke(1.dp, funkyColors.line)
                     ) {
                         Row(
@@ -1322,7 +1366,7 @@ fun ProfileTabContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(if (isModernProfile) 42.dp else 46.dp)
                             .background(funkyColors.soft, RoundedCornerShape(100.dp))
                             .padding(3.5.dp)
                     ) {
@@ -1335,7 +1379,11 @@ fun ProfileTabContent(
                                 .background(if (selectedMainTab == 0) funkyColors.surface else Color.Transparent)
                                 .border(
                                     width = if (selectedMainTab == 0) 1.dp else 0.dp,
-                                    color = if (selectedMainTab == 0) funkyColors.mango.copy(alpha = 0.6f) else Color.Transparent,
+                                    color = if (selectedMainTab == 0) {
+                                        if (isModernProfile) funkyColors.line else funkyColors.mango.copy(alpha = 0.6f)
+                                    } else {
+                                        Color.Transparent
+                                    },
                                     shape = RoundedCornerShape(100.dp)
                                 )
                                 .clickable { selectedMainTab = 0 }
@@ -1344,7 +1392,7 @@ fun ProfileTabContent(
                         ) {
                             Text(
                                 text = "About Me",
-                                fontSize = 14.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (selectedMainTab == 0) funkyColors.ink else funkyColors.mute
                             )
@@ -1359,7 +1407,11 @@ fun ProfileTabContent(
                                 .background(if (selectedMainTab == 1) funkyColors.surface else Color.Transparent)
                                 .border(
                                     width = if (selectedMainTab == 1) 1.dp else 0.dp,
-                                    color = if (selectedMainTab == 1) funkyColors.mango.copy(alpha = 0.6f) else Color.Transparent,
+                                    color = if (selectedMainTab == 1) {
+                                        if (isModernProfile) funkyColors.line else funkyColors.mango.copy(alpha = 0.6f)
+                                    } else {
+                                        Color.Transparent
+                                    },
                                     shape = RoundedCornerShape(100.dp)
                                 )
                                 .clickable { selectedMainTab = 1 }
@@ -1368,7 +1420,7 @@ fun ProfileTabContent(
                         ) {
                             Text(
                                 text = "Feed",
-                                fontSize = 14.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (selectedMainTab == 1) funkyColors.ink else funkyColors.mute
                             )
@@ -1523,7 +1575,13 @@ fun ProfileTabContent(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(funkyColors.soft)
-                                    .border(BorderStroke(1.dp, funkyColors.mango.copy(alpha = 0.5f)), RoundedCornerShape(14.dp))
+                                    .border(
+                                        BorderStroke(
+                                            1.dp,
+                                            if (isModernProfile) funkyColors.line else funkyColors.mango.copy(alpha = 0.5f)
+                                        ),
+                                        RoundedCornerShape(14.dp)
+                                    )
                                     .then(
                                         if (appFlags.coinStoreEnabled) {
                                             Modifier.clickable {
@@ -1660,7 +1718,7 @@ fun ProfileTabContent(
                                                             Icon(
                                                                 painter = painterResource(id = com.example.R.drawable.ic_sparkle),
                                                                 contentDescription = null,
-                                                                tint = funkyColors.mango,
+                                                                tint = funkyColors.inkAccent,
                                                                 modifier = Modifier.size(20.dp)
                                                             )
                                                         }
@@ -1679,7 +1737,7 @@ fun ProfileTabContent(
                                                             text = "x${items.size}",
                                                             fontSize = 11.sp,
                                                             fontWeight = FontWeight.ExtraBold,
-                                                            color = funkyColors.mango
+                                                            color = funkyColors.inkAccent
                                                         )
                                                     }
                                                 }
@@ -1716,14 +1774,14 @@ fun ProfileTabContent(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    CustomGridIcon(color = if (selectedFeedTab == 0) funkyColors.mango else funkyColors.mute)
+                                    CustomGridIcon(color = if (selectedFeedTab == 0) funkyColors.inkAccent else funkyColors.mute)
                                     Spacer(modifier = Modifier.height(3.dp))
                                     if (selectedFeedTab == 0) {
                                         Box(
                                             modifier = Modifier
                                                 .width(20.dp)
                                                 .height(2.5.dp)
-                                                .background(funkyColors.mango, CircleShape)
+                                                .background(funkyColors.inkAccent, CircleShape)
                                         )
                                     } else {
                                         Spacer(modifier = Modifier.height(2.5.dp))
@@ -1740,14 +1798,14 @@ fun ProfileTabContent(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    CustomReelsIcon(color = if (selectedFeedTab == 1) funkyColors.mango else funkyColors.mute)
+                                    CustomReelsIcon(color = if (selectedFeedTab == 1) funkyColors.inkAccent else funkyColors.mute)
                                     Spacer(modifier = Modifier.height(3.dp))
                                     if (selectedFeedTab == 1) {
                                         Box(
                                             modifier = Modifier
                                                 .width(20.dp)
                                                 .height(2.5.dp)
-                                                .background(funkyColors.mango, CircleShape)
+                                                .background(funkyColors.inkAccent, CircleShape)
                                         )
                                     } else {
                                         Spacer(modifier = Modifier.height(2.5.dp))
@@ -1764,14 +1822,14 @@ fun ProfileTabContent(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    CustomTaggedIcon(color = if (selectedFeedTab == 2) funkyColors.mango else funkyColors.mute)
+                                    CustomTaggedIcon(color = if (selectedFeedTab == 2) funkyColors.inkAccent else funkyColors.mute)
                                     Spacer(modifier = Modifier.height(3.dp))
                                     if (selectedFeedTab == 2) {
                                         Box(
                                             modifier = Modifier
                                                 .width(20.dp)
                                                 .height(2.5.dp)
-                                                .background(funkyColors.mango, CircleShape)
+                                                .background(funkyColors.inkAccent, CircleShape)
                                         )
                                     } else {
                                         Spacer(modifier = Modifier.height(2.5.dp))

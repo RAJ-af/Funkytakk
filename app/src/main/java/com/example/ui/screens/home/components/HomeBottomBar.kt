@@ -40,36 +40,31 @@ fun HomeBottomBar(
     val uiExperiments = LocalUiExperiments.current
 
     if (uiExperiments.useFloatingDock) {
-        val dockBg = funkyColors.glassSurfaceColor(if (isAppDark) 0.90f else 0.94f)
+        val dockBg = funkyColors.glassSurfaceColor(if (isAppDark) 0.92f else 0.96f)
         val activeIconColor = funkyColors.onMango
         val inactiveIconColor = funkyColors.mute
         val badgeBg = if (funkyColors.isNeonLuxe) funkyColors.secondaryAccent else Color(0xFFEF4444)
-        val dockBorder = if (funkyColors.isMinimalGradient) {
-            funkyColors.accentBorderBrush(if (funkyColors.isNeonLuxe) 0.30f else 0.35f)
-        } else {
-            Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
-        }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 20.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 560.dp),
-                shape = RoundedCornerShape(30.dp),
+                    .widthIn(max = 520.dp),
+                shape = RoundedCornerShape(26.dp),
                 color = dockBg,
-                border = BorderStroke(1.dp, dockBorder),
-                shadowElevation = if (isAppDark) 6.dp else 10.dp
+                border = BorderStroke(1.dp, funkyColors.line),
+                shadowElevation = if (isAppDark) 8.dp else 10.dp
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -83,7 +78,7 @@ fun HomeBottomBar(
                         icon = {
                             FunkyHomeIcon(
                                 color = if (activeTab == "home") activeIconColor else inactiveIconColor,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     )
@@ -100,7 +95,7 @@ fun HomeBottomBar(
                             FunkyDiscoverIcon(
                                 color = if (isDiscoverSelected) activeIconColor else inactiveIconColor,
                                 isFilled = isDiscoverSelected,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     )
@@ -115,7 +110,7 @@ fun HomeBottomBar(
                         icon = {
                             FunkyGlobeIcon(
                                 color = if (isMomentsTab) activeIconColor else inactiveIconColor,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     )
@@ -134,7 +129,7 @@ fun HomeBottomBar(
                             FunkyChatIcon(
                                 color = if (activeTab == "chats") activeIconColor else inactiveIconColor,
                                 isFilled = activeTab == "chats",
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     )
@@ -152,7 +147,7 @@ fun HomeBottomBar(
                         icon = {
                             FunkyProfileIcon(
                                 color = if (activeTab == "profile") activeIconColor else inactiveIconColor,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     )
@@ -319,11 +314,11 @@ private fun BottomNavItem(
                             Modifier.background(activePillColor)
                         }
                         bgMod.padding(
-                            horizontal = if (isModernDock) 16.dp else 18.dp,
-                            vertical = if (isModernDock) 9.dp else 9.dp
+                            horizontal = if (isModernDock) 15.dp else 18.dp,
+                            vertical = if (isModernDock) 7.dp else 9.dp
                         )
                     } else {
-                        Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+                        Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
                     }
                 ),
             contentAlignment = Alignment.Center

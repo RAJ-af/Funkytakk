@@ -296,14 +296,14 @@ fun ChatsTabContent(
             modifier = Modifier
                 .fillMaxSize()
                 .blur(if (isVaultUnlocked) 0.dp else 22.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
+            contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp)
         ) {
             // Top App Header with Brand/Minimal Title and Options Menu Button
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = if (isModernChats) 12.dp else 8.dp),
+                        .padding(horizontal = 20.dp, vertical = if (isModernChats) 10.dp else 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -311,25 +311,25 @@ fun ChatsTabContent(
                         Column {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
                                     text = "Messages",
-                                    fontSize = 27.sp,
+                                    fontSize = 23.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = funkyColors.ink,
-                                    letterSpacing = (-0.5).sp
+                                    letterSpacing = (-0.4).sp
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
+                                        .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(funkyColors.accentBrush())
+                                        .background(funkyColors.secondaryAccent)
                                 )
                             }
                             Text(
                                 text = "Encrypted · Direct & Groups",
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 color = funkyColors.mute,
                                 fontWeight = FontWeight.Medium
                             )
@@ -359,19 +359,29 @@ fun ChatsTabContent(
                         )
                     }
 
-                    val menuShape = if (isModernChats) RoundedCornerShape(16.dp) else CircleShape
+                    val menuShape = if (isModernChats) RoundedCornerShape(12.dp) else CircleShape
                     Box {
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(menuShape)
-                                .background(if (isModernChats) funkyColors.glassSurfaceColor() else funkyColors.surface)
-                                .border(1.dp, funkyColors.line, menuShape)
                                 .clickable { showOptionsMenu = true }
                                 .testTag("chats_options_menu_button"),
                             contentAlignment = Alignment.Center
                         ) {
-                            FunkyMoreIcon(color = funkyColors.ink, modifier = Modifier.size(18.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isModernChats) 38.dp else 46.dp)
+                                    .clip(menuShape)
+                                    .background(if (isModernChats) funkyColors.soft.copy(alpha = 0.72f) else funkyColors.surface)
+                                    .then(
+                                        if (isModernChats) Modifier
+                                        else Modifier.border(1.dp, funkyColors.line, menuShape)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                FunkyMoreIcon(color = funkyColors.ink, modifier = Modifier.size(18.dp))
+                            }
                         }
 
                         // Redesigned modern 3-dots menu with Soft Custom Icons
@@ -391,10 +401,10 @@ fun ChatsTabContent(
                                             modifier = Modifier
                                                 .size(30.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isDark) funkyColors.mango.copy(alpha = 0.16f) else Color(0xFFFEF3C7)),
+                                                .background(funkyColors.soft),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            GroupUsersIcon(size = 16.dp, color = if (isDark) funkyColors.mango else Color(0xFFD97706))
+                                            GroupUsersIcon(size = 16.dp, color = funkyColors.inkAccent)
                                         }
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
@@ -422,11 +432,11 @@ fun ChatsTabContent(
                                             modifier = Modifier
                                                 .size(30.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isDark) funkyColors.mango.copy(alpha = 0.14f) else Color(0xFFFFFBEB))
-                                                .border(1.dp, if (isDark) funkyColors.mango.copy(alpha = 0.35f) else Color(0xFFFEF08A), CircleShape),
+                                                .background(funkyColors.soft)
+                                                .border(1.dp, funkyColors.line, CircleShape),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            GroupRequestReviewIcon(size = 15.dp, color = if (isDark) funkyColors.mango else Color(0xFFB45309))
+                                            GroupRequestReviewIcon(size = 15.dp, color = funkyColors.inkAccent)
                                         }
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
@@ -469,22 +479,12 @@ fun ChatsTabContent(
                                             modifier = Modifier
                                                 .size(30.dp)
                                                 .clip(CircleShape)
-                                                .background(
-                                                    if (isMinimalistMode) {
-                                                        if (isDark) funkyColors.mango.copy(alpha = 0.16f) else Color(0xFFFEF3C7)
-                                                    } else {
-                                                        funkyColors.soft
-                                                    }
-                                                ),
+                                                .background(funkyColors.soft),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             GroupMinimalistModeIcon(
                                                 size = 16.dp,
-                                                color = if (isMinimalistMode) {
-                                                    if (isDark) funkyColors.mango else Color(0xFFD97706)
-                                                } else {
-                                                    funkyColors.mute
-                                                }
+                                                color = if (isMinimalistMode) funkyColors.inkAccent else funkyColors.mute
                                             )
                                         }
                                         Spacer(modifier = Modifier.width(10.dp))
@@ -826,16 +826,19 @@ fun ChatsTabContent(
 
             // Search Bar
             item {
-                Spacer(modifier = Modifier.height(if (isModernChats) 8.dp else 18.dp))
+                Spacer(modifier = Modifier.height(if (isModernChats) 6.dp else 18.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .height(50.dp)
-                        .clip(RoundedCornerShape(if (isModernChats) 22.dp else 50.dp))
+                        .padding(horizontal = 18.dp)
+                        .height(if (isModernChats) 44.dp else 50.dp)
+                        .clip(RoundedCornerShape(if (isModernChats) 16.dp else 50.dp))
                         .background(if (isModernChats) funkyColors.glassSurfaceColor() else funkyColors.surface)
-                        .border(BorderStroke(1.dp, funkyColors.line), RoundedCornerShape(if (isModernChats) 22.dp else 50.dp))
-                        .padding(horizontal = 18.dp),
+                        .border(
+                            BorderStroke(if (isModernChats) 0.8.dp else 1.dp, funkyColors.line),
+                            RoundedCornerShape(if (isModernChats) 16.dp else 50.dp)
+                        )
+                        .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     Row(
@@ -844,17 +847,17 @@ fun ChatsTabContent(
                     ) {
                         FunkySearchIcon(
                             color = funkyColors.mute,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(if (isModernChats) 16.dp else 20.dp)
                         )
 
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
 
                         Box(modifier = Modifier.weight(1f)) {
                             if (searchQuery.isEmpty()) {
                                 Text(
                                     text = "Search conversations...",
                                     color = funkyColors.mute,
-                                    fontSize = 15.sp
+                                    fontSize = if (isModernChats) 13.5.sp else 15.sp
                                 )
                             }
                             BasicTextField(
@@ -863,10 +866,10 @@ fun ChatsTabContent(
                                 singleLine = true,
                                 textStyle = TextStyle(
                                     color = funkyColors.ink,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Normal
+                                    fontSize = if (isModernChats) 13.5.sp else 15.sp,
+                                    fontWeight = FontWeight.Medium
                                 ),
-                                cursorBrush = SolidColor(funkyColors.mango),
+                                cursorBrush = SolidColor(funkyColors.inkAccent),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -876,11 +879,11 @@ fun ChatsTabContent(
 
             // Filter Chips Row ("All", "Unread", "Language", "Groups")
             item {
-                Spacer(modifier = Modifier.height(if (isModernChats) 12.dp else 18.dp))
+                Spacer(modifier = Modifier.height(if (isModernChats) 10.dp else 18.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf("All", "Unread", "Language", "Groups").forEach { chipText ->
@@ -896,18 +899,24 @@ fun ChatsTabContent(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(100.dp))
                                 .then(chipBgMod)
-                                .border(
-                                    1.dp,
-                                    if (isSelected) funkyColors.mango else funkyColors.line,
-                                    RoundedCornerShape(100.dp)
+                                .then(
+                                    if (isModernChats && isSelected) Modifier
+                                    else Modifier.border(
+                                        1.dp,
+                                        if (isSelected) funkyColors.mango else funkyColors.line,
+                                        RoundedCornerShape(100.dp)
+                                    )
                                 )
                                 .clickable { selectedFilter = chipText }
-                                .padding(horizontal = if (isModernChats) 16.dp else 20.dp, vertical = 9.dp),
+                                .padding(
+                                    horizontal = if (isModernChats) 13.dp else 20.dp,
+                                    vertical = if (isModernChats) 6.5.dp else 9.dp
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = chipText,
-                                fontSize = if (isModernChats) 13.sp else 14.sp,
+                                fontSize = if (isModernChats) 12.5.sp else 14.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) funkyColors.onMango else funkyColors.ink
                             )
@@ -919,31 +928,35 @@ fun ChatsTabContent(
             // PINNED OFFICIAL FUNKYTALK SUPPORT ENTRY (ALWAYS AT TOP)
             if (showSupportInSearch) {
                 item {
-                    Spacer(modifier = Modifier.height(if (isMinimalistMode) 8.dp else 16.dp))
+                    val compactChatRow = isMinimalistMode || isModernChats
+                    Spacer(modifier = Modifier.height(if (compactChatRow) 10.dp else 16.dp))
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = if (isMinimalistMode) 16.dp else 20.dp)
-                            .clip(RoundedCornerShape(if (isMinimalistMode) 16.dp else 22.dp))
+                            .padding(horizontal = if (compactChatRow) 16.dp else 20.dp)
+                            .clip(RoundedCornerShape(if (compactChatRow) 16.dp else 22.dp))
                             .clickable {
                                 SupportChatManager.markSupportConversationRead(context)
                                 onOpenSupportChat(null)
                             }
                             .testTag("pinned_support_chat_item"),
-                        shape = RoundedCornerShape(if (isMinimalistMode) 16.dp else 22.dp),
-                        color = funkyColors.surface,
-                        border = BorderStroke(1.2.dp, if (isDark) funkyColors.mango.copy(alpha = 0.5f) else Color(0xFFFDE68A)),
-                        shadowElevation = if (isMinimalistMode || isDark) 0.dp else 1.dp
+                        shape = RoundedCornerShape(if (compactChatRow) 16.dp else 22.dp),
+                        color = if (isModernChats) funkyColors.glassSurfaceColor() else funkyColors.surface,
+                        border = BorderStroke(
+                            if (isModernChats) 0.8.dp else 1.2.dp,
+                            if (isModernChats) funkyColors.line else if (isDark) funkyColors.mango.copy(alpha = 0.5f) else Color(0xFFFDE68A)
+                        ),
+                        shadowElevation = if (compactChatRow || isDark) 0.dp else 1.dp
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(if (isMinimalistMode) PaddingValues(horizontal = 12.dp, vertical = 10.dp) else PaddingValues(16.dp)),
+                                .padding(if (compactChatRow) PaddingValues(horizontal = 12.dp, vertical = 10.dp) else PaddingValues(16.dp)),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // Left Avatar: FunkyTalk Official Avatar
                             Box(
-                                modifier = Modifier.size(if (isMinimalistMode) 40.dp else 56.dp)
+                                modifier = Modifier.size(if (isMinimalistMode) 40.dp else if (isModernChats) 44.dp else 56.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -955,14 +968,14 @@ fun ChatsTabContent(
                                     Text(
                                         text = "FT",
                                         fontWeight = FontWeight.Black,
-                                        fontSize = if (isMinimalistMode) 15.sp else 20.sp,
+                                        fontSize = if (compactChatRow) 15.sp else 20.sp,
                                         color = funkyColors.onMango
                                     )
                                 }
 
                                 SoftCheckBadge(
                                     modifier = Modifier
-                                        .size(if (isMinimalistMode) 14.dp else 18.dp)
+                                        .size(if (compactChatRow) 14.dp else 18.dp)
                                         .align(Alignment.BottomEnd)
                                         .clip(CircleShape)
                                         .border(1.5.dp, funkyColors.surface, CircleShape),
@@ -971,7 +984,7 @@ fun ChatsTabContent(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.width(if (isMinimalistMode) 10.dp else 14.dp))
+                            Spacer(modifier = Modifier.width(if (compactChatRow) 10.dp else 14.dp))
 
                             // Center Details
                             Column(
@@ -986,20 +999,24 @@ fun ChatsTabContent(
                                         Text(
                                             text = "FunkyTalk",
                                             fontWeight = FontWeight.ExtraBold,
-                                            fontSize = if (isMinimalistMode) 14.5.sp else 16.sp,
+                                            fontSize = if (compactChatRow) 14.5.sp else 16.sp,
                                             color = funkyColors.ink
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .background(if (isDark) funkyColors.mango.copy(alpha = 0.16f) else Color(0xFFFFFBEB))
-                                                .border(1.dp, if (isDark) funkyColors.mango.copy(alpha = 0.45f) else Color(0xFFFDE68A), RoundedCornerShape(6.dp))
+                                                .background(if (isModernChats) funkyColors.soft else if (isDark) funkyColors.mango.copy(alpha = 0.16f) else Color(0xFFFFFBEB))
+                                                .border(
+                                                    0.8.dp,
+                                                    if (isModernChats) funkyColors.line else if (isDark) funkyColors.mango.copy(alpha = 0.45f) else Color(0xFFFDE68A),
+                                                    RoundedCornerShape(6.dp)
+                                                )
                                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                                         ) {
                                             Text(
                                                 text = "SUPPORT",
-                                                color = if (isDark) funkyColors.mango else Color(0xFFB45309),
+                                                color = funkyColors.inkAccent,
                                                 fontSize = 8.5.sp,
                                                 fontWeight = FontWeight.Black
                                             )
@@ -1014,7 +1031,7 @@ fun ChatsTabContent(
                                     )
                                 }
 
-                                if (!isMinimalistMode) {
+                                if (!compactChatRow) {
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         SoftHeadsetIcon(
@@ -1024,7 +1041,7 @@ fun ChatsTabContent(
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "Official Support Channel",
-                                            color = if (isDark) Color(0xFF34D399) else Color(0xFF047857),
+                                            color = funkyColors.ok,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -1043,7 +1060,7 @@ fun ChatsTabContent(
                                         text = supportPreview ?: "How can we help you today? Tap to chat.",
                                         color = if (supportUnreadCount > 0) funkyColors.ink else funkyColors.mute,
                                         fontWeight = if (supportUnreadCount > 0) FontWeight.Bold else FontWeight.Normal,
-                                        fontSize = if (isMinimalistMode) 12.sp else 13.sp,
+                                        fontSize = if (compactChatRow) 12.sp else 13.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
@@ -1053,7 +1070,7 @@ fun ChatsTabContent(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Box(
                                             modifier = Modifier
-                                                .size(if (isMinimalistMode) 18.dp else 20.dp)
+                                                .size(if (compactChatRow) 18.dp else 20.dp)
                                                 .clip(CircleShape)
                                                 .background(funkyColors.mango),
                                             contentAlignment = Alignment.Center
@@ -1133,17 +1150,17 @@ fun ChatsTabContent(
                                 OutlinedButton(
                                     onClick = { showCreateGroupSheet = true },
                                     shape = RoundedCornerShape(50.dp),
-                                    border = BorderStroke(1.5.dp, funkyColors.mango),
+                                    border = BorderStroke(1.2.dp, funkyColors.line),
                                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
                                 ) {
                                     GroupUsersIcon(
-                                        color = if (isDark) funkyColors.mango else Color(0xFF92400E),
+                                        color = funkyColors.inkAccent,
                                         size = 16.dp
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = "New Group",
-                                        color = if (isDark) funkyColors.mango else Color(0xFF92400E),
+                                        color = funkyColors.inkAccent,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp
                                     )
@@ -1174,14 +1191,15 @@ fun ChatsTabContent(
                         else -> com.example.ui.screens.LanguageData.getFlagCodeForLanguage(rawLangOrCode)
                     }
 
+                    val useCompactRow = isMinimalistMode || isModernChats
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
-                                horizontal = if (isMinimalistMode) 16.dp else 20.dp,
-                                vertical = if (isMinimalistMode) 2.5.dp else 5.dp
+                                horizontal = if (useCompactRow) 12.dp else 20.dp,
+                                vertical = if (useCompactRow) 2.dp else 5.dp
                             )
-                            .clip(RoundedCornerShape(if (isMinimalistMode) 16.dp else 22.dp))
+                            .clip(RoundedCornerShape(if (useCompactRow) 16.dp else 22.dp))
                             .combinedClickable(
                                 onClick = {
                                     if (isVaultUnlocked) {
@@ -1211,13 +1229,14 @@ fun ChatsTabContent(
                                     }
                                 }
                             ),
-                        shape = RoundedCornerShape(if (isMinimalistMode) 16.dp else 22.dp),
-                        color = if (isPinned) {
-                            if (isDark) funkyColors.soft else Color(0xFFFFFDF5)
-                        } else {
-                            funkyColors.surface
+                        shape = RoundedCornerShape(if (useCompactRow) 16.dp else 22.dp),
+                        color = when {
+                            isModernChats && isPinned -> funkyColors.glassSurfaceColor(0.65f)
+                            isModernChats -> Color.Transparent
+                            isPinned -> if (isDark) funkyColors.soft else Color(0xFFFFFDF5)
+                            else -> funkyColors.surface
                         },
-                        border = BorderStroke(
+                        border = if (isModernChats) null else BorderStroke(
                             1.dp,
                             if (isPinned) {
                                 if (isDark) funkyColors.mango.copy(alpha = 0.45f) else Color(0xFFFDE68A)
@@ -1227,208 +1246,224 @@ fun ChatsTabContent(
                         ),
                         shadowElevation = 0.dp
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(if (isMinimalistMode) PaddingValues(horizontal = 12.dp, vertical = 10.dp) else PaddingValues(16.dp)),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                val chatAvatarSize = if (isMinimalistMode) 40.dp else 56.dp
-                                PresenceAvatar(
-                                    avatarUrl = chat.avatar,
-                                    size = chatAvatarSize,
-                                    countryCode = if (isGroup) null else flagCode,
-                                    showFlagBadge = !isGroup,
-                                    userId = if (!isGroup) chat.id else null,
-                                    enableFrameAnimation = false
-                                )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        if (useCompactRow) PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                                        else PaddingValues(16.dp)
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    val chatAvatarSize = when {
+                                        isMinimalistMode -> 40.dp
+                                        isModernChats -> 46.dp
+                                        else -> 56.dp
+                                    }
+                                    PresenceAvatar(
+                                        avatarUrl = chat.avatar,
+                                        size = chatAvatarSize,
+                                        countryCode = if (isGroup) null else flagCode,
+                                        showFlagBadge = !isGroup,
+                                        userId = if (!isGroup) chat.id else null,
+                                        enableFrameAnimation = false
+                                    )
 
-                                if (isGroup) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(if (isMinimalistMode) 15.dp else 20.dp)
-                                            .align(Alignment.BottomEnd)
-                                            .clip(CircleShape)
-                                            .background(funkyColors.mango)
-                                            .border(1.2.dp, funkyColors.surface, CircleShape),
-                                        contentAlignment = Alignment.Center
+                                    if (isGroup) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(if (useCompactRow) 15.dp else 20.dp)
+                                                .align(Alignment.BottomEnd)
+                                                .clip(CircleShape)
+                                                .background(funkyColors.mango)
+                                                .border(1.2.dp, funkyColors.surface, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            GroupUsersIcon(
+                                                size = if (useCompactRow) 9.dp else 12.dp,
+                                                color = funkyColors.onMango
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(if (useCompactRow) 11.dp else 14.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        GroupUsersIcon(
-                                            size = if (isMinimalistMode) 9.dp else 12.dp,
-                                            color = funkyColors.onMango
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        ) {
+                                            com.example.store.DecoratedUserName(
+                                                userId = if (!isGroup) chat.id else null,
+                                                name = chat.name,
+                                                fontSize = if (useCompactRow) 14.5.sp else 16.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                defaultColor = funkyColors.ink,
+                                                animate = !chatListState.isScrollInProgress
+                                            )
+
+                                            if (isPinned) {
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                GroupPinIcon(
+                                                    size = if (useCompactRow) 12.dp else 14.dp,
+                                                    color = funkyColors.inkAccent
+                                                )
+                                            }
+
+                                            if (isMuted) {
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                GroupMuteIcon(
+                                                    size = if (useCompactRow) 12.dp else 14.dp,
+                                                    color = funkyColors.mute
+                                                )
+                                            }
+
+                                            Spacer(modifier = Modifier.width(6.dp))
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(
+                                                        if (isGroup) {
+                                                            if (isModernChats) funkyColors.soft else if (isDark) funkyColors.mango.copy(alpha = 0.16f) else Color(0xFFFEF3C7)
+                                                        } else {
+                                                            if (isModernChats) funkyColors.ok.copy(alpha = 0.14f) else if (isDark) funkyColors.ok.copy(alpha = 0.16f) else Color(0xFFDCFCE7)
+                                                        }
+                                                    )
+                                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    if (isGroup) {
+                                                        Text(
+                                                            text = "GROUP",
+                                                            fontSize = 8.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isModernChats) funkyColors.inkAccent else if (isDark) funkyColors.mango else Color(0xFF92400E)
+                                                        )
+                                                    } else {
+                                                        val e2eeColor = if (isModernChats) funkyColors.ok else if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+                                                        SoftTinyLockIcon(
+                                                            size = 9.dp,
+                                                            tint = e2eeColor
+                                                        )
+                                                        Spacer(modifier = Modifier.width(2.dp))
+                                                        Text(
+                                                            text = "E2EE",
+                                                            fontSize = 8.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = e2eeColor
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.width(8.dp))
+
+                                        Text(
+                                            text = chat.time,
+                                            fontSize = if (useCompactRow) 11.5.sp else 12.sp,
+                                            color = funkyColors.mute,
+                                            fontWeight = FontWeight.Normal
                                         )
+                                    }
+
+                                    if (!useCompactRow) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        val subtitleLabel = remember(chat.isNativeLanguage, matchedSupaProfile) {
+                                            val trimmed = chat.isNativeLanguage.trim()
+                                            if (trimmed.length == 2 && trimmed.all { it.isLetter() }) {
+                                                matchedSupaProfile?.nativeLanguage?.takeIf { it.isNotBlank() }
+                                                    ?: matchedSupaProfile?.country?.takeIf { it.isNotBlank() }
+                                                    ?: "Encrypted Chat"
+                                            } else trimmed
+                                        }
+                                        Text(
+                                            text = subtitleLabel,
+                                            color = funkyColors.mute,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                    } else {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = chat.lastMsg,
+                                            color = if (chat.unreadCount > 0) funkyColors.ink else funkyColors.mute,
+                                            fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                            fontSize = if (useCompactRow) 12.5.sp else 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+
+                                        if ((isGroup && hasUnreadMention) || chat.unreadCount > 0) {
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                if (isGroup && hasUnreadMention) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(if (useCompactRow) 17.dp else 20.dp)
+                                                            .clip(CircleShape)
+                                                            .background(funkyColors.soft)
+                                                            .border(1.dp, funkyColors.inkAccent, CircleShape),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = "@",
+                                                            color = funkyColors.inkAccent,
+                                                            fontSize = if (useCompactRow) 10.sp else 11.5.sp,
+                                                            fontWeight = FontWeight.ExtraBold
+                                                        )
+                                                    }
+                                                }
+                                                if (chat.unreadCount > 0) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(if (useCompactRow) 18.dp else 20.dp)
+                                                            .clip(CircleShape)
+                                                            .background(funkyColors.mango),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = "${chat.unreadCount}",
+                                                            color = funkyColors.onMango,
+                                                            fontSize = if (useCompactRow) 10.sp else 11.sp,
+                                                            fontWeight = FontWeight.Black
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-
-                            Spacer(modifier = Modifier.width(if (isMinimalistMode) 10.dp else 14.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    ) {
-                                        com.example.store.DecoratedUserName(
-                                            userId = if (!isGroup) chat.id else null,
-                                            name = chat.name,
-                                            fontSize = if (isMinimalistMode) 14.5.sp else 16.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            defaultColor = funkyColors.ink,
-                                            animate = !chatListState.isScrollInProgress
-                                        )
-
-                                        if (isPinned) {
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            GroupPinIcon(
-                                                size = if (isMinimalistMode) 12.dp else 14.dp,
-                                                color = funkyColors.mango
-                                            )
-                                        }
-
-                                        if (isMuted) {
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            GroupMuteIcon(
-                                                size = if (isMinimalistMode) 12.dp else 14.dp,
-                                                color = funkyColors.mute
-                                            )
-                                        }
-
-                                        Spacer(modifier = Modifier.width(6.dp))
-
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(
-                                                    if (isGroup) {
-                                                        if (isDark) funkyColors.mango.copy(alpha = 0.16f) else Color(0xFFFEF3C7)
-                                                    } else {
-                                                        if (isDark) funkyColors.ok.copy(alpha = 0.16f) else Color(0xFFDCFCE7)
-                                                    }
-                                                )
-                                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                if (isGroup) {
-                                                    Text(
-                                                        text = "GROUP",
-                                                        fontSize = 8.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (isDark) funkyColors.mango else Color(0xFF92400E)
-                                                    )
-                                                } else {
-                                                    val e2eeColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
-                                                    SoftTinyLockIcon(
-                                                        size = 9.dp,
-                                                        tint = e2eeColor
-                                                    )
-                                                    Spacer(modifier = Modifier.width(2.dp))
-                                                    Text(
-                                                        text = "E2EE",
-                                                        fontSize = 8.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = e2eeColor
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.width(8.dp))
-
-                                    Text(
-                                        text = chat.time,
-                                        fontSize = if (isMinimalistMode) 11.5.sp else 12.sp,
-                                        color = funkyColors.mute,
-                                        fontWeight = FontWeight.Normal
-                                    )
-                                }
-
-                                if (!isMinimalistMode) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    val subtitleLabel = remember(chat.isNativeLanguage, matchedSupaProfile) {
-                                        val trimmed = chat.isNativeLanguage.trim()
-                                        if (trimmed.length == 2 && trimmed.all { it.isLetter() }) {
-                                            matchedSupaProfile?.nativeLanguage?.takeIf { it.isNotBlank() }
-                                                ?: matchedSupaProfile?.country?.takeIf { it.isNotBlank() }
-                                                ?: "Encrypted Chat"
-                                        } else trimmed
-                                    }
-                                    Text(
-                                        text = subtitleLabel,
-                                        color = funkyColors.mute,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                } else {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = chat.lastMsg,
-                                        color = if (chat.unreadCount > 0) funkyColors.ink else funkyColors.mute,
-                                        fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
-                                        fontSize = if (isMinimalistMode) 12.sp else 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-
-                                    if ((isGroup && hasUnreadMention) || chat.unreadCount > 0) {
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            if (isGroup && hasUnreadMention) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(if (isMinimalistMode) 17.dp else 20.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (isDark) funkyColors.mango.copy(alpha = 0.2f) else Color(0xFFFEF3C7))
-                                                        .border(1.dp, funkyColors.mango, CircleShape),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = "@",
-                                                        color = if (isDark) funkyColors.mango else Color(0xFFB45309),
-                                                        fontSize = if (isMinimalistMode) 10.sp else 11.5.sp,
-                                                        fontWeight = FontWeight.ExtraBold
-                                                    )
-                                                }
-                                            }
-                                            if (chat.unreadCount > 0) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(if (isMinimalistMode) 17.dp else 20.dp)
-                                                        .clip(CircleShape)
-                                                        .background(funkyColors.mango),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = "${chat.unreadCount}",
-                                                        color = funkyColors.onMango,
-                                                        fontSize = if (isMinimalistMode) 10.sp else 11.sp,
-                                                        fontWeight = FontWeight.Black
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            if (isModernChats && !isPinned) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 67.dp, end = 10.dp),
+                                    thickness = 0.5.dp,
+                                    color = funkyColors.line.copy(alpha = 0.5f)
+                                )
                             }
                         }
                     }

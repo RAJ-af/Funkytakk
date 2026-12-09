@@ -67,34 +67,30 @@ fun LiveVoiceRoomCard(
 
     // MODERN MINIMALIST GRADIENT VOICE ROOM CARD
     if (uiExperiments.useModernHome) {
-        val cardBorder = if (funkyColors.isMinimalGradient) {
-            funkyColors.accentBorderBrush(0.35f)
-        } else {
-            Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
-        }
+        val cardBorder = Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
         val scrimTop = when {
-            isDark && funkyColors.isNeonLuxe -> Color(0xFF0D0303).copy(alpha = 0.60f)
+            isDark && funkyColors.isNeonLuxe -> Color(0xFF0A0A0E).copy(alpha = 0.52f)
             isDark -> Color(0xFF0A0F1C).copy(alpha = 0.56f)
-            else -> Color.White.copy(alpha = 0.72f)
+            else -> Color.White.copy(alpha = 0.74f)
         }
         val scrimBottom = when {
-            isDark && funkyColors.isNeonLuxe -> Color(0xFF140709).copy(alpha = 0.92f)
+            isDark && funkyColors.isNeonLuxe -> Color(0xFF0D0303).copy(alpha = 0.92f)
             isDark -> Color(0xFF070B14).copy(alpha = 0.90f)
-            else -> funkyColors.surface.copy(alpha = 0.94f)
+            else -> funkyColors.surface.copy(alpha = 0.96f)
         }
 
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 7.dp)
-                .height(198.dp)
-                .clip(RoundedCornerShape(28.dp))
+                .padding(horizontal = 16.dp, vertical = 5.dp)
+                .height(164.dp)
+                .clip(RoundedCornerShape(22.dp))
                 .clickable { onJoin() }
                 .testTag("voice_room_card_${room.id}"),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(22.dp),
             color = funkyColors.glassSurfaceColor(),
             border = BorderStroke(1.dp, cardBorder),
-            shadowElevation = if (isDark) 3.dp else 6.dp
+            shadowElevation = if (isDark) 2.dp else 3.dp
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 AnimatedRoomBanner(
@@ -113,26 +109,26 @@ fun LiveVoiceRoomCard(
                             )
                         )
                 )
-                // Top-left soft accent glow
+                // Ultra-subtle top-left ambient tint (luxury restraint, no heavy neon strip)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(110.dp)
+                        .height(84.dp)
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
                                     funkyColors.mango.copy(
                                         alpha = if (funkyColors.isNeonLuxe) {
-                                            if (isDark) 0.14f else 0.11f
+                                            if (isDark) 0.06f else 0.05f
                                         } else {
-                                            if (isDark) 0.22f else 0.14f
+                                            if (isDark) 0.12f else 0.08f
                                         }
                                     ),
                                     funkyColors.secondaryAccent.copy(
                                         alpha = if (funkyColors.isNeonLuxe) {
-                                            if (isDark) 0.08f else 0.06f
+                                            if (isDark) 0.04f else 0.03f
                                         } else {
-                                            if (isDark) 0.10f else 0.08f
+                                            if (isDark) 0.07f else 0.05f
                                         }
                                     ),
                                     Color.Transparent
@@ -144,7 +140,7 @@ fun LiveVoiceRoomCard(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp),
+                        .padding(14.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     // Top Row: Glass Language Pill + Pulsing LIVE Badge
@@ -159,19 +155,19 @@ fun LiveVoiceRoomCard(
                                 .clip(RoundedCornerShape(100.dp))
                                 .background(funkyColors.surface.copy(alpha = if (isDark) 0.72f else 0.92f))
                                 .border(0.8.dp, funkyColors.line, RoundedCornerShape(100.dp))
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
                         ) {
                             CircleFlag(
                                 countryCode = room.flagCode.ifBlank { room.language },
                                 allowProgramming = false,
                                 modifier = Modifier
-                                    .size(15.dp)
+                                    .size(14.dp)
                                     .clip(CircleShape)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = room.language,
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = funkyColors.ink
                             )
@@ -187,17 +183,17 @@ fun LiveVoiceRoomCard(
                                     .clip(RoundedCornerShape(100.dp))
                                     .background(
                                         when {
-                                            isLiveBadge && funkyColors.isNeonLuxe -> funkyColors.secondaryAccent.copy(alpha = 0.94f)
-                                            isLiveBadge -> room.badgeColor.copy(alpha = 0.92f)
+                                            isLiveBadge && funkyColors.isNeonLuxe -> funkyColors.secondaryAccent.copy(alpha = 0.92f)
+                                            isLiveBadge -> room.badgeColor.copy(alpha = 0.90f)
                                             else -> funkyColors.mango.copy(alpha = 0.92f)
                                         }
                                     )
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .padding(horizontal = 9.dp, vertical = 3.5.dp)
                             ) {
                                 if (isLiveBadge) {
                                     Box(
                                         modifier = Modifier
-                                            .size(6.dp)
+                                            .size(5.5.dp)
                                             .alpha(livePulseAlpha)
                                             .clip(CircleShape)
                                             .background(Color.White)
@@ -205,7 +201,7 @@ fun LiveVoiceRoomCard(
                                 }
                                 Text(
                                     text = room.badgeText,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Black,
                                     color = if (isLiveBadge) Color.White else funkyColors.onMango,
                                     letterSpacing = 0.4.sp
@@ -215,35 +211,35 @@ fun LiveVoiceRoomCard(
                     }
 
                     // Middle Row: Editorial Room Title, Subtitle, Minimal Topic Tag
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = room.title,
-                            fontSize = 19.5.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = funkyColors.ink,
-                            letterSpacing = (-0.3).sp,
+                            letterSpacing = (-0.2).sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = room.subtitle,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = funkyColors.mute,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         if (room.tag.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(1.dp))
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(funkyColors.soft.copy(alpha = 0.75f))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(funkyColors.soft.copy(alpha = 0.72f))
+                                    .padding(horizontal = 7.dp, vertical = 2.5.dp)
                             ) {
                                 Text(
                                     text = room.tag,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = funkyColors.ink,
                                     maxLines = 1,
@@ -253,7 +249,7 @@ fun LiveVoiceRoomCard(
                         }
                     }
 
-                    // Bottom Row: Overlapping Mini Avatars + Stats + Smooth Gradient Join Pill
+                    // Bottom Row: Overlapping Mini Avatars + Stats + Sleek Join Pill
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -261,7 +257,7 @@ fun LiveVoiceRoomCard(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             val avatarContext = LocalContext.current
-                            val avatarSizePx = with(LocalDensity.current) { 28.dp.roundToPx() }.coerceIn(48, 128)
+                            val avatarSizePx = with(LocalDensity.current) { 24.dp.roundToPx() }.coerceIn(48, 128)
                             room.avatars.take(3).forEachIndexed { idx, url ->
                                 val avatarUid = room.avatarUserIds.getOrNull(idx)
                                     ?: if (idx == 0) room.hostId.takeIf { it.isNotBlank() } else null
@@ -278,32 +274,32 @@ fun LiveVoiceRoomCard(
                                 }
                                 LevelAvatar(
                                     userId = avatarUid,
-                                    avatarSize = 28.dp,
-                                    modifier = Modifier.offset(x = (-(idx * 9)).dp)
+                                    avatarSize = 24.dp,
+                                    modifier = Modifier.offset(x = (-(idx * 8)).dp)
                                 ) {
                                     AsyncImage(
                                         model = req,
                                         contentDescription = "Participant avatar",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .size(28.dp)
-                                            .border(1.5.dp, funkyColors.surface, CircleShape)
+                                            .size(24.dp)
+                                            .border(1.2.dp, funkyColors.surface, CircleShape)
                                             .clip(CircleShape)
                                     )
                                 }
                             }
                             Box(
                                 modifier = Modifier
-                                    .offset(x = (-(room.avatars.take(3).size * 9)).dp)
-                                    .size(28.dp)
-                                    .border(1.5.dp, funkyColors.surface, CircleShape)
+                                    .offset(x = (-(room.avatars.take(3).size * 8)).dp)
+                                    .size(24.dp)
+                                    .border(1.2.dp, funkyColors.surface, CircleShape)
                                     .clip(CircleShape)
                                     .background(funkyColors.soft),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "+${room.speakingCount + room.listeningCount}",
-                                    fontSize = 9.sp,
+                                    fontSize = 8.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = funkyColors.ink
                                 )
@@ -312,23 +308,23 @@ fun LiveVoiceRoomCard(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(100.dp))
-                                    .background(funkyColors.surface.copy(alpha = if (isDark) 0.74f else 0.92f))
+                                    .background(funkyColors.surface.copy(alpha = if (isDark) 0.72f else 0.92f))
                                     .border(0.8.dp, funkyColors.line, RoundedCornerShape(100.dp))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         painter = painterResource(id = R.drawable.ic_mic),
                                         contentDescription = null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = funkyColors.mango
+                                        modifier = Modifier.size(11.dp),
+                                        tint = funkyColors.inkAccent
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
@@ -340,7 +336,7 @@ fun LiveVoiceRoomCard(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     SoftHeadsetIcon(
-                                        size = 12.dp,
+                                        size = 11.dp,
                                         color = funkyColors.mute
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
@@ -358,12 +354,12 @@ fun LiveVoiceRoomCard(
                                     .clip(RoundedCornerShape(100.dp))
                                     .background(funkyColors.accentBrush())
                                     .clickable { onJoin() }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    .padding(horizontal = 14.dp, vertical = 6.5.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "Join",
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = funkyColors.onMango,
                                     maxLines = 1

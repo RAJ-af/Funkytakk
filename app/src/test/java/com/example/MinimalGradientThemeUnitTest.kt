@@ -147,8 +147,10 @@ class MinimalGradientThemeUnitTest {
         )
         assertTrue(dark.isNeonLuxe)
         assertEquals(com.example.ui.theme.NeonLuxeObsidian, dark.bg)
+        assertEquals(Color(0xFF131317), dark.surface)
         assertEquals(com.example.ui.theme.NeonLuxeIceMist, dark.ink)
         assertEquals(com.example.ui.theme.NeonLuxeVoltLime, dark.mango)
+        assertEquals(com.example.ui.theme.NeonLuxeVoltLime, dark.inkAccent)
         assertEquals(com.example.ui.theme.NeonLuxeObsidian, dark.onMango)
         assertEquals(com.example.ui.theme.NeonLuxeCrimson, dark.secondaryAccent)
         assertEquals(2, dark.accentGradient.size)
@@ -164,6 +166,7 @@ class MinimalGradientThemeUnitTest {
         assertEquals(com.example.ui.theme.NeonLuxeIceMist, light.bg)
         assertEquals(com.example.ui.theme.NeonLuxeObsidian, light.ink)
         assertEquals(com.example.ui.theme.NeonLuxeObsidian, light.onMango)
+        assertEquals(Color(0xFF5D8200), light.inkAccent)
     }
 
     @Test

@@ -13,18 +13,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import com.example.R
 import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
 import com.example.ui.theme.minimalAmbientBackground
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -443,7 +446,7 @@ fun DiscoverTabContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = if (isModernDiscover) 14.dp else 10.dp),
+                    .padding(horizontal = 20.dp, vertical = if (isModernDiscover) 10.dp else 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -451,25 +454,25 @@ fun DiscoverTabContent(
                     Column {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = "Discover",
-                                fontSize = 27.sp,
+                                fontSize = 23.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = funkyColors.ink,
-                                letterSpacing = (-0.5).sp
+                                letterSpacing = (-0.4).sp
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(funkyColors.accentBrush())
+                                    .background(funkyColors.secondaryAccent)
                             )
                         }
                         Text(
-                            text = "Global speakers · Language partners",
-                            fontSize = 12.sp,
+                            text = "Global language speakers",
+                            fontSize = 11.5.sp,
                             color = funkyColors.mute,
                             fontWeight = FontWeight.Medium
                         )
@@ -501,40 +504,66 @@ fun DiscoverTabContent(
                 }
 
                 // Action Icons
-                val iconShape = if (isModernDiscover) RoundedCornerShape(16.dp) else CircleShape
-                val iconBg = if (isModernDiscover) funkyColors.glassSurfaceColor() else funkyColors.surface
+                val iconShape = if (isModernDiscover) RoundedCornerShape(12.dp) else CircleShape
+                val iconBg = if (isModernDiscover) funkyColors.soft.copy(alpha = 0.72f) else funkyColors.surface
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (isModernDiscover) 2.dp else 8.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(iconShape)
-                            .background(iconBg)
-                            .border(1.dp, funkyColors.line, iconShape)
                             .clickable { isSearchActive = !isSearchActive },
                         contentAlignment = Alignment.Center
                     ) {
-                        FunkySearchIcon(
-                            color = if (isSearchActive) funkyColors.mango else funkyColors.ink,
-                            modifier = Modifier.size(19.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(if (isModernDiscover) 38.dp else 46.dp)
+                                .clip(iconShape)
+                                .background(
+                                    if (isModernDiscover && isSearchActive) {
+                                        funkyColors.mango.copy(alpha = if (isDark) 0.16f else 0.22f)
+                                    } else {
+                                        iconBg
+                                    }
+                                )
+                                .then(
+                                    if (isModernDiscover) Modifier
+                                    else Modifier.border(1.dp, funkyColors.line, iconShape)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            FunkySearchIcon(
+                                color = if (isSearchActive) funkyColors.inkAccent else funkyColors.ink,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
 
                     Box(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(iconShape)
-                            .background(iconBg)
-                            .border(1.dp, funkyColors.line, iconShape)
                             .clickable { showFilterSettingsSheet = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        FunkySlidersIcon(
-                            color = funkyColors.ink,
-                            modifier = Modifier.size(19.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(if (isModernDiscover) 38.dp else 46.dp)
+                                .clip(iconShape)
+                                .background(iconBg)
+                                .then(
+                                    if (isModernDiscover) Modifier
+                                    else Modifier.border(1.dp, funkyColors.line, iconShape)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            FunkySlidersIcon(
+                                color = funkyColors.ink,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -548,36 +577,92 @@ fun DiscoverTabContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                        .padding(horizontal = 18.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = {
-                            Text("Search by name, country, interest, language...", fontSize = 13.sp, color = funkyColors.mute)
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(24.dp),
-                        trailingIcon = {
+                    if (isModernDiscover) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(funkyColors.glassSurfaceColor())
+                                .border(0.8.dp, funkyColors.line, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FunkySearchIcon(
+                                color = funkyColors.mute,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search by name, country, language...",
+                                        fontSize = 13.5.sp,
+                                        color = funkyColors.mute,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        color = funkyColors.ink,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    cursorBrush = SolidColor(funkyColors.inkAccent),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                             if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    SoftCloseIcon(color = funkyColors.mute, size = 16.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .clickable { searchQuery = "" },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    SoftCloseIcon(color = funkyColors.mute, size = 14.dp)
                                 }
                             }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = funkyColors.surface,
-                            unfocusedContainerColor = funkyColors.surface,
-                            focusedTextColor = funkyColors.ink,
-                            unfocusedTextColor = funkyColors.ink,
-                            focusedBorderColor = funkyColors.mango,
-                            unfocusedBorderColor = funkyColors.line
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                    )
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = {
+                                Text("Search by name, country, interest, language...", fontSize = 13.sp, color = funkyColors.mute)
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        SoftCloseIcon(color = funkyColors.mute, size = 16.dp)
+                                    }
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = funkyColors.surface,
+                                unfocusedContainerColor = funkyColors.surface,
+                                focusedTextColor = funkyColors.ink,
+                                unfocusedTextColor = funkyColors.ink,
+                                focusedBorderColor = funkyColors.mango,
+                                unfocusedBorderColor = funkyColors.line
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        )
+                    }
                 }
             }
 
@@ -586,7 +671,7 @@ fun DiscoverTabContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = 18.dp, vertical = if (isModernDiscover) 6.dp else 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -623,7 +708,7 @@ fun DiscoverTabContent(
                     leadingIcon = {
                         SoftStarIcon(
                             color = if (activeCategoryFilter == "Same Vibe") funkyColors.onMango else funkyColors.mute,
-                            size = 15.dp
+                            size = 14.dp
                         )
                     },
                     isSelected = activeCategoryFilter == "Same Vibe",
@@ -638,13 +723,13 @@ fun DiscoverTabContent(
                     leadingIcon = {
                         SoftGlobeIcon(
                             color = if (selectedLanguageFilter != "All") funkyColors.onMango else funkyColors.mute,
-                            size = 15.dp
+                            size = 14.dp
                         )
                     },
                     trailingIcon = {
                         SoftChevronDownIcon(
                             color = if (selectedLanguageFilter != "All") funkyColors.onMango else funkyColors.mute,
-                            size = 14.dp
+                            size = 13.dp
                         )
                     },
                     isSelected = selectedLanguageFilter != "All",
@@ -657,31 +742,40 @@ fun DiscoverTabContent(
                 Box(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(if (isOnline) funkyColors.soft else funkyColors.soft.copy(alpha = 0.5f))
-                        .border(1.dp, if (isOnline) funkyColors.mango.copy(alpha = 0.45f) else funkyColors.line, RoundedCornerShape(20.dp))
                         .clickable {
                             if (!isOnline) {
                                 Toast.makeText(context, com.example.util.ErrorMapper.MSG_OFFLINE, Toast.LENGTH_SHORT).show()
                             } else {
                                 onCreateRoom()
                             }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FunkyMicIcon(
-                            color = if (isOnline) funkyColors.mango else funkyColors.mute,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Start Lounge",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (!isOnline) funkyColors.mute else if (isDark) funkyColors.mango else Color(0xFFB45309)
-                        )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(if (isOnline) funkyColors.soft else funkyColors.soft.copy(alpha = 0.5f))
+                            .border(
+                                width = 1.dp,
+                                color = if (isOnline && !isModernDiscover) funkyColors.mango.copy(alpha = 0.45f) else funkyColors.line,
+                                shape = RoundedCornerShape(100.dp)
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FunkyMicIcon(
+                                color = if (isOnline) funkyColors.inkAccent else funkyColors.mute,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Start Lounge",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (!isOnline) funkyColors.mute else funkyColors.inkAccent
+                            )
+                        }
                     }
                 }
             }
@@ -691,8 +785,8 @@ fun DiscoverTabContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)
             ) {
                 if (isDatabaseLoading && partnersList.isEmpty()) {
                     item {
@@ -789,7 +883,7 @@ fun DiscoverTabContent(
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SoftWavingHandIcon(
-                        color = funkyColors.mango,
+                        color = funkyColors.inkAccent,
                         size = 22.dp
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -826,7 +920,7 @@ fun DiscoverTabContent(
                                 .background(if (isPromptSelected) funkyColors.soft else funkyColors.bg)
                                 .border(
                                     1.dp,
-                                    if (isPromptSelected) funkyColors.mango else funkyColors.line,
+                                    if (isPromptSelected) funkyColors.inkAccent else funkyColors.line,
                                     RoundedCornerShape(12.dp)
                                 )
                                 .clickable { waveCustomMessage = prompt }
@@ -835,7 +929,7 @@ fun DiscoverTabContent(
                             Text(
                                 text = prompt,
                                 fontSize = 12.sp,
-                                color = if (isPromptSelected) funkyColors.mango else funkyColors.ink,
+                                color = if (isPromptSelected) funkyColors.inkAccent else funkyColors.ink,
                                 fontWeight = if (isPromptSelected) FontWeight.Bold else FontWeight.Normal
                             )
                         }
@@ -987,7 +1081,7 @@ fun DiscoverTabContent(
                     Text(user.nativeLangFull.ifBlank { user.nativeLang }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = funkyColors.ink)
                     Text("  ⇄  ", fontSize = 12.sp, color = funkyColors.mute, fontWeight = FontWeight.Bold)
                     Text("Learning: ", fontSize = 12.sp, color = funkyColors.mute)
-                    Text(user.learningLangFull.ifBlank { user.learningLang }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = funkyColors.mango)
+                    Text(user.learningLangFull.ifBlank { user.learningLang }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = funkyColors.inkAccent)
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -1597,7 +1691,7 @@ fun DiscoverTabContent(
                         selectedInterestTag = null
                         showFilterSettingsSheet = false
                     }) {
-                        Text("Reset", color = funkyColors.mango, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Reset", color = funkyColors.inkAccent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
 
@@ -1678,22 +1772,28 @@ private fun DiscoverFilterChip(
         modifier = Modifier
             .clip(RoundedCornerShape(100.dp))
             .then(chipBgMod)
-            .border(
-                width = 1.dp,
-                color = if (isSelected) funkyColors.mango else funkyColors.line,
-                shape = RoundedCornerShape(100.dp)
+            .then(
+                if (isModern && isSelected) Modifier
+                else Modifier.border(
+                    width = 1.dp,
+                    color = if (isSelected) funkyColors.mango else funkyColors.line,
+                    shape = RoundedCornerShape(100.dp)
+                )
             )
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(
+                horizontal = if (isModern) 12.dp else 14.dp,
+                vertical = if (isModern) 6.5.dp else 8.dp
+            )
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             leadingIcon?.invoke()
             Text(
                 text = text,
-                fontSize = 13.sp,
+                fontSize = if (isModern) 12.5.sp else 13.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 color = if (isSelected) funkyColors.onMango else funkyColors.ink
             )

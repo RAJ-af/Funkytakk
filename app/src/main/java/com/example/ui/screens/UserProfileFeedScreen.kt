@@ -2263,14 +2263,16 @@ fun ProfileCardContainer(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val funkyColors = com.example.ui.theme.LocalFunkyColors.current
+    val isModern = com.example.ui.theme.LocalUiExperiments.current.useModernProfile || funkyColors.isMinimalGradient
+    val shape = RoundedCornerShape(if (isModern) 18.dp else 22.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(3.dp, RoundedCornerShape(22.dp))
-            .clip(RoundedCornerShape(22.dp))
-            .background(funkyColors.surface, RoundedCornerShape(22.dp))
-            .border(1.dp, funkyColors.line, RoundedCornerShape(22.dp))
-            .padding(16.dp)
+            .then(if (isModern) Modifier else Modifier.shadow(3.dp, shape))
+            .clip(shape)
+            .background(if (isModern) funkyColors.glassSurfaceColor() else funkyColors.surface, shape)
+            .border(1.dp, funkyColors.line, shape)
+            .padding(if (isModern) 14.dp else 16.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -2279,22 +2281,23 @@ fun ProfileCardContainer(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(4.dp)
-                        .height(15.dp)
+                        .width(if (isModern) 3.dp else 4.dp)
+                        .height(if (isModern) 14.dp else 15.dp)
                         .background(
-                            Brush.verticalGradient(listOf(Color(0xFFFFD54F), funkyColors.mango)),
+                            if (isModern) funkyColors.accentBrush()
+                            else Brush.verticalGradient(listOf(Color(0xFFFFD54F), funkyColors.mango)),
                             RoundedCornerShape(2.dp)
                         )
                 )
                 Text(
                     text = title,
-                    fontSize = 15.sp,
+                    fontSize = if (isModern) 14.5.sp else 15.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = funkyColors.ink
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(if (isModern) 10.dp else 12.dp))
 
             content()
         }

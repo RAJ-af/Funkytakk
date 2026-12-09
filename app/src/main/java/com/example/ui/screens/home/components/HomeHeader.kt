@@ -49,19 +49,22 @@ fun HomeHeader(
     val uiExperiments = LocalUiExperiments.current
     val isModern = uiExperiments.useModernHome
 
-    val pillBg = if (isModern) funkyColors.glassSurfaceColor() else funkyColors.surface
+    val pillBg = if (isModern) funkyColors.soft.copy(alpha = if (funkyColors.isDark) 0.72f else 0.90f) else funkyColors.surface
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = if (isModern) 14.dp else 12.dp),
+            .padding(
+                horizontal = if (isModern) 18.dp else 20.dp,
+                vertical = if (isModern) 10.dp else 12.dp
+            ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column {
+        Column(modifier = Modifier.weight(1f, fill = false)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
                     text = buildAnnotatedString {
@@ -69,7 +72,7 @@ fun HomeHeader(
                             style = SpanStyle(
                                 color = funkyColors.ink,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = if (isModern) 26.sp else 28.sp,
+                                fontSize = if (isModern) 23.sp else 28.sp,
                                 letterSpacing = if (isModern) (-0.6).sp else 0.sp
                             )
                         ) {
@@ -77,81 +80,103 @@ fun HomeHeader(
                         }
                         withStyle(
                             style = SpanStyle(
-                                color = funkyColors.mango,
+                                color = funkyColors.inkAccent,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = if (isModern) 26.sp else 28.sp,
+                                fontSize = if (isModern) 23.sp else 28.sp,
                                 letterSpacing = if (isModern) (-0.6).sp else 0.sp
                             )
                         ) {
                             append("Talk")
                         }
-                    }
+                    },
+                    maxLines = 1
                 )
                 if (isModern) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(6.dp)
                             .clip(CircleShape)
-                            .background(funkyColors.accentBrush())
+                            .background(funkyColors.secondaryAccent)
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    text = if (isModern) "Speak · Listen · Connect" else "Talk. Learn. Connect.",
-                    fontSize = if (isModern) 12.sp else 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = funkyColors.mute
-                )
-                if (!isModern) {
+            if (!isModern) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "Talk. Learn. Connect.",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = funkyColors.mute
+                    )
                     FunkyHeartIcon(
-                        color = funkyColors.mango,
+                        color = funkyColors.inkAccent,
                         modifier = Modifier.size(13.dp)
                     )
                 }
+            } else {
+                Text(
+                    text = "Live voice lounges",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = funkyColors.mute,
+                    maxLines = 1
+                )
             }
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (isModern) 2.dp else 8.dp)
         ) {
-            val iconShape = if (isModern) RoundedCornerShape(16.dp) else CircleShape
+            val iconShape = if (isModern) RoundedCornerShape(12.dp) else CircleShape
+            val visualSize = if (isModern) 38.dp else 48.dp
 
             if (chestsState.unopenedCount > 0) {
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(iconShape)
-                        .background(pillBg)
-                        .border(1.dp, funkyColors.mango.copy(alpha = 0.55f), iconShape)
                         .clickable { onOpenChests() }
                         .semantics { contentDescription = "Mystery chests" }
                         .testTag("home_mystery_chest_button"),
                     contentAlignment = Alignment.Center
                 ) {
-                    com.example.ui.components.SoftGiftBoxIcon(
-                        size = 20.dp,
-                        color = funkyColors.mango
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(visualSize)
+                            .clip(iconShape)
+                            .background(pillBg)
+                            .then(
+                                if (isModern) Modifier else Modifier.border(
+                                    1.dp,
+                                    funkyColors.inkAccent.copy(alpha = 0.55f),
+                                    iconShape
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        com.example.ui.components.SoftGiftBoxIcon(
+                            size = if (isModern) 18.dp else 20.dp,
+                            color = funkyColors.inkAccent
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(x = (-3).dp, y = 3.dp)
+                            .offset(x = if (isModern) (-4).dp else (-3).dp, y = if (isModern) 4.dp else 3.dp)
                             .clip(CircleShape)
-                            .background(funkyColors.mango)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                            .heightIn(min = 16.dp),
+                            .background(funkyColors.secondaryAccent)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .heightIn(min = 15.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (chestsState.unopenedCount > 99) "99+" else "${chestsState.unopenedCount}",
-                            color = funkyColors.onMango,
-                            fontSize = 9.sp,
+                            color = androidx.compose.ui.graphics.Color.White,
+                            fontSize = 8.5.sp,
                             fontWeight = FontWeight.Black
                         )
                     }
@@ -162,34 +187,40 @@ fun HomeHeader(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(iconShape)
-                    .background(pillBg)
-                    .border(1.dp, funkyColors.line, iconShape)
                     .clickable { onOpenNotifications() }
                     .testTag("home_notification_bell_button"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Notifications,
-                    contentDescription = "Notifications",
-                    tint = if (unreadNotifications > 0) funkyColors.ink else funkyColors.mute,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(visualSize)
+                        .clip(iconShape)
+                        .background(pillBg)
+                        .then(if (isModern) Modifier else Modifier.border(1.dp, funkyColors.line, iconShape)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Notifications,
+                        contentDescription = "Notifications",
+                        tint = if (unreadNotifications > 0) funkyColors.ink else funkyColors.mute,
+                        modifier = Modifier.size(if (isModern) 19.dp else 20.dp)
+                    )
+                }
                 if (unreadNotifications > 0) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(x = (-4).dp, y = 4.dp)
+                            .offset(x = if (isModern) (-5).dp else (-4).dp, y = if (isModern) 5.dp else 4.dp)
                             .clip(CircleShape)
-                            .background(funkyColors.accentBrush())
+                            .background(funkyColors.secondaryAccent)
                             .padding(horizontal = 4.dp, vertical = 1.dp)
-                            .heightIn(min = 16.dp),
+                            .heightIn(min = 15.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (unreadNotifications > 99) "99+" else "$unreadNotifications",
-                            color = funkyColors.onMango,
-                            fontSize = 9.sp,
+                            color = androidx.compose.ui.graphics.Color.White,
+                            fontSize = 8.5.sp,
                             fontWeight = FontWeight.Black
                         )
                     }
@@ -200,28 +231,34 @@ fun HomeHeader(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(iconShape)
-                    .background(pillBg)
-                    .border(1.dp, funkyColors.line, iconShape)
                     .clickable { onOpenEvents() }
                     .testTag("home_events_button"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Event,
-                    contentDescription = "Funky Events",
-                    tint = funkyColors.mango,
-                    modifier = Modifier.size(20.dp)
-                )
-                if (hasActiveEvents) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .align(Alignment.TopEnd)
-                            .offset(x = (-9).dp, y = 9.dp)
-                            .clip(CircleShape)
-                            .background(funkyColors.mango)
+                Box(
+                    modifier = Modifier
+                        .size(visualSize)
+                        .clip(iconShape)
+                        .background(pillBg)
+                        .then(if (isModern) Modifier else Modifier.border(1.dp, funkyColors.line, iconShape)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Event,
+                        contentDescription = "Funky Events",
+                        tint = if (isModern) funkyColors.ink else funkyColors.mango,
+                        modifier = Modifier.size(if (isModern) 19.dp else 20.dp)
                     )
+                    if (hasActiveEvents) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .align(Alignment.TopEnd)
+                                .offset(x = (-6).dp, y = 6.dp)
+                                .clip(CircleShape)
+                                .background(funkyColors.secondaryAccent)
+                        )
+                    }
                 }
             }
 
@@ -229,43 +266,55 @@ fun HomeHeader(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(iconShape)
-                    .background(if (isOnline) pillBg else funkyColors.soft)
-                    .border(1.dp, funkyColors.line, iconShape)
                     .clickable(enabled = isOnline) { onJoinWithCode() }
                     .semantics { contentDescription = "Join room with code" }
                     .testTag("home_join_code_button"),
                 contentAlignment = Alignment.Center
             ) {
-                FunkyLockIcon(
-                    color = if (isOnline) funkyColors.ink else funkyColors.mute,
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(visualSize)
+                        .clip(iconShape)
+                        .background(if (isOnline) pillBg else funkyColors.soft)
+                        .then(if (isModern) Modifier else Modifier.border(1.dp, funkyColors.line, iconShape)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    FunkyLockIcon(
+                        color = if (isOnline) funkyColors.ink else funkyColors.mute,
+                        modifier = Modifier.size(if (isModern) 17.dp else 18.dp)
+                    )
+                }
             }
 
             // Create Room gradient button
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(iconShape)
-                    .then(
-                        when {
-                            !isOnline -> Modifier
-                                .background(funkyColors.soft)
-                                .border(1.dp, funkyColors.line, iconShape)
-                            funkyColors.isMinimalGradient || isModern -> Modifier.background(funkyColors.accentBrush())
-                            else -> Modifier.background(funkyColors.mango)
-                        }
-                    )
                     .clickable(enabled = isOnline) { onCreateRoom() }
                     .testTag("home_create_room_button"),
                 contentAlignment = Alignment.Center
             ) {
-                FunkyHomeIcon(
-                    color = if (isOnline) funkyColors.onMango else funkyColors.mute,
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.0f
-                )
+                Box(
+                    modifier = Modifier
+                        .size(visualSize)
+                        .clip(iconShape)
+                        .then(
+                            when {
+                                !isOnline -> Modifier
+                                    .background(funkyColors.soft)
+                                    .border(1.dp, funkyColors.line, iconShape)
+                                funkyColors.isMinimalGradient || isModern -> Modifier.background(funkyColors.accentBrush())
+                                else -> Modifier.background(funkyColors.mango)
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    FunkyHomeIcon(
+                        color = if (isOnline) funkyColors.onMango else funkyColors.mute,
+                        modifier = Modifier.size(if (isModern) 18.dp else 20.dp),
+                        strokeWidth = 2.0f
+                    )
+                }
             }
         }
     }

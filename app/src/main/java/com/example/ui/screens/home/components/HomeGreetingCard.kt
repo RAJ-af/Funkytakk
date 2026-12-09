@@ -119,172 +119,151 @@ fun HomeGreetingCard(
 
     val effectiveAccent = if (funkyColors.isMinimalGradient) funkyColors.mango else config.accentColor
 
-    // MODERN MINIMALIST HERO GREETING + INTEGRATED QUICK STRIP
+    // MODERN MINIMALIST EDITORIAL GREETING + COMPACT UTILITY PILL STRIP
     if (uiExperiments.useModernHome) {
-        val heroBgBrush = Brush.linearGradient(
-            listOf(
-                funkyColors.glassSurfaceColor(),
-                if (funkyColors.isMinimalGradient) {
-                    funkyColors.soft.copy(alpha = if (isDark) 0.58f else 0.72f)
-                } else {
-                    funkyColors.soft.copy(alpha = 0.55f)
-                }
-            )
-        )
-        val heroBorderBrush = if (funkyColors.isMinimalGradient) {
-            funkyColors.accentBorderBrush(0.40f)
-        } else {
-            Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
-        }
-
-        Surface(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 4.dp),
-            shape = RoundedCornerShape(26.dp),
-            color = Color.Transparent,
-            border = BorderStroke(1.dp, heroBorderBrush),
-            shadowElevation = if (isDark) 2.dp else 4.dp
+                .padding(horizontal = 18.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
+            Row(
                 modifier = Modifier
-                    .background(heroBgBrush)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(funkyColors.soft.copy(alpha = if (isDark) 0.85f else 0.92f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(funkyColors.accentBrush()),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        TimeOfDaySymbol(
-                            timeOfDay = config.timeOfDay,
-                            color = funkyColors.onMango,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = finalGreeting,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = funkyColors.ink
-                            )
-                            Text(
-                                text = ", $displayGreetName",
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = funkyColors.mango,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                        }
-                        Text(
-                            text = config.subtitle,
-                            fontSize = 12.sp,
-                            color = funkyColors.mute,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    TimeOfDaySymbol(
+                        timeOfDay = config.timeOfDay,
+                        color = funkyColors.inkAccent,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
 
-                if (onOpenLeaderboard != null && onOpenSpinOffers != null) {
+                Column(modifier = Modifier.weight(1f)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Surface(
-                            onClick = onOpenLeaderboard,
-                            shape = RoundedCornerShape(16.dp),
-                            color = funkyColors.surface.copy(alpha = if (isDark) 0.78f else 0.92f),
-                            border = BorderStroke(1.dp, funkyColors.line),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("home_leaderboard_card")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_crown_filled),
-                                    contentDescription = "Live Leaderboard",
-                                    tint = funkyColors.mango,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Leaderboard",
-                                    color = funkyColors.ink,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(funkyColors.ok)
-                                )
-                            }
-                        }
+                        Text(
+                            text = finalGreeting,
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = funkyColors.ink,
+                            letterSpacing = (-0.2).sp
+                        )
+                        Text(
+                            text = ", $displayGreetName",
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = funkyColors.inkAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    Text(
+                        text = config.subtitle,
+                        fontSize = 11.5.sp,
+                        color = funkyColors.mute,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
-                        Surface(
-                            onClick = onOpenSpinOffers,
-                            shape = RoundedCornerShape(16.dp),
-                            color = funkyColors.surface.copy(alpha = if (isDark) 0.78f else 0.92f),
-                            border = BorderStroke(1.dp, funkyColors.line),
+            if (onOpenLeaderboard != null && onOpenSpinOffers != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = onOpenLeaderboard,
+                        shape = RoundedCornerShape(14.dp),
+                        color = funkyColors.glassSurfaceColor(),
+                        border = BorderStroke(1.dp, funkyColors.line),
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("home_leaderboard_card")
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("home_spin_offers_card")
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_crown_filled),
+                                contentDescription = "Live Leaderboard",
+                                tint = funkyColors.inkAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Leaderboard",
+                                color = funkyColors.ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_gift),
-                                    contentDescription = "Special Offers Spin",
-                                    tint = funkyColors.secondaryAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Spin Offers",
-                                    color = funkyColors.ink,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "NEW",
-                                    color = funkyColors.mango,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                            }
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(funkyColors.ok)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onOpenSpinOffers,
+                        shape = RoundedCornerShape(14.dp),
+                        color = funkyColors.glassSurfaceColor(),
+                        border = BorderStroke(1.dp, funkyColors.line),
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("home_spin_offers_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_gift),
+                                contentDescription = "Special Offers Spin",
+                                tint = funkyColors.secondaryAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Spin Offers",
+                                color = funkyColors.ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "NEW",
+                                color = funkyColors.secondaryAccent,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Black
+                            )
                         }
                     }
                 }

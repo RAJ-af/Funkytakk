@@ -119,57 +119,84 @@ fun PeopleCard(
 ) {
     val funkyColors = LocalFunkyColors.current
     val isDarkAppTheme = LocalAppDarkTheme.current
+    val uiExperiments = com.example.ui.theme.LocalUiExperiments.current
+    val isMinimalStyleCard = design == null && (funkyColors.isMinimalGradient || uiExperiments.useModernDiscoverAndChats)
     val haptics = LocalHapticFeedback.current
     val reduceAnimations = rememberCardReduceAnimations()
 
-    val effectiveDesign = remember(design, isDarkAppTheme) {
-        design ?: CardDesign(
-            theme = CardTheme(
-                bg = if (isDarkAppTheme) "#231D15" else "#FFFBF0",
-                bg2 = if (isDarkAppTheme) "#3A2D12" else "#FFE8A3",
-                bgStyle = CardBgStyle.SOLID,
-                accent = "#FFB627",
-                border = CardBorderStyle.BOLD,
-                radius = 28
+    val effectiveDesign = remember(design, isDarkAppTheme, isMinimalStyleCard) {
+        design ?: if (isMinimalStyleCard) {
+            CardDesign(
+                theme = CardTheme(
+                    bg = "#131317",
+                    bg2 = "#1C1D23",
+                    bgStyle = CardBgStyle.SOLID,
+                    accent = "#BBEF1F",
+                    border = CardBorderStyle.THIN,
+                    radius = 20
+                )
             )
-        )
+        } else {
+            CardDesign(
+                theme = CardTheme(
+                    bg = if (isDarkAppTheme) "#231D15" else "#FFFBF0",
+                    bg2 = if (isDarkAppTheme) "#3A2D12" else "#FFE8A3",
+                    bgStyle = CardBgStyle.SOLID,
+                    accent = "#FFB627",
+                    border = CardBorderStyle.BOLD,
+                    radius = 28
+                )
+            )
+        }
     }
 
     val theme = effectiveDesign.theme
     val show = effectiveDesign.show
 
-    val bgColor = remember(theme.bg, isDarkAppTheme) {
-        parseCardColorOrDefault(theme.bg, if (isDarkAppTheme) Color(0xFF231D15) else Color(0xFFFFFBF0))
+    val bgColor = if (isMinimalStyleCard) {
+        funkyColors.glassSurfaceColor()
+    } else {
+        remember(theme.bg, isDarkAppTheme) {
+            parseCardColorOrDefault(theme.bg, if (isDarkAppTheme) Color(0xFF231D15) else Color(0xFFFFFBF0))
+        }
     }
     val bg2Color = remember(theme.bg2) {
         parseCardColorOrDefault(theme.bg2, Color(0xFFFFE8A3))
     }
-    val accentColor = remember(theme.accent) {
-        parseCardColorOrDefault(theme.accent, Color(0xFFFFB627))
-    }
-
-    val cardIsDark = remember(bgColor, bg2Color, theme.bgStyle) {
-        if (theme.bgStyle == CardBgStyle.GRADIENT) {
-            (bgColor.isCardDarkBackground() && bg2Color.isCardDarkBackground()) ||
-                ((bgColor.red + bg2Color.red) * 0.5f * 0.299f +
-                    (bgColor.green + bg2Color.green) * 0.5f * 0.587f +
-                    (bgColor.blue + bg2Color.blue) * 0.5f * 0.114f) < 0.42f
-        } else {
-            bgColor.isCardDarkBackground()
+    val accentColor = if (isMinimalStyleCard) {
+        funkyColors.mango
+    } else {
+        remember(theme.accent) {
+            parseCardColorOrDefault(theme.accent, Color(0xFFFFB627))
         }
     }
 
-    val primaryText = if (cardIsDark) Color(0xFFFFFBF2) else Color(0xFF1C1917)
-    val secondaryText = if (cardIsDark) Color(0xFFD6CEC2) else Color(0xFF57534E)
-    val inkBorderColor = if (cardIsDark) Color(0xFFF5EFE6).copy(alpha = 0.85f) else Color(0xFF1C1917)
+    val cardIsDark = if (isMinimalStyleCard) {
+        isDarkAppTheme
+    } else {
+        remember(bgColor, bg2Color, theme.bgStyle) {
+            if (theme.bgStyle == CardBgStyle.GRADIENT) {
+                (bgColor.isCardDarkBackground() && bg2Color.isCardDarkBackground()) ||
+                    ((bgColor.red + bg2Color.red) * 0.5f * 0.299f +
+                        (bgColor.green + bg2Color.green) * 0.5f * 0.587f +
+                        (bgColor.blue + bg2Color.blue) * 0.5f * 0.114f) < 0.42f
+            } else {
+                bgColor.isCardDarkBackground()
+            }
+        }
+    }
+
+    val primaryText = if (isMinimalStyleCard) funkyColors.ink else if (cardIsDark) Color(0xFFFFFBF2) else Color(0xFF1C1917)
+    val secondaryText = if (isMinimalStyleCard) funkyColors.mute else if (cardIsDark) Color(0xFFD6CEC2) else Color(0xFF57534E)
+    val inkBorderColor = if (isMinimalStyleCard) funkyColors.line else if (cardIsDark) Color(0xFFF5EFE6).copy(alpha = 0.85f) else Color(0xFF1C1917)
     val hardShadowColor = if (isDarkAppTheme) Color(0xFF0A0806) else Color(0xFF1C1917)
-    val chipSurface = if (cardIsDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.78f)
-    val onAccentText = if (accentColor.isCardDarkBackground()) Color.White else Color(0xFF1C1917)
+    val chipSurface = if (isMinimalStyleCard) funkyColors.soft else if (cardIsDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.78f)
+    val onAccentText = if (isMinimalStyleCard) funkyColors.onMango else if (accentColor.isCardDarkBackground()) Color.White else Color(0xFF1C1917)
     val patternInk = if (cardIsDark) Color.White else Color(0xFF1C1917)
 
-    val cornerRadiusDp = theme.radius.coerceIn(0, 32).dp
+    val cornerRadiusDp = if (isMinimalStyleCard) (if (compactMini) 14.dp else 20.dp) else theme.radius.coerceIn(0, 32).dp
     val cardShape = RoundedCornerShape(cornerRadiusDp)
-    val shadowOffset = if (compactMini) 2.dp else 4.dp
+    val shadowOffset = if (isMinimalStyleCard) 0.dp else if (compactMini) 2.dp else 4.dp
 
     // Design load fade-in & single wiggle (disabled in workshop & when reduceAnimations is true)
     val cardAlpha = remember(profile.userId) { Animatable(if (design != null && !isWorkshopInteractive && !reduceAnimations) 0.85f else 1f) }
@@ -207,7 +234,7 @@ fun PeopleCard(
 
     val cardScale = if (compactMini) 0.78f else 1f
 
-    // Outer box reserves space for hard neo-brutalist offset shadow
+    // Outer box reserves space for hard neo-brutalist offset shadow when Classic/Custom card
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -217,14 +244,16 @@ fun PeopleCard(
                 rotationZ = cardWiggleDeg.value
             }
     ) {
-        // Hard offset ink shadow layer (neo-brutalist signature)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .offset(x = shadowOffset, y = shadowOffset)
-                .clip(cardShape)
-                .background(hardShadowColor)
-        )
+        // Hard offset ink shadow layer (Classic / Custom cards only)
+        if (!isMinimalStyleCard) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .offset(x = shadowOffset, y = shadowOffset)
+                    .clip(cardShape)
+                    .background(hardShadowColor)
+            )
+        }
 
         // Main Card Surface (height determined purely by foreground content)
         Box(
@@ -315,7 +344,7 @@ fun PeopleCard(
                         CardBorderStyle.NONE -> Unit
                         CardBorderStyle.THIN -> {
                             drawRoundRect(
-                                color = inkBorderColor.copy(alpha = 0.7f),
+                                color = if (isMinimalStyleCard) inkBorderColor else inkBorderColor.copy(alpha = 0.7f),
                                 cornerRadius = CornerRadius(cr, cr),
                                 style = Stroke(width = 1.dp.toPx())
                             )
@@ -454,19 +483,19 @@ fun PeopleCard(
                         runCatching { CosmeticsConfigParser.parseAvatarFrame(it) }.getOrNull()
                     }
                 }
-                val avatarSize = if (compactMini) 52.dp else 72.dp
-                val flagSize = if (compactMini) 17.dp else 22.dp
+                val avatarSize = if (compactMini) 52.dp else if (isMinimalStyleCard) 64.dp else 72.dp
+                val flagSize = if (compactMini) 17.dp else 20.dp
 
                 Box(
                     modifier = Modifier
                         .size(avatarSize + 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    // 2-degree tilted avatar frame
+                    // 2-degree tilted avatar frame (Classic) or clean upright frame (Minimalist)
                     Box(
                         modifier = Modifier
                             .size(avatarSize)
-                            .graphicsLayer { rotationZ = -2f },
+                            .graphicsLayer { rotationZ = if (isMinimalStyleCard) 0f else -2f },
                         contentAlignment = Alignment.Center
                     ) {
                         if (equippedFrame != null && !compactMini) {
@@ -479,14 +508,16 @@ fun PeopleCard(
                             )
                         } else {
                             val avatarModel = resolveAvatarModel(profile.avatarUrl)
-                            val avatarShape = RoundedCornerShape(if (compactMini) 14.dp else 20.dp)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .offset(x = 2.dp, y = 2.dp)
-                                    .clip(avatarShape)
-                                    .background(hardShadowColor)
-                            )
+                            val avatarShape = RoundedCornerShape(if (compactMini) 14.dp else 18.dp)
+                            if (!isMinimalStyleCard) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .offset(x = 2.dp, y = 2.dp)
+                                        .clip(avatarShape)
+                                        .background(hardShadowColor)
+                                )
+                            }
                             AsyncImage(
                                 model = ImageRequest.Builder(LocalContext.current)
                                     .data(avatarModel)
@@ -500,14 +531,18 @@ fun PeopleCard(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clip(avatarShape)
-                                    .border(2.dp, inkBorderColor, avatarShape)
+                                    .border(
+                                        if (isMinimalStyleCard) 1.dp else 2.dp,
+                                        inkBorderColor,
+                                        avatarShape
+                                    )
                             )
                         }
                     }
 
                     // Requirement B: Small green dot ONLY when isOnline && show.onlineDot; Offline = nothing
                     if (profile.isOnline && show.onlineDot) {
-                        val dotSize = if (compactMini) 10.dp else 13.dp
+                        val dotSize = if (compactMini) 10.dp else 12.dp
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -515,8 +550,8 @@ fun PeopleCard(
                                 .zIndex(6f)
                                 .size(dotSize)
                                 .clip(CircleShape)
-                                .background(Color(0xFF22C55E))
-                                .border(2.dp, bgColor, CircleShape)
+                                .background(if (isMinimalStyleCard) funkyColors.ok else Color(0xFF22C55E))
+                                .border(2.dp, if (isMinimalStyleCard) funkyColors.surface else bgColor, CircleShape)
                                 .semantics { contentDescription = "Online" }
                         )
                     }
@@ -531,8 +566,12 @@ fun PeopleCard(
                                 .zIndex(6f)
                                 .size(flagSize)
                                 .clip(CircleShape)
-                                .background(bgColor)
-                                .border(1.8.dp, inkBorderColor, CircleShape),
+                                .background(if (isMinimalStyleCard) funkyColors.surface else bgColor)
+                                .border(
+                                    if (isMinimalStyleCard) 1.2.dp else 1.8.dp,
+                                    if (isMinimalStyleCard) funkyColors.surface else inkBorderColor,
+                                    CircleShape
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             CircleFlag(
@@ -573,14 +612,17 @@ fun PeopleCard(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(chipSurface)
-                                    .border(1.dp, inkBorderColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .then(
+                                        if (isMinimalStyleCard) Modifier
+                                        else Modifier.border(1.dp, inkBorderColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    )
                                     .padding(horizontal = 6.dp, vertical = 1.dp)
                             ) {
                                 Text(
                                     text = "${profile.age}",
                                     fontSize = (11f * cardScale).sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = primaryText
+                                    fontWeight = if (isMinimalStyleCard) FontWeight.Bold else FontWeight.ExtraBold,
+                                    color = if (isMinimalStyleCard) secondaryText else primaryText
                                 )
                             }
                         }
@@ -593,8 +635,14 @@ fun PeopleCard(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(accentColor.copy(alpha = 0.25f))
-                                    .border(1.dp, inkBorderColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (isMinimalStyleCard) chipSurface
+                                        else accentColor.copy(alpha = 0.25f)
+                                    )
+                                    .then(
+                                        if (isMinimalStyleCard) Modifier
+                                        else Modifier.border(1.dp, inkBorderColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    )
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
                                 Text(
@@ -646,13 +694,17 @@ fun PeopleCard(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(chipSurface)
-                                        .border(1.2.dp, inkBorderColor.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                        .border(
+                                            if (isMinimalStyleCard) 0.8.dp else 1.2.dp,
+                                            if (isMinimalStyleCard) inkBorderColor else inkBorderColor.copy(alpha = 0.55f),
+                                            RoundedCornerShape(8.dp)
+                                        )
                                         .padding(horizontal = if (compactMini) 5.dp else 7.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = profile.nativeLang.uppercase(),
                                         fontSize = (10.5f * cardScale).sp,
-                                        fontWeight = FontWeight.Black,
+                                        fontWeight = if (isMinimalStyleCard) FontWeight.Bold else FontWeight.Black,
                                         color = primaryText,
                                         maxLines = 1
                                     )
@@ -661,22 +713,32 @@ fun PeopleCard(
                             Text(
                                 text = "→",
                                 fontSize = (12f * cardScale).sp,
-                                fontWeight = FontWeight.Black,
-                                color = primaryText
+                                fontWeight = FontWeight.Bold,
+                                color = if (isMinimalStyleCard) secondaryText else primaryText
                             )
                             if (profile.learningLang.isNotBlank()) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(accentColor.copy(alpha = if (cardIsDark) 0.35f else 0.32f))
-                                        .border(1.2.dp, inkBorderColor.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (isMinimalStyleCard) {
+                                                accentColor.copy(alpha = if (cardIsDark) 0.14f else 0.16f)
+                                            } else {
+                                                accentColor.copy(alpha = if (cardIsDark) 0.35f else 0.32f)
+                                            }
+                                        )
+                                        .border(
+                                            if (isMinimalStyleCard) 0.8.dp else 1.2.dp,
+                                            if (isMinimalStyleCard) funkyColors.inkAccent.copy(alpha = 0.35f) else inkBorderColor.copy(alpha = 0.65f),
+                                            RoundedCornerShape(8.dp)
+                                        )
                                         .padding(horizontal = if (compactMini) 5.dp else 7.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = profile.learningLang.uppercase(),
                                         fontSize = (10.5f * cardScale).sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = primaryText,
+                                        fontWeight = if (isMinimalStyleCard) FontWeight.Bold else FontWeight.Black,
+                                        color = if (isMinimalStyleCard) funkyColors.inkAccent else primaryText,
                                         maxLines = 1
                                     )
                                 }
@@ -706,16 +768,19 @@ fun PeopleCard(
                             shownHobbies.forEach { tag ->
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(chipSurface)
-                                        .border(1.dp, inkBorderColor.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                                        .then(
+                                            if (isMinimalStyleCard) Modifier
+                                            else Modifier.border(1.dp, inkBorderColor.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                                        )
                                         .padding(horizontal = 7.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = tag,
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = primaryText,
+                                        fontWeight = if (isMinimalStyleCard) FontWeight.Medium else FontWeight.Bold,
+                                        color = if (isMinimalStyleCard) secondaryText else primaryText,
                                         maxLines = 1
                                     )
                                 }
@@ -726,11 +791,11 @@ fun PeopleCard(
 
                 Spacer(modifier = Modifier.width(if (compactMini) 6.dp else 10.dp))
 
-                // Chunky Pill Hi Button with Hard Shadow Press-In
+                // Hi Button (Sleek gradient capsule in Minimalist UI; chunky neo-brutalist pill in Classic/Custom)
                 val waveInteraction = remember { MutableInteractionSource() }
                 val isPressed by waveInteraction.collectIsPressedAsState()
                 val pressShift by animateDpAsState(
-                    targetValue = if (isPressed) 2.dp else 0.dp,
+                    targetValue = if (!isMinimalStyleCard && isPressed) 2.dp else 0.dp,
                     animationSpec = tween(70),
                     label = "hiBtnPress"
                 )
@@ -738,41 +803,23 @@ fun PeopleCard(
                     .take(CardDesignDefaults.MAX_HI_LABEL_LEN)
                     .ifBlank { "Hi" }
                 val btnBg = when {
+                    profile.isWaved && isMinimalStyleCard -> funkyColors.ok.copy(alpha = if (cardIsDark) 0.18f else 0.14f)
                     profile.isWaved -> if (cardIsDark) Color(0xFF14532D) else Color(0xFFDCFCE7)
                     else -> accentColor
                 }
                 val btnFg = when {
+                    profile.isWaved && isMinimalStyleCard -> funkyColors.ok
                     profile.isWaved -> if (cardIsDark) Color(0xFF86EFAC) else Color(0xFF166534)
                     else -> onAccentText
                 }
 
-                Box(
-                    modifier = Modifier
-                        .padding(end = if (compactMini) 2.dp else 3.dp, bottom = if (compactMini) 2.dp else 3.dp)
-                        .defaultMinSize(
-                            minWidth = if (compactMini) 44.dp else 56.dp,
-                            minHeight = if (compactMini) 32.dp else 48.dp
-                        )
-                ) {
-                    // Hard button shadow
+                if (isMinimalStyleCard) {
                     Box(
                         modifier = Modifier
-                            .matchParentSize()
-                            .offset(x = if (compactMini) 2.dp else 3.dp, y = if (compactMini) 2.dp else 3.dp)
-                            .clip(RoundedCornerShape(100.dp))
-                            .background(inkBorderColor)
-                    )
-                    // Foreground pill button
-                    Box(
-                        modifier = Modifier
-                            .offset(x = pressShift, y = pressShift)
                             .defaultMinSize(
-                                minWidth = if (compactMini) 44.dp else 56.dp,
+                                minWidth = if (compactMini) 44.dp else 52.dp,
                                 minHeight = if (compactMini) 32.dp else 48.dp
                             )
-                            .clip(RoundedCornerShape(100.dp))
-                            .background(btnBg)
-                            .border(if (compactMini) 1.5.dp else 2.dp, inkBorderColor, RoundedCornerShape(100.dp))
                             .then(
                                 if (!isWorkshopInteractive && onWaveClick != null) {
                                     Modifier
@@ -787,47 +834,142 @@ fun PeopleCard(
                                 } else {
                                     Modifier
                                 }
-                            )
-                            .padding(
-                                horizontal = if (compactMini) 9.dp else 13.dp,
-                                vertical = if (compactMini) 6.dp else 10.dp
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                        Box(
+                            modifier = Modifier
+                                .height(if (compactMini) 30.dp else 36.dp)
+                                .clip(RoundedCornerShape(100.dp))
+                                .then(
+                                    if (profile.isWaved) Modifier.background(btnBg)
+                                    else Modifier.background(funkyColors.accentBrush())
+                                )
+                                .padding(horizontal = if (compactMini) 10.dp else 13.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            if (profile.isWaved) {
-                                SoftCheckmarkBadge(
-                                    size = if (compactMini) 12.dp else 15.dp,
-                                    badgeColor = Color(0xFF15803D),
-                                    checkColor = Color.White
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Sent",
-                                    fontSize = (12f * cardScale).sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = btnFg,
-                                    maxLines = 1
-                                )
-                            } else {
-                                if (hiText.equals("Hi", ignoreCase = true) || hiText.equals("Hello", ignoreCase = true)) {
-                                    SoftWavingHandIcon(
-                                        color = btnFg,
-                                        size = if (compactMini) 12.dp else 15.dp
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                if (profile.isWaved) {
+                                    SoftCheckmarkBadge(
+                                        size = if (compactMini) 12.dp else 14.dp,
+                                        badgeColor = funkyColors.ok,
+                                        checkColor = Color.White
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Sent",
+                                        fontSize = (11.5f * cardScale).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = btnFg,
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    if (hiText.equals("Hi", ignoreCase = true) || hiText.equals("Hello", ignoreCase = true)) {
+                                        SoftWavingHandIcon(
+                                            color = btnFg,
+                                            size = if (compactMini) 12.dp else 14.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                    }
+                                    Text(
+                                        text = hiText,
+                                        fontSize = (12f * cardScale).sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = btnFg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Text(
-                                    text = hiText,
-                                    fontSize = (12.5f * cardScale).sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = btnFg,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            }
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .padding(end = if (compactMini) 2.dp else 3.dp, bottom = if (compactMini) 2.dp else 3.dp)
+                            .defaultMinSize(
+                                minWidth = if (compactMini) 44.dp else 56.dp,
+                                minHeight = if (compactMini) 32.dp else 48.dp
+                            )
+                    ) {
+                        // Hard button shadow
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .offset(x = if (compactMini) 2.dp else 3.dp, y = if (compactMini) 2.dp else 3.dp)
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(inkBorderColor)
+                        )
+                        // Foreground pill button
+                        Box(
+                            modifier = Modifier
+                                .offset(x = pressShift, y = pressShift)
+                                .defaultMinSize(
+                                    minWidth = if (compactMini) 44.dp else 56.dp,
+                                    minHeight = if (compactMini) 32.dp else 48.dp
                                 )
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(btnBg)
+                                .border(if (compactMini) 1.5.dp else 2.dp, inkBorderColor, RoundedCornerShape(100.dp))
+                                .then(
+                                    if (!isWorkshopInteractive && onWaveClick != null) {
+                                        Modifier
+                                            .testTag("people_card_hi_${profile.userId}")
+                                            .clickable(
+                                                interactionSource = waveInteraction,
+                                                indication = null
+                                            ) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onWaveClick()
+                                            }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .padding(
+                                    horizontal = if (compactMini) 9.dp else 13.dp,
+                                    vertical = if (compactMini) 6.dp else 10.dp
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                if (profile.isWaved) {
+                                    SoftCheckmarkBadge(
+                                        size = if (compactMini) 12.dp else 15.dp,
+                                        badgeColor = Color(0xFF15803D),
+                                        checkColor = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Sent",
+                                        fontSize = (12f * cardScale).sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = btnFg,
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    if (hiText.equals("Hi", ignoreCase = true) || hiText.equals("Hello", ignoreCase = true)) {
+                                        SoftWavingHandIcon(
+                                            color = btnFg,
+                                            size = if (compactMini) 12.dp else 15.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                    }
+                                    Text(
+                                        text = hiText,
+                                        fontSize = (12.5f * cardScale).sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = btnFg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }

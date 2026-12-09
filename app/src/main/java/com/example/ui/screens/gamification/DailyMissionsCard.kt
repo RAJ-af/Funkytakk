@@ -1,13 +1,19 @@
 package com.example.ui.screens.gamification
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +39,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -57,6 +67,7 @@ import com.example.repository.MissionsAndPassParser
 import com.example.ui.components.FunkyChevronRightIcon
 import com.example.ui.components.ShimmerBox
 import com.example.ui.theme.LocalFunkyColors
+import com.example.ui.theme.LocalUiExperiments
 
 @Composable
 fun DailyMissionsCard(
@@ -69,15 +80,21 @@ fun DailyMissionsCard(
     modifier: Modifier = Modifier
 ) {
     val funkyColors = LocalFunkyColors.current
+    val isModern = LocalUiExperiments.current.useModernHome
 
     if (missionsState == null && !isLoading && errorMessage.isNullOrBlank()) {
         return
     }
 
-    val cardBorderBrush = if (funkyColors.isMinimalGradient) {
-        funkyColors.accentBorderBrush(0.32f)
-    } else {
-        Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
+    val hasClaimable = (missionsState?.claimableCount ?: 0) > 0
+    var userToggledExpanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val isExpanded = if (!isModern) true else (userToggledExpanded ?: hasClaimable)
+
+    val cardBorderBrush = when {
+        hasClaimable -> Brush.linearGradient(
+            listOf(funkyColors.ok.copy(alpha = 0.65f), funkyColors.inkAccent.copy(alpha = 0.45f))
+        )
+        else -> Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
     }
 
     val cardBgColor = if (funkyColors.isMinimalGradient) {
@@ -89,22 +106,36 @@ fun DailyMissionsCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 6.dp)
+            .padding(horizontal = 18.dp, vertical = if (isModern) 4.dp else 6.dp)
             .testTag("daily_missions_card"),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(if (isModern) 18.dp else 22.dp),
         color = cardBgColor,
         border = BorderStroke(1.dp, cardBorderBrush),
-        shadowElevation = if (funkyColors.isDark) 2.dp else 3.dp
+        shadowElevation = if (isModern) 0.dp else if (funkyColors.isDark) 2.dp else 3.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(
+                    horizontal = if (isModern) 14.dp else 16.dp,
+                    vertical = if (isModern) 10.dp else 14.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (isModern) 10.dp else 12.dp)
         ) {
-            // Header row: minimalist badge + title + progress summary + midnight reset hint
+            // Header row: badge + title + progress summary + collapse chevron in Modern mode
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isModern && missionsState != null) {
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { userToggledExpanded = !isExpanded }
+                        } else {
+                            Modifier
+                        }
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -118,26 +149,47 @@ fun DailyMissionsCard(
                         contentDescription = stringResource(id = R.string.cd_daily_missions_badge),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(1.dp, funkyColors.line.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                            .size(if (isModern) 34.dp else 38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, funkyColors.line.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = stringResource(id = R.string.daily_missions_title),
-                            fontSize = 15.5.sp,
+                            fontSize = if (isModern) 14.sp else 15.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = funkyColors.ink,
                             letterSpacing = (-0.2).sp
                         )
-                        Text(
-                            text = stringResource(id = R.string.daily_missions_reset_hint),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = funkyColors.mute,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (isModern && !isExpanded && missionsState != null) {
+                            val total = missionsState.missions.size.coerceAtLeast(1)
+                            val done = missionsState.completedCount
+                            val ratio = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.72f)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(funkyColors.line.copy(alpha = 0.45f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(ratio)
+                                        .clip(CircleShape)
+                                        .background(funkyColors.accentBrush())
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = stringResource(id = R.string.daily_missions_reset_hint),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = funkyColors.mute,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -145,21 +197,43 @@ fun DailyMissionsCard(
                     val total = missionsState.missions.size.coerceAtLeast(1)
                     val done = missionsState.completedCount
                     val allDone = done >= total
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = if (allDone) funkyColors.ok.copy(alpha = 0.14f) else funkyColors.soft,
-                        border = BorderStroke(
-                            1.dp,
-                            if (allDone) funkyColors.ok.copy(alpha = 0.4f) else funkyColors.line
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "$done/$total done",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (allDone) funkyColors.ok else funkyColors.ink,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(100.dp),
+                            color = when {
+                                hasClaimable -> funkyColors.ok.copy(alpha = 0.16f)
+                                allDone -> funkyColors.ok.copy(alpha = 0.14f)
+                                else -> funkyColors.soft
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (allDone || hasClaimable) funkyColors.ok.copy(alpha = 0.4f) else funkyColors.line
+                            )
+                        ) {
+                            Text(
+                                text = if (hasClaimable) "${missionsState.claimableCount} ready" else "$done/$total done",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (allDone || hasClaimable) funkyColors.ok else funkyColors.ink,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.5.dp)
+                            )
+                        }
+                        if (isModern) {
+                            val chevronDeg by animateFloatAsState(
+                                targetValue = if (isExpanded) 90f else 0f,
+                                animationSpec = tween(220),
+                                label = "missionsChevron"
+                            )
+                            FunkyChevronRightIcon(
+                                color = funkyColors.mute,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .rotate(chevronDeg)
+                            )
+                        }
                     }
                 }
             }
@@ -171,7 +245,7 @@ fun DailyMissionsCard(
                             ShimmerBox(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(54.dp),
+                                    .height(50.dp),
                                 shape = RoundedCornerShape(14.dp)
                             )
                         }
@@ -210,18 +284,24 @@ fun DailyMissionsCard(
                     }
                 }
                 missionsState != null -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        missionsState.missions.forEachIndexed { index, mission ->
-                            DailyMissionRow(
-                                mission = mission,
-                                isClaiming = claimingCodes.contains(mission.code),
-                                onClaimClick = { onClaimMission(mission) }
-                            )
-                            if (index < missionsState.missions.lastIndex) {
-                                HorizontalDivider(
-                                    thickness = 0.75.dp,
-                                    color = funkyColors.line.copy(alpha = 0.55f)
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(200)) + fadeOut(tween(140))
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            missionsState.missions.forEachIndexed { index, mission ->
+                                DailyMissionRow(
+                                    mission = mission,
+                                    isClaiming = claimingCodes.contains(mission.code),
+                                    onClaimClick = { onClaimMission(mission) }
                                 )
+                                if (index < missionsState.missions.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 0.75.dp,
+                                        color = funkyColors.line.copy(alpha = 0.55f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -309,7 +389,7 @@ private fun DailyMissionRow(
                 if (mission.xp > 0) {
                     RewardChip(
                         text = "+${mission.xp} XP",
-                        tint = funkyColors.mango
+                        tint = funkyColors.inkAccent
                     )
                 }
                 if (mission.passXp > 0) {
@@ -440,6 +520,7 @@ fun LanguagePassEntryCard(
     if (!state.active) return
 
     val funkyColors = LocalFunkyColors.current
+    val isModern = LocalUiExperiments.current.useModernHome
     val season = state.season
     val title = season?.title?.takeIf { it.isNotBlank() }
         ?: season?.language?.takeIf { it.isNotBlank() }?.let { "$it Season" }
@@ -454,46 +535,47 @@ fun LanguagePassEntryCard(
     )
 
     val outerModifier = if (horizontalPadding) {
-        modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+        modifier.padding(horizontal = 18.dp, vertical = if (isModern) 4.dp else 6.dp)
     } else {
         modifier
     }
 
     val borderBrush = if (state.claimableCount > 0) {
-        Brush.linearGradient(listOf(funkyColors.ok.copy(alpha = 0.65f), funkyColors.mango.copy(alpha = 0.55f)))
-    } else if (funkyColors.isMinimalGradient) {
-        funkyColors.accentBorderBrush(0.36f)
+        Brush.linearGradient(listOf(funkyColors.ok.copy(alpha = 0.65f), funkyColors.inkAccent.copy(alpha = 0.50f)))
     } else {
         Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
     }
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(if (isModern) 18.dp else 22.dp),
         color = if (funkyColors.isMinimalGradient) funkyColors.glassSurfaceColor() else funkyColors.surface,
         border = BorderStroke(1.dp, borderBrush),
-        shadowElevation = if (funkyColors.isDark) 2.dp else 3.dp,
+        shadowElevation = if (isModern) 0.dp else if (funkyColors.isDark) 2.dp else 3.dp,
         modifier = outerModifier
             .fillMaxWidth()
-            .heightIn(min = 68.dp)
+            .heightIn(min = if (isModern) 62.dp else 68.dp)
             .testTag("language_pass_entry_card")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(
+                    horizontal = 14.dp,
+                    vertical = if (isModern) 10.dp else 12.dp
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Circular progress ring around generated Pass emblem
             Box(
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(if (isModern) 42.dp else 48.dp),
                 contentAlignment = Alignment.Center
             ) {
                 val trackColor = funkyColors.line.copy(alpha = 0.45f)
                 val ringBrush = funkyColors.accentBrush()
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokePx = 3.dp.toPx()
+                    val strokePx = 2.6.dp.toPx()
                     drawCircle(
                         color = trackColor,
                         style = Stroke(width = strokePx)
@@ -511,7 +593,7 @@ fun LanguagePassEntryCard(
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(if (isModern) 32.dp else 36.dp)
                         .clip(CircleShape)
                 )
             }
@@ -527,7 +609,7 @@ fun LanguagePassEntryCard(
                 ) {
                     Text(
                         text = title,
-                        fontSize = 14.5.sp,
+                        fontSize = if (isModern) 14.sp else 14.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = funkyColors.ink,
                         maxLines = 1,

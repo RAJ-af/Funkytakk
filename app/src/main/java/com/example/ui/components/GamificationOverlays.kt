@@ -803,6 +803,7 @@ fun ProfileLevelCard(
         GamificationJsonParser.parseServerGlowColor(status.glowColorHex)
     }
     val accentColor = serverGlow ?: funkyColors.mango
+    val readableAccent = serverGlow ?: funkyColors.inkAccent
     val targetFraction = remember(status) { GamificationJsonParser.computeProgressFraction(status) }
     val animatedFraction by animateFloatAsState(
         targetValue = targetFraction,
@@ -813,9 +814,8 @@ fun ProfileLevelCard(
 
     val cardBorder = when {
         serverGlow != null -> Brush.linearGradient(
-            listOf(serverGlow.copy(alpha = 0.55f), funkyColors.secondaryAccent.copy(alpha = 0.35f))
+            listOf(serverGlow.copy(alpha = 0.50f), funkyColors.secondaryAccent.copy(alpha = 0.30f))
         )
-        isModernProfile && funkyColors.isMinimalGradient -> funkyColors.accentBorderBrush(0.35f)
         else -> Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
     }
 
@@ -823,15 +823,15 @@ fun ProfileLevelCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("profile_level_card"),
-        shape = RoundedCornerShape(if (isModernProfile) 22.dp else 18.dp),
+        shape = RoundedCornerShape(if (isModernProfile) 18.dp else 18.dp),
         color = if (isModernProfile) funkyColors.glassSurfaceColor() else funkyColors.surface,
         border = BorderStroke(1.dp, cardBorder),
-        shadowElevation = if (isModernProfile) 2.dp else 1.dp
+        shadowElevation = if (isModernProfile) 0.dp else 1.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -852,17 +852,17 @@ fun ProfileLevelCard(
                     )
                     Surface(
                         shape = RoundedCornerShape(100.dp),
-                        color = accentColor.copy(alpha = if (funkyColors.isDark) 0.22f else 0.14f),
-                        border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.45f))
+                        color = accentColor.copy(alpha = if (funkyColors.isDark) 0.16f else 0.14f),
+                        border = BorderStroke(0.8.dp, readableAccent.copy(alpha = 0.38f))
                     ) {
                         Text(
                             text = "Lv ${status.level} · ${status.title}",
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = if (funkyColors.isDark) Color.White else accentColor,
+                            color = if (funkyColors.isDark) funkyColors.ink else readableAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.5.dp)
                         )
                     }
                 }
@@ -881,7 +881,7 @@ fun ProfileLevelCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
+                    .height(7.dp)
                     .clip(RoundedCornerShape(100.dp))
                     .background(funkyColors.soft)
             ) {
@@ -922,7 +922,7 @@ fun ProfileLevelCard(
                     text = if (isMaxLevel) "Max level" else "${status.xpIntoLevel} / ${status.xpForNext}",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isMaxLevel) accentColor else funkyColors.mute
+                    color = if (isMaxLevel) readableAccent else funkyColors.mute
                 )
             }
         }
