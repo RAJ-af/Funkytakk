@@ -31,6 +31,30 @@ data class SelfProfileFetchResult(
     val posts: List<FeedPost>
 )
 
+object SelfProfileDecisionHelper {
+    fun hasUsableFallbackIdentity(
+        uid: String,
+        displayName: String?,
+        username: String?
+    ): Boolean {
+        return uid.isNotBlank() &&
+            !uid.equals("guest", ignoreCase = true) &&
+            (!displayName.isNullOrBlank() || !username.isNullOrBlank())
+    }
+
+    fun shouldFailWithoutFallback(
+        hasPrimaryRow: Boolean,
+        hasDiscoverableRow: Boolean,
+        hasExistingPayload: Boolean,
+        hasRemoteFailure: Boolean,
+        hasUsableFallback: Boolean
+    ): Boolean {
+        if (hasPrimaryRow || hasDiscoverableRow || hasExistingPayload) return false
+        if (hasUsableFallback) return false
+        return hasRemoteFailure
+    }
+}
+
 object SelfProfileLoader {
     private const val CACHE_KEY_SELF_PROFILE = "self_profile_v1"
 
@@ -171,12 +195,29 @@ object SelfProfileLoader {
                     val primaryRow = profileRes.getOrNull()?.body()?.firstOrNull()
                     val discRow = discoverableRes.getOrNull()?.body()?.firstOrNull()
 
-                    if (primaryRow == null && discRow == null && existingPayload == null) {
-                        val failure = profileRes.exceptionOrNull() ?: discoverableRes.exceptionOrNull()
-                        throw MappedErrorException(ErrorMapper.map(failure))
+                    val prefs = context.getSharedPreferences("funky_talk_prefs", Context.MODE_PRIVATE)
+                    val prefDisplayName = prefs.getString("profile_displayName_$userId", null)
+                        ?: prefs.getString("profile_displayName_$supaUid", null)
+                    val prefUsername = prefs.getString("profile_username_$userId", null)
+                        ?: prefs.getString("profile_username_$supaUid", null)
+                    val hasUsableFallback = SelfProfileDecisionHelper.hasUsableFallbackIdentity(
+                        uid = effectiveUid,
+                        displayName = fallbackProfile.displayName ?: prefDisplayName,
+                        username = fallbackProfile.username ?: prefUsername
+                    )
+                    val failure = profileRes.exceptionOrNull() ?: discoverableRes.exceptionOrNull()
+
+                    if (SelfProfileDecisionHelper.shouldFailWithoutFallback(
+                            hasPrimaryRow = primaryRow != null,
+                            hasDiscoverableRow = discRow != null,
+                            hasExistingPayload = existingPayload != null,
+                            hasRemoteFailure = failure != null,
+                            hasUsableFallback = hasUsableFallback
+                        )
+                    ) {
+                        throw (failure as? MappedErrorException ?: MappedErrorException(ErrorMapper.map(failure)))
                     }
 
-                    val prefs = context.getSharedPreferences("funky_talk_prefs", Context.MODE_PRIVATE)
                     if (primaryRow != null) {
                         val prefsEditor = prefs.edit()
                         primaryRow.avatar_url?.let {
@@ -216,14 +257,34 @@ object SelfProfileLoader {
                         existingPayload?.followingCount ?: 0
                     }
 
+                    val prefCountry = prefs.getString("profile_country_$userId", null)
+                        ?: prefs.getString("profile_country_$supaUid", null)
+                    val prefCountryCode = prefs.getString("profile_country_code_$userId", null)
+                        ?: prefs.getString("profile_country_code_$supaUid", null)
+                    val prefAvatar = prefs.getString("profile_avatar_$userId", null)
+                        ?: prefs.getString("profile_avatar_$supaUid", null)
+                    val prefCover = prefs.getString("profile_cover_$userId", null)
+                        ?: prefs.getString("profile_cover_$supaUid", null)
+                    val prefBio = prefs.getString("profile_bio_$userId", null)
+                        ?: prefs.getString("profile_bio_$supaUid", null)
+                    val prefCity = prefs.getString("profile_city_$userId", null)
+                        ?: prefs.getString("profile_city_$supaUid", null)
+                    val prefAge = prefs.getInt("profile_age_$userId", 0).takeIf { it > 0 }
+                        ?: prefs.getInt("profile_age_$supaUid", 0).takeIf { it > 0 }
+                    val prefNative = prefs.getString("profile_native_lang_$userId", null)
+                        ?: prefs.getString("profile_native_lang_$supaUid", null)
+                    val prefLearning = prefs.getString("profile_learning_lang_$userId", null)
+                        ?: prefs.getString("profile_learning_lang_$supaUid", null)
+
                     val resolvedCountry = primaryRow?.country?.takeIf { it.isNotBlank() }
                         ?: discRow?.country?.takeIf { it.isNotBlank() }
                         ?: existingPayload?.country?.takeIf { it.isNotBlank() }
+                        ?: prefCountry?.takeIf { it.isNotBlank() }
                         ?: fallbackProfile.country.orEmpty()
 
                     val resolvedCountryCode = resolveCountryCode(
                         resolvedCountry,
-                        primaryRow?.country_code ?: discRow?.country_code ?: existingPayload?.countryCode ?: fallbackProfile.countryCode
+                        primaryRow?.country_code ?: discRow?.country_code ?: existingPayload?.countryCode ?: prefCountryCode ?: fallbackProfile.countryCode
                     )
 
                     val resolvedName = primaryRow?.profile_name?.takeIf { it.isNotBlank() }
@@ -231,6 +292,7 @@ object SelfProfileLoader {
                         ?: primaryRow?.username?.takeIf { it.isNotBlank() }
                         ?: discRow?.username?.takeIf { it.isNotBlank() }
                         ?: existingPayload?.displayName?.takeIf { it.isNotBlank() }
+                        ?: prefDisplayName?.takeIf { it.isNotBlank() }
                         ?: fallbackProfile.displayName?.takeIf { it.isNotBlank() }
                         ?: fallbackProfile.username?.takeIf { it.isNotBlank() }
                         ?: "FunkyTalk User"
@@ -238,30 +300,34 @@ object SelfProfileLoader {
                     val resolvedUsername = primaryRow?.username?.takeIf { it.isNotBlank() }
                         ?: discRow?.username?.takeIf { it.isNotBlank() }
                         ?: existingPayload?.username?.takeIf { it.isNotBlank() }
+                        ?: prefUsername?.takeIf { it.isNotBlank() }
                         ?: fallbackProfile.username?.takeIf { it.isNotBlank() }
                         ?: resolvedName.lowercase().replace(" ", "")
 
                     val resolvedBio = primaryRow?.bio?.takeIf { it.isNotBlank() }
                         ?: discRow?.bio?.takeIf { it.isNotBlank() }
                         ?: existingPayload?.bio?.takeIf { it.isNotBlank() }
+                        ?: prefBio?.takeIf { it.isNotBlank() }
                         ?: fallbackProfile.bio.orEmpty()
 
                     val payload = SelfProfileCachePayload(
                         userId = effectiveUid,
                         displayName = resolvedName,
                         username = resolvedUsername,
-                        avatarUrl = primaryRow?.avatar_url ?: discRow?.avatar_url ?: existingPayload?.avatarUrl ?: fallbackProfile.avatar.orEmpty(),
-                        coverUrl = primaryRow?.cover_url ?: discRow?.cover_url ?: existingPayload?.coverUrl ?: fallbackProfile.coverUrl.orEmpty(),
+                        avatarUrl = primaryRow?.avatar_url ?: discRow?.avatar_url ?: existingPayload?.avatarUrl?.takeIf { it.isNotBlank() } ?: prefAvatar ?: fallbackProfile.avatar.orEmpty(),
+                        coverUrl = primaryRow?.cover_url ?: discRow?.cover_url ?: existingPayload?.coverUrl?.takeIf { it.isNotBlank() } ?: prefCover ?: fallbackProfile.coverUrl.orEmpty(),
                         bio = resolvedBio,
                         country = resolvedCountry,
                         countryCode = resolvedCountryCode,
                         city = primaryRow?.city?.takeIf { it.isNotBlank() }
                             ?: discRow?.city?.takeIf { it.isNotBlank() }
-                            ?: existingPayload?.city
+                            ?: existingPayload?.city?.takeIf { it.isNotBlank() }
+                            ?: prefCity
                             ?: fallbackProfile.city.orEmpty(),
                         age = primaryRow?.age?.takeIf { it > 0 }
                             ?: discRow?.age?.takeIf { it > 0 }
-                            ?: existingPayload?.age
+                            ?: existingPayload?.age?.takeIf { it > 0 }
+                            ?: prefAge
                             ?: fallbackProfile.age
                             ?: 0,
                         gender = primaryRow?.gender?.takeIf { it.isNotBlank() }
@@ -270,9 +336,11 @@ object SelfProfileLoader {
                             ?: fallbackProfile.gender.orEmpty(),
                         nativeLanguage = primaryRow?.native_languages?.takeIf { it.isNotEmpty() }?.joinToString(", ")
                             ?: existingPayload?.nativeLanguage?.takeIf { it.isNotBlank() }
+                            ?: prefNative?.takeIf { it.isNotBlank() }
                             ?: fallbackProfile.nativeLanguage.orEmpty(),
                         learningLanguage = primaryRow?.learning_languages?.takeIf { it.isNotEmpty() }?.joinToString(", ")
                             ?: existingPayload?.learningLanguage?.takeIf { it.isNotBlank() }
+                            ?: prefLearning?.takeIf { it.isNotBlank() }
                             ?: fallbackProfile.learningLanguage.orEmpty(),
                         isVerified = discRow?.is_verified ?: existingPayload?.isVerified ?: fallbackProfile.isEmailVerified,
                         isOnline = discRow?.is_online ?: existingPayload?.isOnline ?: true,

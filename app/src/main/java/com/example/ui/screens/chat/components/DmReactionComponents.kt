@@ -398,7 +398,10 @@ fun DmReactionDetailsBottomSheet(
                         .heightIn(max = 280.dp)
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                 ) {
-                    items(filteredReactions, key = { it.senderId + "_" + it.emoji }) { reaction ->
+                    items(
+                        filteredReactions.distinctBy { "${it.senderId}_${it.emoji}" },
+                        key = { "${it.senderId}_${it.emoji}" }
+                    ) { reaction ->
                         val isMe = reaction.senderId == currentUserId
                         val displayName = if (isMe) "You" else partnerName
                         val avatarUrl = if (isMe) null else partnerAvatarUrl

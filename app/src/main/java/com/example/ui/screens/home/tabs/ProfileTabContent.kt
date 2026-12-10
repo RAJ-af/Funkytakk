@@ -284,7 +284,8 @@ fun ProfileTabContent(
     var hasProfileContent by remember(userId) {
         mutableStateOf(
             cachedPayload != null ||
-                (!currentUserProfile.displayName.isNullOrBlank() && currentUserProfile.uid != "guest")
+                ((!currentUserProfile.displayName.isNullOrBlank() || !currentUserProfile.username.isNullOrBlank()) &&
+                    currentUserProfile.uid != "guest")
         )
     }
     var isProfileLoading by remember(userId) { mutableStateOf(!hasProfileContent) }

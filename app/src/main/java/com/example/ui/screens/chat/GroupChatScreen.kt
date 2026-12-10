@@ -74,23 +74,34 @@ private fun mapGroupStatus(msg: LocalGroupMessage, isOutgoing: Boolean): Message
 
 sealed class GroupTimelineItem {
     abstract val id: String
-    data class DateHeader(val label: String) : GroupTimelineItem() {
-        override val id: String = "date_$label"
+    data class DateHeader(
+        val label: String,
+        val uniqueId: String = "date_$label"
+    ) : GroupTimelineItem() {
+        override val id: String = uniqueId
     }
-    data class SecurityHeader(val text: String) : GroupTimelineItem() {
-        override val id: String = "security_header"
+    data class SecurityHeader(
+        val text: String,
+        val uniqueId: String = "security_header"
+    ) : GroupTimelineItem() {
+        override val id: String = uniqueId
     }
-    data class SystemEvent(val eventId: String, val text: String) : GroupTimelineItem() {
-        override val id: String = eventId
+    data class SystemEvent(
+        val eventId: String,
+        val text: String,
+        val uniqueId: String = eventId
+    ) : GroupTimelineItem() {
+        override val id: String = uniqueId
     }
     data class MessageItem(
         val message: LocalGroupMessage,
         val position: GroupPosition,
         val reactions: List<ReactionUi>,
         val isFirstInGroup: Boolean,
-        val isLastInGroup: Boolean
+        val isLastInGroup: Boolean,
+        val uniqueId: String = message.clientId?.takeIf { it.isNotBlank() } ?: message.id
     ) : GroupTimelineItem() {
-        override val id: String = message.clientId?.takeIf { it.isNotBlank() } ?: message.id
+        override val id: String = uniqueId
     }
 
     data class MediaAlbumItem(
@@ -99,9 +110,10 @@ sealed class GroupTimelineItem {
         val position: GroupPosition,
         val reactions: List<ReactionUi>,
         val isFirstInGroup: Boolean,
-        val isLastInGroup: Boolean
+        val isLastInGroup: Boolean,
+        val uniqueId: String = "album_${messages.first().clientId?.takeIf { it.isNotBlank() } ?: messages.first().id}"
     ) : GroupTimelineItem() {
-        override val id: String = "album_${messages.first().clientId?.takeIf { it.isNotBlank() } ?: messages.first().id}"
+        override val id: String = uniqueId
     }
 }
 
@@ -289,20 +301,14 @@ fun GroupChatScreen(
     }
 
     val mergedMessages = remember(rawMessages, optimisticGroupAll, group.id) {
-        val existingKeys = HashSet<String>(rawMessages.size * 2)
-        rawMessages.forEach { m ->
-            existingKeys.add(m.id)
-            m.clientId?.takeIf { it.isNotBlank() }?.let { existingKeys.add(it) }
-        }
-        val extraOptimistic = optimisticGroupAll.filter { opt ->
-            val optKey = opt.clientId?.takeIf { it.isNotBlank() } ?: opt.id
-            opt.groupId == group.id && !existingKeys.contains(opt.id) && !existingKeys.contains(optKey)
-        }
-        if (extraOptimistic.isEmpty()) {
-            rawMessages
-        } else {
-            (rawMessages + extraOptimistic).sortedBy { it.timestamp }
-        }
+        val matchingOptimistic = optimisticGroupAll.filter { it.groupId == group.id }
+        ChatTimelineSafetyHelper.mergeAndDeduplicateMessages(
+            primary = rawMessages,
+            secondary = matchingOptimistic,
+            idSelector = { it.id },
+            clientIdSelector = { it.clientId },
+            timestampSelector = { it.timestamp }
+        )
     }
 
     val seenBubbleKeys = remember(group.id) { HashSet<String>() }
@@ -333,7 +339,13 @@ fun GroupChatScreen(
         val timelineItems = remember(mergedMessages, rawReactions, currentUserId, groupMediaStates) {
             val sorted = mergedMessages.sortedBy { it.timestamp }
             val items = mutableListOf<GroupTimelineItem>()
-            items.add(GroupTimelineItem.SecurityHeader("Messages in this group are end-to-end encrypted."))
+            val seenKeys = HashSet<String>(sorted.size * 2 + 8)
+            items.add(
+                GroupTimelineItem.SecurityHeader(
+                    text = "Messages in this group are end-to-end encrypted.",
+                    uniqueId = ChatTimelineSafetyHelper.uniqueTimelineKey("security_header", seenKeys)
+                )
+            )
 
             var prevDateLabel = ""
             var i = 0
@@ -341,12 +353,23 @@ fun GroupChatScreen(
                 val msg = sorted[i]
                 val dateLabel = formatChatDateChip(msg.timestamp)
                 if (dateLabel != prevDateLabel) {
-                    items.add(GroupTimelineItem.DateHeader(dateLabel))
+                    items.add(
+                        GroupTimelineItem.DateHeader(
+                            label = dateLabel,
+                            uniqueId = ChatTimelineSafetyHelper.uniqueTimelineKey("date_$dateLabel", seenKeys)
+                        )
+                    )
                     prevDateLabel = dateLabel
                 }
 
                 if (msg.messageType == "system") {
-                    items.add(GroupTimelineItem.SystemEvent(msg.id, msg.text))
+                    items.add(
+                        GroupTimelineItem.SystemEvent(
+                            eventId = msg.id,
+                            text = msg.text,
+                            uniqueId = ChatTimelineSafetyHelper.uniqueTimelineKey("sys_${msg.id}", seenKeys)
+                        )
+                    )
                     i++
                     continue
                 }
@@ -400,6 +423,7 @@ fun GroupChatScreen(
                             groupState = groupMediaStates[m.id]
                         )
                     }
+                    val albumBaseKey = "album_${msg.clientId?.takeIf { it.isNotBlank() } ?: msg.id}"
                     items.add(
                         GroupTimelineItem.MediaAlbumItem(
                             messages = albumMsgs,
@@ -407,7 +431,8 @@ fun GroupChatScreen(
                             position = position,
                             reactions = reactionUis,
                             isFirstInGroup = !isOlderSameSender,
-                            isLastInGroup = !isNewerSameSender
+                            isLastInGroup = !isNewerSameSender,
+                            uniqueId = ChatTimelineSafetyHelper.uniqueTimelineKey(albumBaseKey, seenKeys)
                         )
                     )
                     i = j
@@ -436,13 +461,15 @@ fun GroupChatScreen(
                     )
                 }
 
+                val msgBaseKey = msg.clientId?.takeIf { it.isNotBlank() } ?: msg.id
                 items.add(
                     GroupTimelineItem.MessageItem(
                         message = msg,
                         position = position,
                         reactions = reactionUis,
                         isFirstInGroup = !isOlderSameSender,
-                        isLastInGroup = !isNewerSameSender
+                        isLastInGroup = !isNewerSameSender,
+                        uniqueId = ChatTimelineSafetyHelper.uniqueTimelineKey(msgBaseKey, seenKeys)
                     )
                 )
                 i++

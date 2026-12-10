@@ -64,7 +64,13 @@ fun HomeTabContent(
     homeLoadError: String? = null,
     onRetryLoad: () -> Unit = {},
     onFriendClick: (FollowedFriend) -> Unit = {},
-    onOpenLanguagePass: () -> Unit = {}
+    onOpenLanguagePass: () -> Unit = {},
+    storyAuthors: List<com.example.stories.StoryAuthor> = emptyList(),
+    userNotes: List<com.example.stories.UserNote> = emptyList(),
+    hubAvailability: com.example.hub.HubAvailability = com.example.hub.HubAvailability.Unavailable,
+    onOpenStoryViewer: (String) -> Unit = {},
+    onOpenCreateStory: () -> Unit = {},
+    onOpenNoteEditor: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -171,6 +177,19 @@ fun HomeTabContent(
                     onClick = onOpenLanguagePass
                 )
             }
+        }
+
+        // 2.4 STORIES & NOTES STRIP
+        item {
+            StoriesAndNotesRow(
+                currentUserProfile = currentUserProfile,
+                authors = storyAuthors,
+                notes = userNotes,
+                hubAvailability = hubAvailability,
+                onOpenStoryViewer = onOpenStoryViewer,
+                onOpenCreateStory = onOpenCreateStory,
+                onOpenNoteEditor = onOpenNoteEditor
+            )
         }
 
         // 2.5 FOLLOWED FRIENDS STORIES WITH LIVE WAVEFORM SPEAKING OVERLAYS

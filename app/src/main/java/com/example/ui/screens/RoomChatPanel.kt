@@ -133,16 +133,16 @@ fun RoomChatPanel(
     }
 
     val bubbleBg = when {
-        isOverLiveVideo -> Color(0xFF090D16).copy(alpha = 0.56f)
-        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xFF0A0F1D).copy(alpha = 0.38f)
-        currentTheme.isDark -> Color.Black.copy(alpha = 0.28f)
-        else -> Color.White.copy(alpha = 0.72f)
+        isOverLiveVideo -> Color(0xFF090D16).copy(alpha = 0.60f)
+        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xFF0A0F1D).copy(alpha = 0.44f)
+        currentTheme.isDark -> Color(0xFF090D16).copy(alpha = 0.36f)
+        else -> Color.White.copy(alpha = 0.80f)
     }
     val bubbleBorder = when {
-        isOverLiveVideo -> Color.White.copy(alpha = 0.14f)
-        currentTheme.isNeonLuxe && currentTheme.isDark -> Color.White.copy(alpha = 0.10f)
-        currentTheme.isDark -> Color.White.copy(alpha = 0.08f)
-        else -> Color.White.copy(alpha = 0.88f)
+        isOverLiveVideo -> Color.White.copy(alpha = 0.16f)
+        currentTheme.isNeonLuxe && currentTheme.isDark -> Color.White.copy(alpha = 0.12f)
+        currentTheme.isDark -> Color.White.copy(alpha = 0.11f)
+        else -> Color.White.copy(alpha = 0.92f)
     }
     val primaryText = if (isOverLiveVideo || currentTheme.isDark) Color.White else currentTheme.primaryTextColor
     val secondaryText = if (isOverLiveVideo || currentTheme.isDark) Color.White.copy(alpha = 0.72f) else currentTheme.secondaryTextColor
@@ -227,8 +227,8 @@ fun RoomChatPanel(
         LazyColumn(
             state = chatListState,
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
             reverseLayout = true
         ) {
             items(
@@ -507,13 +507,19 @@ fun RoomChatPanel(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    val chatBubbleShape = RoundedCornerShape(
+                                        topStart = 6.dp,
+                                        topEnd = 16.dp,
+                                        bottomStart = 16.dp,
+                                        bottomEnd = 16.dp
+                                    )
                                     Column(
                                         modifier = Modifier
-                                            .widthIn(max = 260.dp)
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .widthIn(max = 264.dp)
+                                            .clip(chatBubbleShape)
                                             .background(bubbleBg)
-                                            .border(0.7.dp, bubbleBorder, RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                                            .border(0.8.dp, bubbleBorder, chatBubbleShape)
+                                            .padding(horizontal = 12.dp, vertical = 7.dp)
                                     ) {
                                         Text(
                                             text = msg.text.toLocalFluentAnnotatedString(globalFluentEmojis),

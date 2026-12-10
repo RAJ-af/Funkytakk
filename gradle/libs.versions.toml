@@ -53,6 +53,7 @@ lottieCompose = "6.6.6"
 agoraVoice = "4.4.1"
 dailyClient = "0.41.0"
 ablyAndroid = "1.8.2"
+socketIoClient = "2.1.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }

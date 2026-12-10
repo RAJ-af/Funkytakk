@@ -195,6 +195,9 @@ dependencies {
   implementation(libs.agora.voice)
   implementation(libs.daily.client)
   implementation(libs.ably.android)
+  implementation("io.socket:socket.io-client:2.1.0") {
+    exclude(group = "org.json", module = "json")
+  }
   // implementation(libs.firebase.ai)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)

@@ -34,7 +34,10 @@ object ChatPreferencesManager {
     private const val KEY_PINNED_CHATS = "pinned_chat_ids"
     private const val KEY_BLOCKED_USERS = "blocked_user_ids"
     private const val KEY_DELETED_CHATS = "deleted_chat_ids"
+    private const val KEY_ARCHIVED_CHATS = "archived_chat_ids"
     private const val KEY_UNREAD_OVERRIDE_CHATS = "unread_override_chat_ids"
+    private const val KEY_READ_RECEIPTS_ENABLED = "read_receipts_enabled"
+    private const val KEY_READ_WATERMARKS_JSON = "read_sent_watermarks_json"
     private const val KEY_GROUPS_JSON = "custom_groups_json"
     private const val KEY_MINIMALIST_MODE = "is_minimalist_mode_enabled"
     private const val KEY_CHAT_PRESET = "chat_appearance_preset"
@@ -55,8 +58,16 @@ object ChatPreferencesManager {
     private val _deletedChats = MutableStateFlow<Set<String>>(emptySet())
     val deletedChats: StateFlow<Set<String>> = _deletedChats.asStateFlow()
 
+    private val _archivedChats = MutableStateFlow<Set<String>>(emptySet())
+    val archivedChats: StateFlow<Set<String>> = _archivedChats.asStateFlow()
+
     private val _unreadOverrideChats = MutableStateFlow<Set<String>>(emptySet())
     val unreadOverrideChats: StateFlow<Set<String>> = _unreadOverrideChats.asStateFlow()
+
+    private val _readReceiptsEnabled = MutableStateFlow(true)
+    val readReceiptsEnabled: StateFlow<Boolean> = _readReceiptsEnabled.asStateFlow()
+
+    private val _readSentWatermarks = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     private val _isMinimalistMode = MutableStateFlow<Boolean>(false)
     val isMinimalistMode: StateFlow<Boolean> = _isMinimalistMode.asStateFlow()
@@ -109,7 +120,19 @@ object ChatPreferencesManager {
             _pinnedChats.value = prefs.getStringSet(KEY_PINNED_CHATS, emptySet())?.toSet() ?: emptySet()
             _blockedUsers.value = prefs.getStringSet(KEY_BLOCKED_USERS, emptySet())?.toSet() ?: emptySet()
             _deletedChats.value = prefs.getStringSet(KEY_DELETED_CHATS, emptySet())?.toSet() ?: emptySet()
+            _archivedChats.value = prefs.getStringSet(KEY_ARCHIVED_CHATS, emptySet())?.toSet() ?: emptySet()
             _unreadOverrideChats.value = prefs.getStringSet(KEY_UNREAD_OVERRIDE_CHATS, emptySet())?.toSet() ?: emptySet()
+            _readReceiptsEnabled.value = prefs.getBoolean(KEY_READ_RECEIPTS_ENABLED, true)
+            _readSentWatermarks.value = runCatching {
+                val raw = prefs.getString(KEY_READ_WATERMARKS_JSON, null)
+                if (raw.isNullOrBlank()) emptyMap()
+                else {
+                    val obj = JSONObject(raw)
+                    buildMap {
+                        obj.keys().forEach { k -> put(k, obj.optLong(k, 0L)) }
+                    }
+                }
+            }.getOrDefault(emptyMap())
             _isMinimalistMode.value = prefs.getBoolean(KEY_MINIMALIST_MODE, false)
 
             val presetName = prefs.getString(KEY_CHAT_PRESET, ChatPreset.Butter.name) ?: ChatPreset.Butter.name
@@ -208,7 +231,10 @@ object ChatPreferencesManager {
             _pinnedChats.value = emptySet()
             _blockedUsers.value = emptySet()
             _deletedChats.value = emptySet()
+            _archivedChats.value = emptySet()
             _unreadOverrideChats.value = emptySet()
+            _readReceiptsEnabled.value = true
+            _readSentWatermarks.value = emptyMap()
             _isMinimalistMode.value = false
             _chatPreset.value = ChatPreset.Butter
             _chatTextScale.value = 1f
@@ -330,6 +356,71 @@ object ChatPreferencesManager {
         if (current.remove(chatId)) {
             _unreadOverrideChats.value = current
             saveStringSet(context, KEY_UNREAD_OVERRIDE_CHATS, current)
+        }
+    }
+
+    fun isChatArchived(chatId: String): Boolean = _archivedChats.value.contains(chatId)
+
+    fun archiveChat(context: Context, chatId: String) {
+        if (chatId.isBlank()) return
+        init(context)
+        val current = _archivedChats.value.toMutableSet()
+        if (current.add(chatId)) {
+            _archivedChats.value = current
+            saveStringSet(context, KEY_ARCHIVED_CHATS, current)
+        }
+    }
+
+    fun unarchiveChat(context: Context, chatId: String) {
+        if (chatId.isBlank()) return
+        init(context)
+        val current = _archivedChats.value.toMutableSet()
+        if (current.remove(chatId)) {
+            _archivedChats.value = current
+            saveStringSet(context, KEY_ARCHIVED_CHATS, current)
+        }
+    }
+
+    fun toggleArchiveChat(context: Context, chatId: String): Boolean {
+        init(context)
+        val current = _archivedChats.value.toMutableSet()
+        val nowArchived = if (current.contains(chatId)) {
+            current.remove(chatId)
+            false
+        } else {
+            current.add(chatId)
+            true
+        }
+        _archivedChats.value = current
+        saveStringSet(context, KEY_ARCHIVED_CHATS, current)
+        return nowArchived
+    }
+
+    fun isReadReceiptsEnabled(): Boolean = _readReceiptsEnabled.value
+
+    fun setReadReceiptsEnabled(context: Context, enabled: Boolean) {
+        init(context)
+        _readReceiptsEnabled.value = enabled
+        getPrefsForActiveUser(context)?.edit()?.putBoolean(KEY_READ_RECEIPTS_ENABLED, enabled)?.apply()
+    }
+
+    fun getReadSentWatermark(peerUserId: String): Long {
+        val key = peerUserId.trim().lowercase()
+        return _readSentWatermarks.value[key] ?: 0L
+    }
+
+    fun updateReadSentWatermark(context: Context, peerUserId: String, timestampMs: Long) {
+        val key = peerUserId.trim().lowercase()
+        if (key.isBlank() || timestampMs <= 0L) return
+        init(context)
+        val prev = _readSentWatermarks.value[key] ?: 0L
+        if (timestampMs <= prev) return
+        val updated = _readSentWatermarks.value.toMutableMap().apply { put(key, timestampMs) }
+        _readSentWatermarks.value = updated
+        runCatching {
+            val obj = JSONObject()
+            updated.forEach { (k, v) -> obj.put(k, v) }
+            getPrefsForActiveUser(context)?.edit()?.putString(KEY_READ_WATERMARKS_JSON, obj.toString())?.apply()
         }
     }
 

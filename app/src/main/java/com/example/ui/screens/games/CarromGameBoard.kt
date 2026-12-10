@@ -1,0 +1,814 @@
+package com.example.ui.screens.games
+
+import android.media.AudioManager
+import android.view.SoundEffectConstants
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.hub.CarromCoin
+import com.example.hub.CarromGameState
+import com.example.hub.HubPlayer
+import com.example.ui.theme.LocalFunkyColors
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+private data class CarromBodyPos(
+    val id: Int,
+    val color: Int, // 0 white, 1 black, 2 queen, 3 striker
+    val x: Float,
+    val y: Float
+)
+
+private data class PocketBurst(
+    val pocketIdx: Int,
+    val color: Color,
+    val startMs: Long
+)
+
+@Composable
+fun CarromGameBoard(
+    state: CarromGameState,
+    mySeat: Int,
+    players: List<HubPlayer>,
+    blockedFeedbackTrigger: Int,
+    onShoot: (x: Float, angle: Float, power: Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val funkyColors = LocalFunkyColors.current
+
+    val rotate180 = mySeat == 1
+    fun toViewX(boardX: Float): Float = if (rotate180) 1000f - boardX else boardX
+    fun toViewY(boardY: Float): Float = if (rotate180) 1000f - boardY else boardY
+    fun toBoardX(viewX: Float): Float = if (rotate180) 1000f - viewX else viewX
+
+    val myBaselineBoardY = state.cfg.baseY.getOrElse(mySeat) { if (mySeat == 1) 135f else 865f }
+    val myBaselineViewY = toViewY(myBaselineBoardY) // Always near bottom (~865)
+    val oppBaselineViewY = toViewY(state.cfg.baseY.getOrElse(1 - mySeat) { if (mySeat == 1) 865f else 135f })
+
+    val viewXMin = if (rotate180) 1000f - state.cfg.xMax else state.cfg.xMin
+    val viewXMax = if (rotate180) 1000f - state.cfg.xMin else state.cfg.xMax
+
+    // Keep track of pre-shot coins and last replayed shotNo
+    var lastReplayedShotNo by remember { mutableIntStateOf(state.last?.shotNo ?: state.shotNo) }
+    var isReplaying by remember { mutableStateOf(false) }
+    var preShotCoins by remember { mutableStateOf(state.coins) }
+    var replayBodies by remember { mutableStateOf<Map<Int, CarromBodyPos>?>(null) }
+    val activeBursts = remember { mutableStateListOf<PocketBurst>() }
+
+    // Event banner message queue
+    var activeEventToast by remember { mutableStateOf<String?>(null) }
+
+    // Blocked message banner
+    LaunchedEffect(blockedFeedbackTrigger) {
+        if (blockedFeedbackTrigger > 0) {
+            activeEventToast = context.getString(R.string.carrom_blocked_move)
+            delay(2200L)
+            activeEventToast = null
+        }
+    }
+
+    // Event toast helper from last.events
+    fun mapCarromEventText(ev: String): String? = when (ev) {
+        "foul" -> context.getString(R.string.carrom_event_foul)
+        "coin_returned" -> context.getString(R.string.carrom_event_coin_returned)
+        "queen_pending" -> context.getString(R.string.carrom_event_queen_pending)
+        "queen_covered" -> context.getString(R.string.carrom_event_queen_covered)
+        "queen_returned" -> context.getString(R.string.carrom_event_queen_returned)
+        "last_coin_returned" -> context.getString(R.string.carrom_event_last_coin_returned)
+        else -> null
+    }
+
+    // Replay server frames whenever state.last.shotNo advances
+    LaunchedEffect(state.last?.shotNo) {
+        val last = state.last
+        if (last == null || last.shotNo <= lastReplayedShotNo || last.frames.isEmpty()) {
+            preShotCoins = state.coins
+            isReplaying = false
+            replayBodies = null
+            return@LaunchedEffect
+        }
+
+        lastReplayedShotNo = last.shotNo
+        isReplaying = true
+
+        // Build per-body initial positions from preShotCoins + striker at (last.x, last.sy)
+        val startMap = mutableMapOf<Int, CarromBodyPos>()
+        preShotCoins.forEach { c ->
+            startMap[c.id] = CarromBodyPos(c.id, c.color, c.x, c.y)
+        }
+        startMap[19] = CarromBodyPos(19, 3, last.x, last.sy)
+
+        // Build ordered timeline of keyframes: frame 0 = startMap, then sorted server frames
+        val sortedFrames = last.frames.sortedBy { it.f }
+        val maxFrame = (sortedFrames.lastOrNull()?.f ?: 1).coerceAtLeast(1)
+        val frameHz = state.cfg.frameHz.coerceAtLeast(15)
+        val msPerFrame = 1000.0 / frameHz.toDouble()
+
+        // Precompute full snapshot at every keyframe step so linear interpolation is rock-solid
+        val runningState = startMap.toMutableMap()
+        val keyframeSnapshots = ArrayList<Pair<Int, Map<Int, CarromBodyPos>>>(sortedFrames.size + 1)
+        keyframeSnapshots.add(0 to runningState.toMap())
+        sortedFrames.forEach { fr ->
+            fr.bodies.forEach { (id, x, y) ->
+                if (x < 0f || y < 0f) {
+                    runningState.remove(id)
+                } else {
+                    val color = when {
+                        id == 19 -> 3
+                        id == 18 -> 2
+                        id in 9..17 -> 1
+                        else -> 0
+                    }
+                    runningState[id] = CarromBodyPos(id, color, x, y)
+                }
+            }
+            keyframeSnapshots.add(fr.f to runningState.toMap())
+        }
+
+        val triggeredPocketKeys = HashSet<String>()
+        val startWallMs = System.currentTimeMillis()
+        var segIdx = 0
+
+        while (true) {
+            val elapsedMs = System.currentTimeMillis() - startWallMs
+            val curFrameF = (elapsedMs / msPerFrame).toFloat()
+
+            // Fire pocket burst + haptic + subtle sound at pocket frame
+            last.pockets.forEachIndexed { idx, p ->
+                val key = "p_${idx}_${p.f}"
+                if (curFrameF >= p.f && triggeredPocketKeys.add(key)) {
+                    val pIdx = p.pocket ?: 0
+                    val burstColor = when (p.c) {
+                        2 -> Color(0xFFEF4444)
+                        1 -> Color(0xFF334155)
+                        else -> Color(0xFFF8FAFC)
+                    }
+                    activeBursts.add(PocketBurst(pIdx, burstColor, System.currentTimeMillis()))
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) }
+                }
+            }
+            last.strikerPocket?.let { sp ->
+                val key = "sp_${sp.f}"
+                if (curFrameF >= sp.f && triggeredPocketKeys.add(key)) {
+                    activeBursts.add(PocketBurst(sp.pocket ?: 0, Color(0xFFF59E0B), System.currentTimeMillis()))
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+            }
+
+            // Expire old bursts (>450ms)
+            val nowMs = System.currentTimeMillis()
+            activeBursts.removeAll { nowMs - it.startMs > 450L }
+
+            if (curFrameF >= maxFrame.toFloat()) break
+
+            while (segIdx + 1 < keyframeSnapshots.size && keyframeSnapshots[segIdx + 1].first < curFrameF) {
+                segIdx++
+            }
+            val (f0, map0) = keyframeSnapshots[segIdx]
+            val (f1, map1) = keyframeSnapshots[(segIdx + 1).coerceAtMost(keyframeSnapshots.lastIndex)]
+            val span = (f1 - f0).coerceAtLeast(1).toFloat()
+            val t = ((curFrameF - f0) / span).coerceIn(0f, 1f)
+
+            val interpolated = mutableMapOf<Int, CarromBodyPos>()
+            map1.forEach { (id, pos1) ->
+                val pos0 = map0[id]
+                if (pos0 != null) {
+                    interpolated[id] = pos1.copy(
+                        x = pos0.x + (pos1.x - pos0.x) * t,
+                        y = pos0.y + (pos1.y - pos0.y) * t
+                    )
+                } else {
+                    interpolated[id] = pos1
+                }
+            }
+            replayBodies = interpolated
+            delay(16L)
+        }
+
+        // Replay finished: snap to server truth
+        activeBursts.clear()
+        replayBodies = null
+        preShotCoins = state.coins
+        isReplaying = false
+
+        // Show event toast(s) from last.events
+        val messages = last.events.mapNotNull(::mapCarromEventText)
+        if (messages.isNotEmpty()) {
+            activeEventToast = messages.joinToString(" · ")
+            delay(2800L)
+            activeEventToast = null
+        }
+    }
+
+    // Keep preShotCoins synced if state updated without a new shot (e.g., initial load or room:start)
+    LaunchedEffect(state.coins, state.shotNo) {
+        if (!isReplaying && state.shotNo <= lastReplayedShotNo) {
+            preShotCoins = state.coins
+        }
+        if (state.shotNo < lastReplayedShotNo) {
+            // Match restarted
+            lastReplayedShotNo = state.shotNo
+            preShotCoins = state.coins
+        }
+    }
+
+    val isMyTurn = !state.over && !isReplaying && state.turn == mySeat
+
+    // Interactive striker position & slingshot aim state (in MY view coordinates)
+    var strikerViewX by remember(mySeat) { mutableFloatStateOf(500f) }
+    var aimAngleRad by remember { mutableStateOf<Float?>(null) }
+    var aimPower by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(isMyTurn) {
+        if (!isMyTurn) {
+            aimAngleRad = null
+            aimPower = 0f
+        } else {
+            strikerViewX = strikerViewX.coerceIn(viewXMin, viewXMax)
+        }
+    }
+
+    val maxDragPx = with(density) { 260.dp.toPx() }
+    val strikerHitRadiusPx = with(density) { 38.dp.toPx() }
+
+    val myDoneCount = state.done.getOrNull(mySeat)?.size ?: 0
+    val oppSeat = 1 - mySeat
+    val oppDoneCount = state.done.getOrNull(oppSeat)?.size ?: 0
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Queen status + pocketed count chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 380.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PocketDiscsRow(
+                label = players.firstOrNull { it.seat == oppSeat }?.name ?: "Opponent",
+                count = oppDoneCount,
+                discColor = if (oppSeat == 0) Color(0xFFF8FAFC) else Color(0xFF1E293B),
+                borderColor = funkyColors.line
+            )
+
+            // Queen Status Chip
+            val queenLabel = when (state.queen.st) {
+                "pending" -> stringResource(R.string.carrom_queen_pending)
+                "pocketed" -> stringResource(R.string.carrom_queen_pocketed)
+                else -> stringResource(R.string.carrom_queen_board)
+            }
+            val queenChipColor = when (state.queen.st) {
+                "pending" -> Color(0xFFF59E0B)
+                "pocketed" -> Color(0xFFEF4444)
+                else -> funkyColors.mute
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = queenChipColor.copy(alpha = 0.16f),
+                border = BorderStroke(0.8.dp, queenChipColor.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFEF4444))
+                    )
+                    Text(
+                        text = queenLabel,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = funkyColors.ink
+                    )
+                }
+            }
+
+            PocketDiscsRow(
+                label = stringResource(R.string.games_you_badge),
+                count = myDoneCount,
+                discColor = if (mySeat == 0) Color(0xFFF8FAFC) else Color(0xFF1E293B),
+                borderColor = funkyColors.line
+            )
+        }
+
+        // Main Square 1000x1000 Carrom Board Canvas
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 380.dp)
+                .aspectRatio(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(24.dp))
+                    .pointerInput(isMyTurn, rotate180, viewXMin, viewXMax, myBaselineViewY) {
+                        var draggingAim = false
+                        var dragVectorX = 0f
+                        var dragVectorY = 0f
+
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                if (!isMyTurn) return@detectDragGestures
+                                val scale = size.width / 1000f
+                                val sPxX = strikerViewX * scale
+                                val sPxY = myBaselineViewY * scale
+                                val dist = hypot(start.x - sPxX, start.y - sPxY)
+                                draggingAim = dist <= strikerHitRadiusPx * 1.45f
+                                dragVectorX = start.x - sPxX
+                                dragVectorY = start.y - sPxY
+                            },
+                            onDrag = { change, dragAmount ->
+                                if (!isMyTurn) return@detectDragGestures
+                                change.consume()
+                                val scale = size.width / 1000f
+                                if (!draggingAim) {
+                                    // Horizontal positioning along baseline
+                                    strikerViewX = (strikerViewX + dragAmount.x / scale)
+                                        .coerceIn(viewXMin, viewXMax)
+                                } else {
+                                    dragVectorX += dragAmount.x
+                                    dragVectorY += dragAmount.y
+                                    val len = hypot(dragVectorX, dragVectorY)
+                                    val p = (len / maxDragPx).coerceIn(0f, 1f)
+                                    if (p < 0.05f) {
+                                        aimAngleRad = null
+                                        aimPower = 0f
+                                    } else {
+                                        val dirX = -dragVectorX
+                                        val dirY = -dragVectorY
+                                        val rawAngle = atan2(dirX.toDouble(), (-dirY).toDouble()).toFloat()
+                                        aimAngleRad = rawAngle.coerceIn(-state.cfg.maxAngle, state.cfg.maxAngle)
+                                        aimPower = p
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                if (!isMyTurn) {
+                                    draggingAim = false
+                                    aimAngleRad = null
+                                    aimPower = 0f
+                                    return@detectDragGestures
+                                }
+                                val angle = aimAngleRad
+                                val power = aimPower
+                                if (draggingAim && angle != null && power >= 0.05f) {
+                                    val boardX = toBoardX(strikerViewX).coerceIn(state.cfg.xMin, state.cfg.xMax)
+                                    onShoot(boardX, angle, power)
+                                }
+                                draggingAim = false
+                                aimAngleRad = null
+                                aimPower = 0f
+                            },
+                            onDragCancel = {
+                                draggingAim = false
+                                aimAngleRad = null
+                                aimPower = 0f
+                            }
+                        )
+                    }
+                    .testTag("carrom_board_canvas")
+            ) {
+                val s = size.width / 1000f
+
+                // Outer wooden rim
+                drawRoundRect(
+                    brush = Brush.linearGradient(listOf(Color(0xFF5D3A1A), Color(0xFF3E240E))),
+                    topLeft = Offset.Zero,
+                    size = size,
+                    cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+                )
+
+                // Playing surface (warm light maple wood inside 56..944 frame)
+                val rim = 56f * s
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFF6E3C3), Color(0xFFE7CA9A)),
+                        center = Offset(500f * s, 500f * s),
+                        radius = 650f * s
+                    ),
+                    topLeft = Offset(rim, rim),
+                    size = Size(size.width - rim * 2f, size.height - rim * 2f),
+                    cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+                )
+
+                // Subtle inner border line
+                drawRoundRect(
+                    color = Color(0xFF7C4A21).copy(alpha = 0.45f),
+                    topLeft = Offset(rim + 6f * s, rim + 6f * s),
+                    size = Size(size.width - (rim + 6f * s) * 2f, size.height - (rim + 6f * s) * 2f),
+                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
+                    style = Stroke(width = 2f * s)
+                )
+
+                // 4 corner pockets
+                val pOffset = 94f
+                val pocketCenters = listOf(
+                    Offset(pOffset * s, pOffset * s),
+                    Offset((1000f - pOffset) * s, pOffset * s),
+                    Offset(pOffset * s, (1000f - pOffset) * s),
+                    Offset((1000f - pOffset) * s, (1000f - pOffset) * s)
+                )
+                pocketCenters.forEach { pc ->
+                    drawCircle(color = Color(0xFF2B1B0E), radius = (state.cfg.pocketR + 4f) * s, center = pc)
+                    drawCircle(color = Color(0xFF0F172A), radius = state.cfg.pocketR * s, center = pc)
+                }
+
+                // Centre decorative circles
+                drawCircle(
+                    color = Color(0xFFB91C1C).copy(alpha = 0.35f),
+                    radius = 128f * s,
+                    center = Offset(500f * s, 500f * s),
+                    style = Stroke(width = 2.5f * s)
+                )
+                drawCircle(
+                    color = Color(0xFF7C4A21).copy(alpha = 0.50f),
+                    radius = 30f * s,
+                    center = Offset(500f * s, 500f * s),
+                    style = Stroke(width = 2f * s)
+                )
+
+                // Two baselines (top and bottom) with end circles
+                listOf(oppBaselineViewY, myBaselineViewY).forEach { by ->
+                    val bTop = (by - 18f) * s
+                    val bBottom = (by + 18f) * s
+                    drawLine(
+                        color = Color(0xFF7C4A21).copy(alpha = 0.72f),
+                        start = Offset(state.cfg.xMin * s, bTop),
+                        end = Offset(state.cfg.xMax * s, bTop),
+                        strokeWidth = 2f * s
+                    )
+                    drawLine(
+                        color = Color(0xFF7C4A21).copy(alpha = 0.72f),
+                        start = Offset(state.cfg.xMin * s, bBottom),
+                        end = Offset(state.cfg.xMax * s, bBottom),
+                        strokeWidth = 2f * s
+                    )
+                    listOf(state.cfg.xMin, state.cfg.xMax).forEach { endX ->
+                        drawCircle(
+                            color = Color(0xFFDC2626).copy(alpha = 0.85f),
+                            radius = 18f * s,
+                            center = Offset(endX * s, by * s)
+                        )
+                        drawCircle(
+                            color = Color(0xFF7C4A21),
+                            radius = 18f * s,
+                            center = Offset(endX * s, by * s),
+                            style = Stroke(width = 2f * s)
+                        )
+                    }
+                }
+
+                // Pocket bursts
+                activeBursts.forEach { burst ->
+                    val pc = pocketCenters.getOrElse(burst.pocketIdx) { pocketCenters.first() }
+                    val age = ((System.currentTimeMillis() - burst.startMs) / 450f).coerceIn(0f, 1f)
+                    drawCircle(
+                        color = burst.color.copy(alpha = 1f - age),
+                        radius = (state.cfg.pocketR + 28f * age) * s,
+                        center = pc,
+                        style = Stroke(width = 4f * s)
+                    )
+                }
+
+                // Coins & Striker rendering
+                val bodiesToDraw: List<CarromBodyPos> = replayBodies?.values?.toList()
+                    ?: buildList {
+                        state.coins.forEach { c -> add(CarromBodyPos(c.id, c.color, c.x, c.y)) }
+                        if (isMyTurn) {
+                            add(CarromBodyPos(19, 3, toBoardX(strikerViewX), myBaselineBoardY))
+                        }
+                    }
+
+                // Dotted forward aim line when pulling slingshot
+                if (isMyTurn && aimAngleRad != null && aimPower >= 0.05f) {
+                    val angle = aimAngleRad!!
+                    val sx = strikerViewX * s
+                    val sy = myBaselineViewY * s
+                    val aimLen = (150f + 380f * aimPower) * s
+                    val endX = sx + sin(angle) * aimLen
+                    val endY = sy - cos(angle) * aimLen
+                    drawLine(
+                        color = Color(0xFF0F172A).copy(alpha = 0.78f),
+                        start = Offset(sx, sy),
+                        end = Offset(endX, endY),
+                        strokeWidth = 3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                    )
+                    drawCircle(
+                        color = Color(0xFFFF0055).copy(alpha = 0.35f + 0.45f * aimPower),
+                        radius = (state.cfg.strikerR + 12f * aimPower) * s,
+                        center = Offset(sx, sy),
+                        style = Stroke(width = 3f * s)
+                    )
+                }
+
+                bodiesToDraw.forEach { body ->
+                    val vx = toViewX(body.x) * s
+                    val vy = toViewY(body.y) * s
+                    val radius = if (body.color == 3) state.cfg.strikerR * s else state.cfg.coinR * s
+
+                    // Drop shadow
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.28f),
+                        radius = radius,
+                        center = Offset(vx, vy + 2.5f * s)
+                    )
+
+                    when (body.color) {
+                        0 -> { // White coin
+                            drawCircle(color = Color(0xFFFDFBF7), radius = radius, center = Offset(vx, vy))
+                            drawCircle(color = Color(0xFFCBD5E1), radius = radius, center = Offset(vx, vy), style = Stroke(2f * s))
+                            drawCircle(color = Color(0xFFE2E8F0), radius = radius * 0.58f, center = Offset(vx, vy), style = Stroke(1.5f * s))
+                        }
+                        1 -> { // Black coin
+                            drawCircle(color = Color(0xFF1E293B), radius = radius, center = Offset(vx, vy))
+                            drawCircle(color = Color(0xFF0F172A), radius = radius, center = Offset(vx, vy), style = Stroke(2f * s))
+                            drawCircle(color = Color(0xFF475569), radius = radius * 0.56f, center = Offset(vx, vy), style = Stroke(1.5f * s))
+                        }
+                        2 -> { // Red Queen
+                            drawCircle(color = Color(0xFFDC2626), radius = radius, center = Offset(vx, vy))
+                            drawCircle(color = Color(0xFF991B1B), radius = radius, center = Offset(vx, vy), style = Stroke(2f * s))
+                            drawCircle(color = Color(0xFFFCA5A5), radius = radius * 0.54f, center = Offset(vx, vy), style = Stroke(1.5f * s))
+                        }
+                        else -> { // Striker with coloured ring
+                            drawCircle(color = Color(0xFFFEF9C3), radius = radius, center = Offset(vx, vy))
+                            drawCircle(color = Color(0xFF0EA5E9), radius = radius * 0.72f, center = Offset(vx, vy), style = Stroke(4f * s))
+                            drawCircle(color = Color(0xFF0284C7), radius = radius, center = Offset(vx, vy), style = Stroke(2f * s))
+                        }
+                    }
+                }
+            }
+
+            // Floating event toast over board
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !activeEventToast.isNullOrBlank(),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 14.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF0F172A).copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
+                ) {
+                    Text(
+                        text = activeEventToast.orEmpty(),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+
+        // Striker positioning slider + power bar during my turn
+        if (isMyTurn) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 380.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = funkyColors.glassSurfaceColor(0.86f),
+                border = BorderStroke(0.8.dp, funkyColors.line)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (aimPower >= 0.05f) {
+                                "${(aimPower * 100).toInt()}%"
+                            } else {
+                                stringResource(R.string.carrom_aim_hint)
+                            },
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (aimPower >= 0.05f) funkyColors.inkAccent else funkyColors.mute
+                        )
+                        if (aimPower >= 0.05f) {
+                            Box(
+                                modifier = Modifier
+                                    .width(84.dp)
+                                    .height(7.dp)
+                                    .clip(CircleShape)
+                                    .background(funkyColors.soft)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(aimPower)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                aimPower > 0.78f -> Color(0xFFFF0055)
+                                                aimPower > 0.45f -> Color(0xFFF59E0B)
+                                                else -> Color(0xFFBBEF1F)
+                                            }
+                                        )
+                                )
+                            }
+                        }
+                    }
+
+                    Slider(
+                        value = strikerViewX,
+                        onValueChange = { strikerViewX = it },
+                        valueRange = viewXMin..viewXMax,
+                        colors = SliderDefaults.colors(
+                            thumbColor = funkyColors.mango,
+                            activeTrackColor = funkyColors.mango,
+                            inactiveTrackColor = funkyColors.soft
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .testTag("carrom_striker_slider")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PocketDiscsRow(
+    label: String,
+    count: Int,
+    discColor: Color,
+    borderColor: Color
+) {
+    val funkyColors = LocalFunkyColors.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = funkyColors.mute,
+            maxLines = 1
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(count.coerceAtMost(9)) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(discColor)
+                        .border(0.7.dp, borderColor, CircleShape)
+                )
+            }
+            if (count == 0) {
+                Text(
+                    text = "0",
+                    fontSize = 10.sp,
+                    color = funkyColors.mute
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CarromRulesSheet(onDismiss: () -> Unit) {
+    val funkyColors = LocalFunkyColors.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = funkyColors.surface,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 8.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.carrom_rules_title),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = funkyColors.ink
+            )
+            listOf(
+                R.string.carrom_rule_1,
+                R.string.carrom_rule_2,
+                R.string.carrom_rule_3,
+                R.string.carrom_rule_4,
+                R.string.carrom_rule_5
+            ).forEachIndexed { idx, resId ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(funkyColors.mango.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${idx + 1}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = funkyColors.inkAccent
+                        )
+                    }
+                    Text(
+                        text = stringResource(resId),
+                        fontSize = 13.5.sp,
+                        color = funkyColors.ink,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = funkyColors.mango,
+                    contentColor = funkyColors.onMango
+                )
+            ) {
+                Text(
+                    text = stringResource(R.string.carrom_got_it),
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+    }
+}

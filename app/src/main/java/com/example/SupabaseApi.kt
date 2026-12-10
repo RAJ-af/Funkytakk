@@ -2043,6 +2043,16 @@ interface SupabaseApi {
         @Body body: CallTokenRequest
     ): Response<ResponseBody>
 
+    // ----------------------------------------------------
+    // GAMES & STORIES HUB TOKEN
+    // ----------------------------------------------------
+    @POST("functions/v1/game-token")
+    suspend fun getGameToken(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: Map<String, String> = emptyMap()
+    ): Response<ResponseBody>
+
     @POST("rest/v1/rpc/end_call")
     suspend fun endCallRpc(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,

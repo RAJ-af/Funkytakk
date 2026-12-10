@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -66,6 +67,11 @@ import com.example.ui.screens.chat.RestoreChatBackupScreen
 import com.example.ui.screens.chat.VaultForgotPasswordDialog
 import com.example.ui.screens.chat.VaultManagementDialogs
 import kotlinx.coroutines.delay
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import com.example.R
+import com.example.ui.screens.home.dialogs.ArchivedChatsBottomSheet
 import com.example.ui.screens.home.dialogs.BlockedUsersBottomSheet
 import com.example.ui.screens.home.dialogs.ChatLongPressBottomSheet
 import com.example.ui.screens.home.dialogs.CreateGroupBottomSheet
@@ -73,6 +79,15 @@ import com.example.ui.screens.home.dialogs.PendingGroupInvitesBottomSheet
 import com.example.ui.screens.home.models.DirectChat
 import com.example.ui.theme.GoldAccent
 import kotlinx.coroutines.launch
+
+internal fun splitArchivedConversations(
+    allConversations: List<DirectChat>,
+    archivedChatIds: Set<String>
+): Pair<List<DirectChat>, List<DirectChat>> {
+    val archived = allConversations.filter { it.id in archivedChatIds }
+    val active = allConversations.filterNot { it.id in archivedChatIds }
+    return active to archived
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -106,8 +121,11 @@ fun ChatsTabContent(
         selfAvatarUrl = currentUserAvatarUrl,
         selfCountryCode = currentUserCountryCode
     )
+    val haptic = LocalHapticFeedback.current
     var selectedChatForMenu by remember { mutableStateOf<DirectChat?>(null) }
     var showClearAllConfirmDialog by remember { mutableStateOf(false) }
+    var showArchivedChatsSheet by remember { mutableStateOf(false) }
+    var recentlyArchivedChat by remember { mutableStateOf<DirectChat?>(null) }
 
     val isMinimalistMode by ChatPreferencesManager.isMinimalistMode.collectAsState()
     val failureStats by com.example.repository.InboxDrainTracker.stats.collectAsState()
@@ -130,6 +148,7 @@ fun ChatsTabContent(
     val blockedUsers by ChatPreferencesManager.blockedUsers.collectAsState()
     val repoBlockedUsers by com.example.repository.BlockRepository.blockedUserIds.collectAsState()
     val deletedChats by ChatPreferencesManager.deletedChats.collectAsState()
+    val archivedChats by ChatPreferencesManager.archivedChats.collectAsState()
     val unreadOverrides by ChatPreferencesManager.unreadOverrideChats.collectAsState()
 
     LaunchedEffect(Unit) {
@@ -226,8 +245,12 @@ fun ChatsTabContent(
         combined.sortedWith(compareByDescending<DirectChat> { it.id in pinnedChats })
     }
 
-    val filteredList = remember(mergedConversations, searchQuery, selectedFilter) {
-        mergedConversations
+    val (activeConversations, archivedConversations) = remember(mergedConversations, archivedChats) {
+        splitArchivedConversations(mergedConversations, archivedChats)
+    }
+
+    val filteredList = remember(activeConversations, searchQuery, selectedFilter) {
+        activeConversations
             .filter { chat ->
                 val isGroup = chat.isNativeLanguage.startsWith("Group")
                 val matchesSearch = searchQuery.isBlank() ||
@@ -244,6 +267,13 @@ fun ChatsTabContent(
                 matchesSearch && matchesFilter
             }
             .distinctBy { it.id }
+    }
+
+    LaunchedEffect(recentlyArchivedChat) {
+        if (recentlyArchivedChat != null) {
+            delay(4_000L)
+            recentlyArchivedChat = null
+        }
     }
 
     LaunchedEffect(mergedConversations) {
@@ -278,6 +308,7 @@ fun ChatsTabContent(
         showPendingInvitesSheet,
         showBlockedUsersSheet,
         showBlockedGroupsSheet,
+        showArchivedChatsSheet,
         selectedPendingInvite,
         storiesNotesHolder.isStoryViewerVisible
     ) {
@@ -286,6 +317,7 @@ fun ChatsTabContent(
                 showPendingInvitesSheet ||
                 showBlockedUsersSheet ||
                 showBlockedGroupsSheet ||
+                showArchivedChatsSheet ||
                 selectedPendingInvite != null ||
                 storiesNotesHolder.isStoryViewerVisible
         )
@@ -635,8 +667,13 @@ fun ChatsTabContent(
                                     scope.launch {
                                         try {
                                             dbConversations.forEach { conv ->
-                                                EncryptedChatRepository.markConversationRead(conv.otherUserId)
+                                                EncryptedChatRepository.markConversationRead(conv.id)
                                             }
+                                            (allMyGroups + joinedGroups)
+                                                .distinctBy { it.id }
+                                                .forEach { grp ->
+                                                    com.example.repository.GroupChatRepository.markGroupRead(grp.id)
+                                                }
                                             Toast.makeText(context, "All conversations marked as read", Toast.LENGTH_SHORT).show()
                                         } catch (ce: kotlinx.coroutines.CancellationException) {
                                             throw ce
@@ -1110,6 +1147,85 @@ fun ChatsTabContent(
                 Spacer(modifier = Modifier.height(if (isMinimalistMode) 4.dp else 8.dp))
             }
 
+            // Archived Chats Banner Row (visible whenever at least 1 chat is archived)
+            val archivedUnreadCount = archivedConversations.sumOf { it.unreadCount }
+            val showArchivedRow = archivedConversations.isNotEmpty() &&
+                searchQuery.isBlank() &&
+                (selectedFilter == "All" || (selectedFilter == "Unread" && archivedUnreadCount > 0))
+            if (showArchivedRow) {
+                item(key = "archived_banner_row") {
+                    val compactChatRow = isMinimalistMode || isModernChats
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = if (compactChatRow) 12.dp else 20.dp,
+                                vertical = if (compactChatRow) 2.dp else 4.dp
+                            )
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(if (compactChatRow) 16.dp else 18.dp))
+                            .clickable(enabled = isVaultUnlocked) {
+                                showArchivedChatsSheet = true
+                            }
+                            .testTag("chats_archived_row"),
+                        shape = RoundedCornerShape(if (compactChatRow) 16.dp else 18.dp),
+                        color = if (isModernChats) funkyColors.glassSurfaceColor(0.55f) else funkyColors.surface,
+                        border = if (isModernChats) null else BorderStroke(1.dp, funkyColors.line)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(funkyColors.soft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                SoftArchiveIcon(
+                                    size = 18.dp,
+                                    color = funkyColors.inkAccent
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = stringResource(R.string.chats_archived_title),
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = funkyColors.ink,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (archivedUnreadCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(funkyColors.mango)
+                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$archivedUnreadCount",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = funkyColors.onMango
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text(
+                                text = "${archivedConversations.size}",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = funkyColors.mute
+                            )
+                        }
+                    }
+                }
+            }
+
             // Real Conversations List or Beautiful Clean Empty State (NO MOCK CHATS)
             if (filteredList.isEmpty()) {
                 item {
@@ -1208,6 +1324,64 @@ fun ChatsTabContent(
                     }
 
                     val useCompactRow = isMinimalistMode || isModernChats
+                    val rowShape = RoundedCornerShape(if (useCompactRow) 16.dp else 22.dp)
+                    val density = LocalDensity.current
+                    val swipeDismissState = remember(chat.id, chat.id in archivedChats, density) {
+                        SwipeToDismissBoxState(
+                            initialValue = SwipeToDismissBoxValue.Settled,
+                            density = density,
+                            confirmValueChange = { value ->
+                                if (value == SwipeToDismissBoxValue.EndToStart && isVaultUnlocked) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    ChatPreferencesManager.archiveChat(context, chat.id)
+                                    recentlyArchivedChat = chat
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                            positionalThreshold = { totalDistance -> totalDistance * 0.35f }
+                        )
+                    }
+
+                    SwipeToDismissBox(
+                        state = swipeDismissState,
+                        enableDismissFromStartToEnd = false,
+                        enableDismissFromEndToStart = isVaultUnlocked,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(),
+                        backgroundContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(
+                                        horizontal = if (useCompactRow) 12.dp else 20.dp,
+                                        vertical = if (useCompactRow) 2.dp else 5.dp
+                                    )
+                                    .clip(rowShape)
+                                    .background(funkyColors.mango.copy(alpha = 0.20f))
+                                    .padding(horizontal = 22.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SoftArchiveIcon(
+                                        size = 20.dp,
+                                        color = funkyColors.inkAccent
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.chats_archive_action),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = funkyColors.inkAccent
+                                    )
+                                }
+                            }
+                        }
+                    ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1215,7 +1389,7 @@ fun ChatsTabContent(
                                 horizontal = if (useCompactRow) 12.dp else 20.dp,
                                 vertical = if (useCompactRow) 2.dp else 5.dp
                             )
-                            .clip(RoundedCornerShape(if (useCompactRow) 16.dp else 22.dp))
+                            .clip(rowShape)
                             .combinedClickable(
                                 onClick = {
                                     if (isVaultUnlocked) {
@@ -1245,10 +1419,10 @@ fun ChatsTabContent(
                                     }
                                 }
                             ),
-                        shape = RoundedCornerShape(if (useCompactRow) 16.dp else 22.dp),
+                        shape = rowShape,
                         color = when {
                             isModernChats && isPinned -> funkyColors.glassSurfaceColor(0.65f)
-                            isModernChats -> Color.Transparent
+                            isModernChats -> funkyColors.surface.copy(alpha = 0.92f)
                             isPinned -> if (isDark) funkyColors.soft else Color(0xFFFFFDF5)
                             else -> funkyColors.surface
                         },
@@ -1483,6 +1657,7 @@ fun ChatsTabContent(
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -1679,6 +1854,90 @@ fun ChatsTabContent(
 
         // --- 4. INSTAGRAM STORIES & NOTES COMPOSER SHEETS + FULLSCREEN VIEWER ---
         InstagramStoriesNotesOverlays(holder = storiesNotesHolder)
+
+        // --- 5. ARCHIVED CHATS MODAL SHEET ---
+        if (showArchivedChatsSheet) {
+            ArchivedChatsBottomSheet(
+                archivedChats = archivedConversations,
+                onDismiss = { showArchivedChatsSheet = false },
+                onOpenChat = { chat ->
+                    showArchivedChatsSheet = false
+                    val matchedGroup = allMyGroups.find { it.id == chat.id } ?: joinedGroups.find { it.id == chat.id }
+                    val isGroupChat = chat.isNativeLanguage.startsWith("Group") || matchedGroup != null
+                    if (isGroupChat) {
+                        val grp = matchedGroup ?: com.example.db.LocalGroupConversation(
+                            id = chat.id,
+                            name = chat.name,
+                            avatarUrl = chat.avatar,
+                            myRole = "member",
+                            myStatus = "joined"
+                        )
+                        onOpenGroupChat(grp)
+                    } else {
+                        onSelectChat(chat)
+                    }
+                },
+                onLongPressChat = { chat ->
+                    selectedChatForMenu = chat
+                },
+                onUnarchiveChat = { chat ->
+                    ChatPreferencesManager.unarchiveChat(context, chat.id)
+                }
+            )
+        }
+
+        // --- 6. FLOATING ARCHIVE UNDO PILL ---
+        AnimatedVisibility(
+            visible = recentlyArchivedChat != null && isVaultUnlocked,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 20.dp, vertical = 92.dp)
+        ) {
+            val targetArchived = recentlyArchivedChat
+            if (targetArchived != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = funkyColors.ink,
+                    shadowElevation = 8.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Archived ${targetArchived.name}",
+                            color = funkyColors.surface,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                ChatPreferencesManager.unarchiveChat(context, targetArchived.id)
+                                recentlyArchivedChat = null
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("chats_archive_undo_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.chats_undo),
+                                color = funkyColors.mango,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

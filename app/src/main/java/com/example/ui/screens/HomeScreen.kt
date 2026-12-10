@@ -141,7 +141,18 @@ fun HomeScreen(
 
     // Direct Chat active messages thread dialog
     var activeChatWindowContact by remember { mutableStateOf<DirectChat?>(null) }
+    var pendingStoryReplyQuote by remember { mutableStateOf<com.example.stories.StoryReplyQuote?>(null) }
     val chatMessagesStorage = remember { mutableStateMapOf<String, List<Pair<String, Boolean>>>() } // Pair: text, isMe
+
+    // Games Hub & Stories/Notes states
+    val hubAvailability by com.example.hub.GameHubRepository.availability.collectAsState()
+    val hubRoomState by com.example.hub.GameHubRepository.roomState.collectAsState()
+    val storyAuthors by com.example.stories.StoriesNotesRepository.authors.collectAsState()
+    val userNotes by com.example.stories.StoriesNotesRepository.notes.collectAsState()
+    var insideGameRoom by remember { mutableStateOf(false) }
+    var activeStoryAuthorUid by remember { mutableStateOf<String?>(null) }
+    var showNoteEditorSheet by remember { mutableStateOf(false) }
+    var showCreateStorySheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(authState) {
         if (viewModel.deletionReceipt.value != null) {
@@ -231,6 +242,26 @@ fun HomeScreen(
 
     val currentUserId = currentUserProfile.uid
 
+    LaunchedEffect(currentUserId) {
+        if (currentUserId.isNotBlank() && currentUserId != "guest") {
+            com.example.stories.StoriesNotesRepository.updateFollowingUids(currentUserId, emptySet())
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        com.example.hub.GameHubRepository.resumedToGame.collect {
+            activeTab = "games"
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        com.example.stories.StoriesNotesRepository.storyReactedNotices.collect { msg ->
+            if (msg.isNotBlank()) {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     LaunchedEffect(currentUserId, supabaseProfiles, retryTrigger) {
         VoiceRoomRealtimeManager.start()
 
@@ -246,6 +277,12 @@ fun HomeScreen(
                 roomsList = fresh.rooms
                 if (fresh.friends.isNotEmpty() || supabaseProfiles.isNotEmpty()) {
                     activeFriends = fresh.friends
+                }
+                if (currentUserId.isNotBlank() && currentUserId != "guest") {
+                    com.example.stories.StoriesNotesRepository.updateFollowingUids(
+                        currentUid = currentUserId,
+                        followedUids = fresh.followedUserIds
+                    )
                 }
                 activeEventsList = fresh.events
                 homeLoadError = null
@@ -585,6 +622,10 @@ fun HomeScreen(
         hideBottomBarForDiscoverOverlay,
         hideBottomBarForChatsOverlay,
         hideBottomBarForProfileOverlay,
+        insideGameRoom,
+        activeStoryAuthorUid,
+        showNoteEditorSheet,
+        showCreateStorySheet,
         activeChatWindowContact,
         activeGroupChat,
         inspectedFriendProfile,
@@ -604,9 +645,13 @@ fun HomeScreen(
             "discover", "rooms" -> hideBottomBarForDiscoverOverlay
             "chats" -> hideBottomBarForChatsOverlay
             "profile" -> hideBottomBarForProfileOverlay
+            "games" -> insideGameRoom
             else -> false
         }
         tabOverlayOpen ||
+            activeStoryAuthorUid != null ||
+            showNoteEditorSheet ||
+            showCreateStorySheet ||
             activeChatWindowContact != null ||
             activeGroupChat != null ||
             inspectedFriendProfile != null ||
@@ -640,6 +685,7 @@ fun HomeScreen(
                         activeTab = activeTab,
                         unreadChatCount = totalUnreadChatsBadge,
                         profileBadgeCount = profileAlertBadgeCount,
+                        showGamesTab = (hubAvailability == com.example.hub.HubAvailability.Available),
                         onTabSelected = { activeTab = it }
                     )
                 }
@@ -721,7 +767,13 @@ fun HomeScreen(
                                     inspectedFriendProfile = friend
                                 }
                             },
-                            onOpenLanguagePass = { showLanguagePassScreen = true }
+                            onOpenLanguagePass = { showLanguagePassScreen = true },
+                            storyAuthors = storyAuthors,
+                            userNotes = userNotes,
+                            hubAvailability = hubAvailability,
+                            onOpenStoryViewer = { uid -> activeStoryAuthorUid = uid },
+                            onOpenCreateStory = { showCreateStorySheet = true },
+                            onOpenNoteEditor = { showNoteEditorSheet = true }
                         )
                     }
                     "discover", "rooms" -> {
@@ -776,6 +828,12 @@ fun HomeScreen(
                             onOverlayVisibilityChange = { hideBottomBarForProfileOverlay = it }
                         )
                     }
+                    "games" -> {
+                        com.example.ui.screens.games.GamesTabContent(
+                            currentUserId = currentUserId,
+                            onInsideRoomChange = { insideGameRoom = it }
+                        )
+                    }
                 }
             }
         }
@@ -785,11 +843,62 @@ fun HomeScreen(
             DirectChatDialog(
                 contact = contact,
                 messages = currentThread,
-                onDismiss = { activeChatWindowContact = null },
+                initialStoryQuote = pendingStoryReplyQuote,
+                onDismiss = {
+                    activeChatWindowContact = null
+                    pendingStoryReplyQuote = null
+                },
                 onSendMessage = { text ->
                     val updated = currentThread + (text to true)
                     chatMessagesStorage[contact.id] = updated
                 }
+            )
+        }
+
+        activeStoryAuthorUid?.let { initialUid ->
+            com.example.ui.screens.stories.StoryViewerOverlay(
+                authors = storyAuthors,
+                initialAuthorUid = initialUid,
+                currentUserId = currentUserId,
+                onDismiss = { activeStoryAuthorUid = null },
+                onReplyToStory = { quote ->
+                    activeStoryAuthorUid = null
+                    val targetAuthor = storyAuthors.find { it.uid == quote.authorUid }
+                    val partnerProfile = supabaseProfiles.find { it.uid == quote.authorUid }
+                    val targetName = partnerProfile?.displayName ?: partnerProfile?.username ?: targetAuthor?.name ?: quote.authorName
+                    val targetAvatar = partnerProfile?.avatar ?: targetAuthor?.avatar.orEmpty()
+                    val targetFlag = partnerProfile?.countryCode.orEmpty().ifBlank { "in" }
+                    requireUnlockedVault {
+                        pendingStoryReplyQuote = quote
+                        val newChat = DirectChat(
+                            id = quote.authorUid,
+                            name = targetName,
+                            avatar = targetAvatar,
+                            lastMsg = "🔒 Secure chat started",
+                            time = "Just now",
+                            unreadCount = 0,
+                            onlineStatus = "online",
+                            isNativeLanguage = targetFlag
+                        )
+                        if (dynamicInitiatedChats.none { it.id == newChat.id }) {
+                            dynamicInitiatedChats.add(0, newChat)
+                        }
+                        activeChatWindowContact = newChat
+                    }
+                }
+            )
+        }
+
+        if (showNoteEditorSheet) {
+            com.example.ui.screens.stories.NoteEditorSheet(
+                existingNote = userNotes.firstOrNull { it.uid == currentUserId },
+                onDismiss = { showNoteEditorSheet = false }
+            )
+        }
+
+        if (showCreateStorySheet) {
+            com.example.ui.screens.stories.CreateStorySheet(
+                onDismiss = { showCreateStorySheet = false }
             )
         }
 
@@ -955,6 +1064,9 @@ fun HomeScreen(
             showMysteryChestScreen ||
             showLanguagePassScreen ||
             showSpinOfferDialog ||
+            activeStoryAuthorUid != null ||
+            showNoteEditorSheet ||
+            showCreateStorySheet ||
             activeGroupChat != null ||
             activeChatWindowContact != null
 
@@ -982,6 +1094,9 @@ fun HomeScreen(
                         .remove("pending_group_invite_code")
                         .apply()
                 }
+                showCreateStorySheet -> showCreateStorySheet = false
+                showNoteEditorSheet -> showNoteEditorSheet = false
+                activeStoryAuthorUid != null -> activeStoryAuthorUid = null
                 inspectedLeaderboardEntry != null -> inspectedLeaderboardEntry = null
                 showLeaderboardScreen -> showLeaderboardScreen = false
                 showMysteryChestScreen -> showMysteryChestScreen = false
@@ -989,8 +1104,11 @@ fun HomeScreen(
                 showSpinOfferDialog -> showSpinOfferDialog = false
                 inspectedFriendProfile != null -> inspectedFriendProfile = null
                 activeGroupChat != null -> activeGroupChat = null
-                activeChatWindowContact != null -> activeChatWindowContact = null
-                activeTab != "home" -> activeTab = "home"
+                activeChatWindowContact != null -> {
+                    activeChatWindowContact = null
+                    pendingStoryReplyQuote = null
+                }
+                activeTab != "home" && !insideGameRoom -> activeTab = "home"
             }
         }
     }

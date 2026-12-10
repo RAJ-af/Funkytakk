@@ -221,7 +221,7 @@ fun FollowersListBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.heightIn(max = 400.dp)
                 ) {
-                    items(visibleUsers, key = { it.auth_user_id }) { user ->
+                    items(visibleUsers.distinctBy { it.auth_user_id }, key = { it.auth_user_id }) { user ->
                         val targetUid = user.auth_user_id
                         Row(
                             modifier = Modifier

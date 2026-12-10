@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.ChatPreferencesManager
 import com.example.R
 import com.example.SupportChatManager
 import com.example.TelemetryManager
@@ -94,7 +95,8 @@ fun SettingsScreen(
     val capturedDiagnostics by com.example.diagnostics.CrashAndErrorReporter.issues.collectAsState()
     val referralInfo by com.example.repository.AchievementsChestReferralRepository.referralInfo.collectAsState()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(context) {
+        com.example.ChatPreferencesManager.init(context)
         com.example.repository.AchievementsChestReferralRepository.refreshMyReferral(context)
     }
 
@@ -685,6 +687,65 @@ fun SettingsScreen(
                                 uncheckedTrackColor = funkyColors.soft
                             ),
                             modifier = Modifier.testTag("settings_block_screenshots_switch")
+                        )
+                    }
+
+                    // Privacy > Read receipts (default ON)
+                    val readReceiptsEnabled by ChatPreferencesManager.readReceiptsEnabled.collectAsState()
+                    HorizontalDivider(color = funkyColors.line, modifier = Modifier.padding(horizontal = 16.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clickable {
+                                ChatPreferencesManager.setReadReceiptsEnabled(context, !readReceiptsEnabled)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFE0F2FE)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            com.example.ui.chat.ChatIconDoubleTick(
+                                modifier = Modifier.size(20.dp),
+                                tint = Color(0xFF0284C7)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Read receipts",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = funkyColors.ink
+                            )
+                            Text(
+                                text = if (readReceiptsEnabled) {
+                                    "Show blue seen ticks and share when you read messages"
+                                } else {
+                                    "Turned off. You won\u2019t send or see seen receipts"
+                                },
+                                fontSize = 11.5.sp,
+                                color = funkyColors.mute,
+                                lineHeight = 16.sp
+                            )
+                        }
+                        Switch(
+                            checked = readReceiptsEnabled,
+                            onCheckedChange = {
+                                ChatPreferencesManager.setReadReceiptsEnabled(context, it)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = funkyColors.onMango,
+                                checkedTrackColor = funkyColors.mango,
+                                uncheckedThumbColor = funkyColors.mute,
+                                uncheckedTrackColor = funkyColors.soft
+                            ),
+                            modifier = Modifier.testTag("settings_read_receipts_switch")
                         )
                     }
 

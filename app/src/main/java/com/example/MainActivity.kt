@@ -77,6 +77,8 @@ class MainActivity : FragmentActivity() {
         handlePushNotificationIntent(intent)
         authViewModel.initializeFirebaseIfNeeded(applicationContext)
         com.example.service.PushNotificationManager.onColdStart(applicationContext)
+        com.example.hub.GameHubRepository.init(applicationContext)
+        com.example.stories.StoriesNotesRepository.init(applicationContext)
         setContent {
             // Request Notification permission on Android 13+
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
@@ -189,6 +191,8 @@ class MainActivity : FragmentActivity() {
                             com.example.call.DirectCallManager.ensureInitialized(applicationContext)
                             com.example.realtime.VoiceRoomRealtimeManager.subscribeDmCalls(authedUid)
                             com.example.call.DirectCallManager.syncActiveCallOnStart(applicationContext)
+                            com.example.stories.StoriesNotesRepository.init(applicationContext)
+                            com.example.hub.GameHubRepository.onSignedIn(applicationContext)
                             launch {
                                 com.example.repository.GamificationRepository.claimDailyCheckinOncePerStart(
                                     applicationContext,
@@ -391,6 +395,20 @@ class MainActivity : FragmentActivity() {
                                     if (SupabaseSessionManager.hasValidAuthenticatedSession(applicationContext)) {
                                         com.example.repository.DeviceSessionRepository.touchDevice(applicationContext)
                                     }
+                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+
+                    // Periodic AppFlags refresh every 10 minutes while app is open in foreground
+                    LaunchedEffect(lifecycleOwner) {
+                        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            while (isActive) {
+                                delay(10L * 60L * 1000L)
+                                try {
+                                    AppFlagsRepository.refresh(applicationContext)
                                 } catch (ce: kotlinx.coroutines.CancellationException) {
                                     throw ce
                                 } catch (_: Throwable) {}

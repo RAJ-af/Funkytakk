@@ -4,16 +4,20 @@ import android.content.Context
 import android.os.Looper
 import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.example.AppFlagsRepository
 import com.example.BuildConfig
+import com.example.ChatPreferencesManager
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
 import com.example.repository.BlockRepository
 import com.example.repository.UserBlockedException
 import io.ably.lib.realtime.AblyRealtime
 import io.ably.lib.realtime.Channel
+import io.ably.lib.realtime.ChannelState
+import io.ably.lib.realtime.ChannelStateListener
 import io.ably.lib.realtime.CompletionListener
 import io.ably.lib.realtime.ConnectionState
 import io.ably.lib.realtime.ConnectionStateListener
@@ -46,10 +50,11 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
- * Stage 1 Ably real-time layer for 1:1 E2EE DM chat (`chat_ably_enabled` gated).
+ * Stage 1+ Ably real-time layer for 1:1 E2EE DM chat (`chat_ably_enabled` gated).
  *
  * Security & privacy invariants:
  * - Never sets `clientId` in [ClientOptions] (comes strictly from the server-signed Ably JWT).
@@ -60,13 +65,11 @@ import kotlin.coroutines.resume
  */
 object AblyManager : DefaultLifecycleObserver {
     private const val TAG = "AblyManager"
-    private const val INBOX_PREFIX = "inbox:"
-    private const val EVENT_MSG = "msg"
-    private const val EVENT_ACK = "ack"
-    private const val EVENT_TYPING = "typing"
+    private const val FT_TAG = "FT_ABLY"
     internal const val TYPING_SEND_DEBOUNCE_MS = 2_500L
     internal const val TYPING_DISPLAY_TTL_MS = 4_000L
     private const val PUBLISH_TIMEOUT_MS = 8_000L
+    private const val AUTH_REFRESH_COOLDOWN_MS = 8_000L
 
     interface IncomingMessageHandler {
         suspend fun onAblyMessageReceived(
@@ -82,6 +85,12 @@ object AblyManager : DefaultLifecycleObserver {
         suspend fun onAblyAckReceived(
             cid: String,
             senderId: String
+        )
+
+        suspend fun onAblyReadReceived(
+            senderId: String,
+            upToCid: String,
+            cids: List<String>
         )
     }
 
@@ -121,14 +130,26 @@ object AblyManager : DefaultLifecycleObserver {
     private var activeUserId: String? = null
 
     @Volatile
+    private var loggedOwnUidOnce: String? = null
+
+    @Volatile
     private var subscribedChannel: Channel? = null
 
     @Volatile
     private var subscribedChannelName: String? = null
 
+    @Volatile
+    private var pendingAuthReason: String? = null
+
+    @Volatile
+    private var lastAuthRefreshAtMs: Long = 0L
+
+    private val hasFetchedInitialToken = AtomicBoolean(false)
+
     private var flagsObserverJob: Job? = null
     private val lastTypingSentAtMs = ConcurrentHashMap<String, Long>()
     private val typingExpiryJobs = ConcurrentHashMap<String, Job>()
+    private val pendingReadsByPeer = ConcurrentHashMap<String, AblyProtocolHelper.ParsedReadPayload>()
 
     private val _typingPeers = MutableStateFlow<Map<String, Long>>(emptyMap())
     val typingPeers: StateFlow<Map<String, Long>> = _typingPeers.asStateFlow()
@@ -140,16 +161,40 @@ object AblyManager : DefaultLifecycleObserver {
         handleIncomingChannelMessage(message)
     }
 
+    private val channelStateListener = ChannelStateListener { stateChange ->
+        val chName = subscribedChannelName ?: "inbox:unknown"
+        val code = stateChange.reason?.code ?: 0
+        val msg = stateChange.reason?.message.orEmpty()
+        Log.i(FT_TAG, "channelState channel=$chName prev=${stateChange.previous} curr=${stateChange.current} reasonCode=$code reasonMsg=$msg")
+        if (stateChange.current == ChannelState.failed && (code == 40160 || code == 40140 || code == 40142)) {
+            refreshAuthorization("retry")
+        }
+    }
+
     private val connectionListener = ConnectionStateListener { stateChange ->
         _connectionState.value = stateChange.current
-        if (BuildConfig.DEBUG) {
-            Log.d(TAG, "Connection state=${stateChange.current}")
-        }
         val errCode = stateChange.reason?.code ?: 0
         val errStatus = stateChange.reason?.statusCode ?: 0
-        if (errStatus == 401 || errCode == 40140 || errCode == 40142 || errCode == 40143) {
-            scope.launch {
-                refreshAuthorization("connection_${errCode}_${errStatus}")
+        val errMsg = stateChange.reason?.message.orEmpty()
+        Log.i(
+            FT_TAG,
+            "connState prev=${stateChange.previous} curr=${stateChange.current} reasonCode=$errCode status=$errStatus reasonMsg=$errMsg"
+        )
+        if (errCode == 40102) {
+            Log.e(FT_TAG, "Ably 40102 clientId conflict detected — verify ClientOptions.clientId is NOT set")
+        }
+        if (stateChange.current == ConnectionState.connected) {
+            val ctx = appContext
+            if (ctx != null) {
+                scope.launch {
+                    ensureConnected(ctx)
+                    flushPendingReads(ctx)
+                }
+            }
+        } else if ((errStatus == 401 || errCode == 40140 || errCode == 40142 || errCode == 40143) && errCode != 40102) {
+            val now = System.currentTimeMillis()
+            if (now - lastAuthRefreshAtMs >= AUTH_REFRESH_COOLDOWN_MS) {
+                refreshAuthorization("retry")
             }
         }
     }
@@ -169,7 +214,11 @@ object AblyManager : DefaultLifecycleObserver {
 
         val attachLifecycle = Runnable {
             runCatching {
-                ProcessLifecycleOwner.get().lifecycle.addObserver(this@AblyManager)
+                val lifecycle = ProcessLifecycleOwner.get().lifecycle
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    isAppInForeground = true
+                }
+                lifecycle.addObserver(this@AblyManager)
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -184,7 +233,7 @@ object AblyManager : DefaultLifecycleObserver {
         flagsObserverJob = scope.launch {
             AppFlagsRepository.flags.collect { flags ->
                 if (flags.chatAblyEnabled) {
-                    if (isAppInForeground) {
+                    if (isForegroundActive()) {
                         ensureConnected(appCtx)
                     }
                 } else {
@@ -194,12 +243,33 @@ object AblyManager : DefaultLifecycleObserver {
         }
     }
 
+    private fun isForegroundActive(): Boolean {
+        if (isAppInForeground) return true
+        val started = runCatching {
+            ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }.getOrDefault(false)
+        if (started) {
+            isAppInForeground = true
+        }
+        return isAppInForeground
+    }
+
+    private fun logOwnUidOnceIfNeeded(uid: String) {
+        val normalized = AblyProtocolHelper.normalizeUid(uid)
+        if (normalized.isBlank()) return
+        if (loggedOwnUidOnce != normalized) {
+            loggedOwnUidOnce = normalized
+            Log.i(FT_TAG, "myUid=$normalized inbox=${AblyProtocolHelper.formatInboxChannel(normalized)}")
+        }
+    }
+
     override fun onStart(owner: LifecycleOwner) {
         isAppInForeground = true
         val ctx = appContext ?: return
         if (!AppFlagsRepository.flags.value.chatAblyEnabled) return
         scope.launch {
             ensureConnected(ctx)
+            flushPendingReads(ctx)
         }
     }
 
@@ -214,15 +284,21 @@ object AblyManager : DefaultLifecycleObserver {
     fun onSessionReady(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
+        SupabaseSessionManager.getUserId(ctx)?.let(::logOwnUidOnceIfNeeded)
         if (!AppFlagsRepository.flags.value.chatAblyEnabled) return
-        if (!isAppInForeground) return
+        if (!isForegroundActive()) return
         scope.launch {
             ensureConnected(ctx)
+            flushPendingReads(ctx)
         }
     }
 
     fun resetForLogout() {
         lastTypingSentAtMs.clear()
+        pendingReadsByPeer.clear()
+        loggedOwnUidOnce = null
+        hasFetchedInitialToken.set(false)
+        pendingAuthReason = null
         clearAllTyping()
         scope.launch {
             shutdownClient()
@@ -230,9 +306,10 @@ object AblyManager : DefaultLifecycleObserver {
     }
 
     fun clearTypingForPeer(peerUserId: String) {
-        if (peerUserId.isBlank()) return
-        typingExpiryJobs.remove(peerUserId)?.cancel()
-        _typingPeers.update { it - peerUserId }
+        val key = AblyProtocolHelper.normalizeUid(peerUserId)
+        if (key.isBlank()) return
+        typingExpiryJobs.remove(key)?.cancel()
+        _typingPeers.update { it - key }
     }
 
     private fun clearAllTyping() {
@@ -246,18 +323,19 @@ object AblyManager : DefaultLifecycleObserver {
             shutdownClient()
             return false
         }
-        if (!isAppInForeground) {
+        if (!isForegroundActive()) {
             return false
         }
-        val uid = SupabaseSessionManager.getUserId(context)?.trim()?.takeIf { it.isNotBlank() }
-            ?: return false
+        val uid = AblyProtocolHelper.normalizeUid(SupabaseSessionManager.getUserId(context))
+            .takeIf { it.isNotBlank() } ?: return false
+        logOwnUidOnceIfNeeded(uid)
 
         return clientMutex.withLock {
-            if (!AppFlagsRepository.flags.value.chatAblyEnabled || !isAppInForeground) {
+            if (!AppFlagsRepository.flags.value.chatAblyEnabled || !isForegroundActive()) {
                 return@withLock false
             }
-            val currentUid = SupabaseSessionManager.getUserId(context)?.trim()?.takeIf { it.isNotBlank() }
-                ?: return@withLock false
+            val currentUid = AblyProtocolHelper.normalizeUid(SupabaseSessionManager.getUserId(context))
+                .takeIf { it.isNotBlank() } ?: return@withLock false
 
             if (ablyClient != null && activeUserId != currentUid) {
                 destroyClientLocked()
@@ -271,6 +349,9 @@ object AblyManager : DefaultLifecycleObserver {
                 ConnectionState.closed,
                 ConnectionState.suspended,
                 ConnectionState.failed -> {
+                    if (!hasFetchedInitialToken.get()) {
+                        pendingAuthReason = "first_connect"
+                    }
                     runCatching { client.connect() }
                 }
                 else -> Unit
@@ -295,6 +376,7 @@ object AblyManager : DefaultLifecycleObserver {
     }
 
     private fun createClientLocked(context: Context, uid: String): AblyRealtime {
+        val normalizedUid = AblyProtocolHelper.normalizeUid(uid)
         val options = ClientOptions().apply {
             autoConnect = false
             // Do NOT set clientId here: the server-minted Ably JWT defines clientId.
@@ -305,39 +387,83 @@ object AblyManager : DefaultLifecycleObserver {
         val client = AblyRealtime(options)
         client.connection.on(connectionListener)
         ablyClient = client
-        activeUserId = uid
+        activeUserId = normalizedUid
         _connectionState.value = client.connection.state
         return client
     }
 
     private fun subscribeInboxLocked(client: AblyRealtime, uid: String) {
-        val targetChannelName = "$INBOX_PREFIX$uid"
-        if (subscribedChannelName == targetChannelName && subscribedChannel != null) {
+        val targetChannelName = AblyProtocolHelper.formatInboxChannel(uid)
+        if (targetChannelName.isBlank()) return
+        val existingChannel = subscribedChannel
+        if (subscribedChannelName == targetChannelName && existingChannel != null) {
+            val state = existingChannel.state
+            if (state == ChannelState.attached || state == ChannelState.attaching) {
+                return
+            }
+            Log.i(FT_TAG, "reattaching channel=$targetChannelName from state=$state")
+            attachChannelInternal(existingChannel, targetChannelName)
             return
         }
         unsubscribeChannelLocked()
         val channel = client.channels.get(targetChannelName)
-        runCatching { channel.subscribe(channelMessageListener) }
+        runCatching {
+            channel.on(channelStateListener)
+            AblyProtocolHelper.ALL_EVENT_NAMES.forEach { eventName ->
+                channel.subscribe(eventName, channelMessageListener)
+            }
+        }
+        attachChannelInternal(channel, targetChannelName)
+        subscribedChannel = channel
+        subscribedChannelName = targetChannelName
+    }
+
+    private fun attachChannelInternal(channel: Channel, channelName: String) {
         runCatching {
             channel.attach(object : CompletionListener {
                 override fun onSuccess() {
-                    if (BuildConfig.DEBUG) {
-                        Log.d(TAG, "Subscribed to $targetChannelName")
-                    }
+                    Log.i(FT_TAG, "subscribed+attached channel=$channelName events=${AblyProtocolHelper.ALL_EVENT_NAMES.joinToString(",")}")
                 }
 
                 override fun onError(reason: ErrorInfo?) {
-                    Log.w(TAG, "Channel attach failed code=${reason?.code ?: -1} status=${reason?.statusCode ?: -1}")
+                    Log.w(
+                        FT_TAG,
+                        "channel attach failed channel=$channelName code=${reason?.code ?: -1} status=${reason?.statusCode ?: -1} msg=${reason?.message.orEmpty()}"
+                    )
                 }
             })
         }
-        subscribedChannel = channel
-        subscribedChannelName = targetChannelName
+    }
+
+    private suspend fun ensureChannelReadyForSubscribe(context: Context): Channel? {
+        if (!ensureConnected(context)) return null
+        val ch = subscribedChannel ?: return null
+        if (ch.state == ChannelState.attached) return ch
+        val channelName = subscribedChannelName ?: return ch
+        return kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+            suspendCancellableCoroutine { cont ->
+                try {
+                    ch.attach(object : CompletionListener {
+                        override fun onSuccess() {
+                            if (cont.isActive) cont.resume(ch)
+                        }
+
+                        override fun onError(reason: ErrorInfo?) {
+                            Log.w(FT_TAG, "ensureChannelReady attach failed channel=$channelName code=${reason?.code ?: -1}")
+                            if (cont.isActive) cont.resume(ch)
+                        }
+                    })
+                } catch (_: Exception) {
+                    if (cont.isActive) cont.resume(ch)
+                }
+            }
+        } ?: ch
     }
 
     private fun unsubscribeChannelLocked() {
         val ch = subscribedChannel
         if (ch != null) {
+            runCatching { ch.off(channelStateListener) }
             runCatching { ch.unsubscribe(channelMessageListener) }
             runCatching { ch.detach() }
         }
@@ -367,30 +493,54 @@ object AblyManager : DefaultLifecycleObserver {
 
     internal suspend fun refreshAuthorizationSuspend(context: Context, reason: String): Boolean {
         if (!AppFlagsRepository.flags.value.chatAblyEnabled) return false
+        val normalizedReason = normalizeAuthReason(reason)
         val client = ablyClient ?: run {
-            if (isAppInForeground) ensureConnected(context)
+            if (isForegroundActive()) ensureConnected(context)
             ablyClient
         } ?: return false
 
+        val now = System.currentTimeMillis()
+        if (normalizedReason != "retry" && normalizedReason != "block" && (now - lastAuthRefreshAtMs) < AUTH_REFRESH_COOLDOWN_MS) {
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "Skipping duplicate Ably authorize ($normalizedReason) within cooldown")
+            }
+            return true
+        }
+
         return authorizeMutex.withLock {
+            val nowInside = System.currentTimeMillis()
+            if (normalizedReason != "retry" && normalizedReason != "block" && (nowInside - lastAuthRefreshAtMs) < AUTH_REFRESH_COOLDOWN_MS) {
+                return@withLock true
+            }
             try {
-                if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "Refreshing Ably authorization ($reason)")
-                }
+                pendingAuthReason = normalizedReason
+                lastAuthRefreshAtMs = nowInside
+                Log.i(FT_TAG, "auth.authorize() reason=$normalizedReason")
                 client.auth.authorize(null, null)
                 true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Ably authorize failed ($reason): ${e.javaClass.simpleName}")
+                Log.w(FT_TAG, "auth.authorize() failed reason=$normalizedReason err=${e.javaClass.simpleName}")
                 false
             }
         }
     }
 
+    private fun normalizeAuthReason(reason: String): String {
+        val lower = reason.trim().lowercase()
+        return when {
+            lower == "first_connect" -> "first_connect"
+            lower == "expiry" -> "expiry"
+            lower == "new_conversation" -> "new_conversation"
+            lower.contains("block") -> "block"
+            else -> "retry"
+        }
+    }
+
     /**
      * Publishes an encrypted DM payload (`msg`) to `inbox:<peerUserId>`.
-     * Retries once after refreshing the Ably JWT on 401/403 capability/auth errors.
+     * Retries once after calling `auth.authorize()` on 40160 / 401 / 403 errors.
      */
     suspend fun publishMessage(
         context: Context,
@@ -403,41 +553,117 @@ object AblyManager : DefaultLifecycleObserver {
         if (!AppFlagsRepository.flags.value.chatAblyEnabled) {
             return@withContext Result.failure(IllegalStateException("Ably disabled"))
         }
-        if (peerUserId.isBlank() || cid.isBlank() || ciphertext.isBlank()) {
+        val peerUid = AblyProtocolHelper.normalizeUid(peerUserId)
+        if (peerUid.isBlank() || cid.isBlank() || ciphertext.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Invalid message arguments"))
         }
-        if (BlockRepository.isBlockedLocally(peerUserId)) {
+        if (BlockRepository.isBlockedLocally(peerUid)) {
             return@withContext Result.failure(UserBlockedException())
         }
-        if (!ensureConnected(context)) {
+        if (ensureChannelReadyForSubscribe(context) == null) {
             return@withContext Result.failure(IOException("Ably client not connected"))
         }
         val client = ablyClient ?: return@withContext Result.failure(IOException("Ably client unavailable"))
         val payload = buildMsgPayloadJson(cid = cid, ct = ciphertext, n = nonce, t = messageType)
-
-        var firstResult = publishRawEvent(client, "$INBOX_PREFIX$peerUserId", EVENT_MSG, payload)
-        if (firstResult.isFailure) {
-            val err = firstResult.exceptionOrNull()
-            if (isAuthOrCapabilityError(err)) {
-                val refreshed = refreshAuthorizationSuspend(context, "publish_retry")
-                if (refreshed) {
-                    firstResult = publishRawEvent(client, "$INBOX_PREFIX$peerUserId", EVENT_MSG, payload)
-                }
-            }
-        }
-        firstResult
+        val channelName = AblyProtocolHelper.formatInboxChannel(peerUid)
+        publishWithAuthRetry(context, client, channelName, AblyProtocolHelper.EVENT_MSG, payload)
     }
 
     fun publishAckAsync(context: Context, peerUserId: String, cid: String) {
         if (!AppFlagsRepository.flags.value.chatAblyEnabled) return
-        if (peerUserId.isBlank() || cid.isBlank()) return
-        if (BlockRepository.isBlockedLocally(peerUserId)) return
+        val peerUid = AblyProtocolHelper.normalizeUid(peerUserId)
+        if (peerUid.isBlank() || cid.isBlank()) return
+        if (BlockRepository.isBlockedLocally(peerUid)) return
         val appCtx = context.applicationContext
         scope.launch {
             if (!ensureConnected(appCtx)) return@launch
             val client = ablyClient ?: return@launch
             val payload = JSONObject().apply { put("cid", cid) }.toString()
-            publishRawEvent(client, "$INBOX_PREFIX$peerUserId", EVENT_ACK, payload)
+            val channelName = AblyProtocolHelper.formatInboxChannel(peerUid)
+            publishWithAuthRetry(appCtx, client, channelName, AblyProtocolHelper.EVENT_ACK, payload)
+        }
+    }
+
+    fun publishReadAsync(
+        context: Context,
+        peerUserId: String,
+        upToCid: String,
+        cids: List<String> = emptyList()
+    ) {
+        if (!AppFlagsRepository.flags.value.chatAblyEnabled) return
+        if (!ChatPreferencesManager.isReadReceiptsEnabled()) return
+        val peerUid = AblyProtocolHelper.normalizeUid(peerUserId)
+        if (peerUid.isBlank() || (upToCid.isBlank() && cids.isEmpty())) return
+        if (BlockRepository.isBlockedLocally(peerUid)) return
+
+        // Queue immediately so if offline/publish fails it will flush on reconnect.
+        queuePendingRead(peerUid, upToCid, cids)
+
+        val appCtx = context.applicationContext
+        scope.launch {
+            flushPendingReadForPeer(appCtx, peerUid)
+        }
+    }
+
+    internal fun queuePendingRead(
+        peerUserId: String,
+        upToCid: String,
+        cids: List<String>
+    ) {
+        val peerUid = AblyProtocolHelper.normalizeUid(peerUserId)
+        if (peerUid.isBlank()) return
+        pendingReadsByPeer.compute(peerUid) { _, existing ->
+            AblyProtocolHelper.mergePendingRead(existing, upToCid, cids)
+        }
+    }
+
+    internal fun pendingReadsSnapshot(): Map<String, AblyProtocolHelper.ParsedReadPayload> =
+        pendingReadsByPeer.toMap()
+
+    internal fun clearPendingReadsForTest() {
+        pendingReadsByPeer.clear()
+    }
+
+    private suspend fun flushPendingReads(context: Context) {
+        if (!AppFlagsRepository.flags.value.chatAblyEnabled) return
+        if (!ChatPreferencesManager.isReadReceiptsEnabled()) {
+            pendingReadsByPeer.clear()
+            return
+        }
+        val peers = pendingReadsByPeer.keys().toList()
+        for (peerUid in peers) {
+            flushPendingReadForPeer(context, peerUid)
+        }
+    }
+
+    private suspend fun flushPendingReadForPeer(context: Context, peerUid: String) {
+        if (!AppFlagsRepository.flags.value.chatAblyEnabled) return
+        if (!ChatPreferencesManager.isReadReceiptsEnabled()) {
+            pendingReadsByPeer.remove(peerUid)
+            return
+        }
+        if (BlockRepository.isBlockedLocally(peerUid)) {
+            pendingReadsByPeer.remove(peerUid)
+            return
+        }
+        val snapshot = pendingReadsByPeer[peerUid] ?: return
+        if (!ensureConnected(context)) return
+        val client = ablyClient ?: return
+        if (client.connection.state != ConnectionState.connected) return
+
+        val payload = AblyProtocolHelper.buildReadPayloadJson(snapshot.upToCid, snapshot.cids)
+        val channelName = AblyProtocolHelper.formatInboxChannel(peerUid)
+        val result = publishWithAuthRetry(context, client, channelName, AblyProtocolHelper.EVENT_READ, payload)
+        if (result.isSuccess) {
+            pendingReadsByPeer.computeIfPresent(peerUid) { _, current ->
+                // Keep any newer queued cids added while the publish was in flight
+                val remainingCids = current.cids.filterNot { it in snapshot.cids }
+                if (remainingCids.isEmpty() && current.upToCid == snapshot.upToCid) {
+                    null
+                } else {
+                    AblyProtocolHelper.ParsedReadPayload(current.upToCid, remainingCids)
+                }
+            }
         }
     }
 
@@ -447,17 +673,19 @@ object AblyManager : DefaultLifecycleObserver {
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         if (!AppFlagsRepository.flags.value.chatAblyEnabled) return false
-        if (peerUserId.isBlank()) return false
-        if (BlockRepository.isBlockedLocally(peerUserId)) return false
-        val uid = SupabaseSessionManager.getUserId(context)?.trim().orEmpty()
-        if (uid.isBlank() || peerUserId == uid) return false
-        if (!shouldEmitTyping(peerUserId, nowMs)) return false
+        val peerUid = AblyProtocolHelper.normalizeUid(peerUserId)
+        if (peerUid.isBlank()) return false
+        if (BlockRepository.isBlockedLocally(peerUid)) return false
+        val uid = AblyProtocolHelper.normalizeUid(SupabaseSessionManager.getUserId(context))
+        if (uid.isBlank() || peerUid == uid) return false
+        if (!shouldEmitTyping(peerUid, nowMs)) return false
 
         val appCtx = context.applicationContext
         scope.launch {
             if (!ensureConnected(appCtx)) return@launch
             val client = ablyClient ?: return@launch
-            publishRawEvent(client, "$INBOX_PREFIX$peerUserId", EVENT_TYPING, "{}")
+            val channelName = AblyProtocolHelper.formatInboxChannel(peerUid)
+            publishWithAuthRetry(appCtx, client, channelName, AblyProtocolHelper.EVENT_TYPING, "{}")
         }
         return true
     }
@@ -467,17 +695,58 @@ object AblyManager : DefaultLifecycleObserver {
         nowMs: Long,
         debounceMs: Long = TYPING_SEND_DEBOUNCE_MS
     ): Boolean {
-        val prev = lastTypingSentAtMs[peerUserId]
+        val key = AblyProtocolHelper.normalizeUid(peerUserId)
+        if (key.isBlank()) return false
+        val prev = lastTypingSentAtMs[key]
         if (prev != null && (nowMs - prev) < debounceMs) {
             return false
         }
-        lastTypingSentAtMs[peerUserId] = nowMs
+        lastTypingSentAtMs[key] = nowMs
         return true
     }
 
     internal fun resetTypingStateForTest() {
         lastTypingSentAtMs.clear()
+        pendingReadsByPeer.clear()
         clearAllTyping()
+    }
+
+    private suspend fun publishWithAuthRetry(
+        context: Context,
+        client: AblyRealtime,
+        channelName: String,
+        eventName: String,
+        payloadJson: String
+    ): Result<Unit> {
+        var result = publishRawEvent(client, channelName, eventName, payloadJson)
+        if (result.isFailure) {
+            val err = result.exceptionOrNull()
+            val info = (err as? AblyPublishException)?.errorInfo
+            Log.w(
+                FT_TAG,
+                "publish event=$eventName channel=$channelName success=false code=${info?.code ?: -1} status=${info?.statusCode ?: -1} msg=${info?.message ?: err?.javaClass?.simpleName.orEmpty()}"
+            )
+            if (isAuthOrCapabilityError(err)) {
+                Log.w(FT_TAG, "publish event=$eventName channel=$channelName got auth/capability error (${info?.code ?: info?.statusCode}) -> calling auth.authorize() and retrying once")
+                val refreshed = refreshAuthorizationSuspend(context, "retry")
+                if (refreshed) {
+                    result = publishRawEvent(client, channelName, eventName, payloadJson)
+                    if (result.isSuccess) {
+                        Log.i(FT_TAG, "publish event=$eventName channel=$channelName success=true (after authorize retry)")
+                    } else {
+                        val retryErr = result.exceptionOrNull()
+                        val retryInfo = (retryErr as? AblyPublishException)?.errorInfo
+                        Log.w(
+                            FT_TAG,
+                            "publish retry failed event=$eventName channel=$channelName code=${retryInfo?.code ?: -1} status=${retryInfo?.statusCode ?: -1}"
+                        )
+                    }
+                }
+            }
+        } else {
+            Log.i(FT_TAG, "publish event=$eventName channel=$channelName success=true")
+        }
+        return result
     }
 
     private suspend fun publishRawEvent(
@@ -522,10 +791,14 @@ object AblyManager : DefaultLifecycleObserver {
 
     internal fun handleIncomingChannelMessage(message: Message) {
         if (!AppFlagsRepository.flags.value.chatAblyEnabled) return
+        val rawClientId = message.clientId?.trim().orEmpty()
+        val chName = subscribedChannelName ?: "inbox:unknown"
+        Log.i(FT_TAG, "recv channel=$chName event=${message.name} clientId=${rawClientId.ifBlank { "null" }}")
+
         // Authoritative sender comes strictly from Ably-verified message.clientId.
-        val senderId = message.clientId?.trim().orEmpty()
+        val senderId = AblyProtocolHelper.normalizeUid(rawClientId)
         if (senderId.isBlank()) {
-            Log.w(TAG, "Dropping Ably event without clientId")
+            Log.w(FT_TAG, "Dropping Ably event=${message.name} without clientId")
             return
         }
         val selfId = activeUserId
@@ -533,15 +806,13 @@ object AblyManager : DefaultLifecycleObserver {
             return
         }
         if (BlockRepository.isBlockedLocally(senderId)) {
-            if (BuildConfig.DEBUG) {
-                Log.d(TAG, "Dropped Ably event from blocked peer")
-            }
+            Log.i(FT_TAG, "Dropped Ably event=${message.name} from blocked peer")
             return
         }
 
         when (message.name) {
-            EVENT_TYPING -> onIncomingTyping(senderId)
-            EVENT_ACK -> {
+            AblyProtocolHelper.EVENT_TYPING -> onIncomingTyping(senderId)
+            AblyProtocolHelper.EVENT_ACK -> {
                 val json = parseAblyPayloadJson(message.data) ?: return
                 val cid = json.optString("cid").trim()
                 if (cid.isBlank()) return
@@ -550,7 +821,19 @@ object AblyManager : DefaultLifecycleObserver {
                     handler.onAblyAckReceived(cid = cid, senderId = senderId)
                 }
             }
-            EVENT_MSG -> {
+            AblyProtocolHelper.EVENT_READ -> {
+                val json = parseAblyPayloadJson(message.data) ?: return
+                val parsed = AblyProtocolHelper.parseReadPayload(json) ?: return
+                val handler = incomingHandler ?: return
+                scope.launch {
+                    handler.onAblyReadReceived(
+                        senderId = senderId,
+                        upToCid = parsed.upToCid,
+                        cids = parsed.cids
+                    )
+                }
+            }
+            AblyProtocolHelper.EVENT_MSG -> {
                 val json = parseAblyPayloadJson(message.data) ?: return
                 val cid = json.optString("cid").trim()
                 val ct = json.optString("ct").trim()
@@ -577,21 +860,24 @@ object AblyManager : DefaultLifecycleObserver {
     }
 
     internal fun onIncomingTyping(senderId: String, ttlMs: Long = TYPING_DISPLAY_TTL_MS) {
-        if (senderId.isBlank() || BlockRepository.isBlockedLocally(senderId)) return
+        val peerKey = AblyProtocolHelper.normalizeUid(senderId)
+        if (peerKey.isBlank() || BlockRepository.isBlockedLocally(peerKey)) return
         val expiresAt = System.currentTimeMillis() + ttlMs
-        _typingPeers.update { it + (senderId to expiresAt) }
-        typingExpiryJobs.remove(senderId)?.cancel()
-        typingExpiryJobs[senderId] = scope.launch {
+        _typingPeers.update { it + (peerKey to expiresAt) }
+        typingExpiryJobs.remove(peerKey)?.cancel()
+        typingExpiryJobs[peerKey] = scope.launch {
             delay(ttlMs)
             _typingPeers.update { current ->
-                val recorded = current[senderId]
-                if (recorded == expiresAt) current - senderId else current
+                val recorded = current[peerKey]
+                if (recorded == expiresAt) current - peerKey else current
             }
-            typingExpiryJobs.remove(senderId)
+            typingExpiryJobs.remove(peerKey)
         }
     }
 
     private fun fetchAblyTokenBlocking(context: Context): String {
+        val reason = pendingAuthReason ?: if (hasFetchedInitialToken.get()) "expiry" else "first_connect"
+        pendingAuthReason = null
         val url = "${SupabaseClient.baseUrl}functions/v1/ably-token"
         var attempt = 0
         var lastStatus = -1
@@ -606,6 +892,7 @@ object AblyManager : DefaultLifecycleObserver {
                 SupabaseSessionManager.getAuthenticatedBearerToken(context)
             }
             if (bearer.isNullOrBlank()) {
+                Log.w(FT_TAG, "authCallback reason=$reason tokenReceived=false httpStatus=401 (no_session)")
                 throw AblyException.fromErrorInfo(ErrorInfo("Not authenticated", 401, 40100))
             }
 
@@ -623,6 +910,8 @@ object AblyManager : DefaultLifecycleObserver {
                     if (resp.isSuccessful) {
                         val token = parseAblyTokenFromJson(bodyStr)
                         if (!token.isNullOrBlank()) {
+                            hasFetchedInitialToken.set(true)
+                            Log.i(FT_TAG, "authCallback reason=$reason tokenReceived=true httpStatus=${resp.code}")
                             return token
                         }
                         lastErr = "Empty Ably token response"
@@ -631,6 +920,7 @@ object AblyManager : DefaultLifecycleObserver {
                         return@use
                     } else {
                         lastErr = "ably-token HTTP ${resp.code}"
+                        Log.w(FT_TAG, "authCallback reason=$reason tokenReceived=false httpStatus=${resp.code}")
                         throw AblyException.fromErrorInfo(ErrorInfo(lastErr, resp.code, 40100))
                     }
                 }
@@ -638,10 +928,12 @@ object AblyManager : DefaultLifecycleObserver {
                 throw ae
             } catch (e: Exception) {
                 lastErr = "ably-token ${e.javaClass.simpleName}"
+                Log.w(FT_TAG, "authCallback reason=$reason tokenReceived=false httpStatus=$lastStatus err=${e.javaClass.simpleName}")
                 throw AblyException.fromErrorInfo(ErrorInfo(lastErr, if (lastStatus > 0) lastStatus else 500, 50000))
             }
             attempt++
         }
+        Log.w(FT_TAG, "authCallback reason=$reason tokenReceived=false httpStatus=$lastStatus")
         throw AblyException.fromErrorInfo(ErrorInfo(lastErr, if (lastStatus > 0) lastStatus else 401, 40100))
     }
 

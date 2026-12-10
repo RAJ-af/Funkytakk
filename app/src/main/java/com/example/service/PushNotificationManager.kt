@@ -836,6 +836,8 @@ object PushNotificationManager : DefaultLifecycleObserver {
         try { com.example.ModerationManager.resetForLogout() } catch (_: Exception) {}
         try { com.example.realtime.VoiceRoomRealtimeManager.resetForLogout() } catch (_: Exception) {}
         try { com.example.realtime.AblyManager.resetForLogout() } catch (_: Exception) {}
+        try { com.example.hub.GameHubRepository.onSignedOut() } catch (_: Exception) {}
+        try { com.example.stories.StoriesNotesRepository.clearOnSignOut() } catch (_: Exception) {}
         try { com.example.data.AppCacheStore.clearAll(appCtx) } catch (_: Exception) {}
         try { com.example.data.StartupPrefsStore.clearSessionOnLogout(appCtx) } catch (_: Exception) {}
         try { coil.Coil.imageLoader(appCtx).memoryCache?.clear() } catch (_: Exception) {}

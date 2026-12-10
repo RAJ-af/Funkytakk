@@ -71,8 +71,20 @@ interface DmMessageDao {
     @Query("UPDATE dm_messages SET status = 'SENT', failReason = NULL, retryCount = 0, nextRetryAt = 0 WHERE id = :id AND status IN ('SENDING', 'FAILED')")
     suspend fun markSentIfPending(id: String)
 
-    @Query("UPDATE dm_messages SET status = 'DELIVERED', failReason = NULL WHERE (id = :idOrClientId OR clientId = :idOrClientId) AND isOutgoing = 1 AND status != 'DELIVERED'")
+    @Query("UPDATE dm_messages SET status = 'DELIVERED', failReason = NULL WHERE (id = :idOrClientId OR clientId = :idOrClientId) AND isOutgoing = 1 AND status NOT IN ('DELIVERED', 'READ')")
     suspend fun markDelivered(idOrClientId: String): Int
+
+    @Query("SELECT * FROM dm_messages WHERE (id = :idOrClientId OR clientId = :idOrClientId) AND isOutgoing = 1 LIMIT 1")
+    suspend fun getOutgoingMessageByIdOrClientId(idOrClientId: String): LocalDmMessage?
+
+    @Query("UPDATE dm_messages SET status = 'READ', failReason = NULL WHERE (id IN (:idsOrClientIds) OR clientId IN (:idsOrClientIds)) AND isOutgoing = 1 AND status != 'READ'")
+    suspend fun markReadByIds(idsOrClientIds: List<String>): Int
+
+    @Query("UPDATE dm_messages SET status = 'READ', failReason = NULL WHERE conversationId = :conversationId AND isOutgoing = 1 AND timestamp <= :upToTimestamp AND status != 'READ'")
+    suspend fun markReadUpToTimestamp(conversationId: String, upToTimestamp: Long): Int
+
+    @Query("UPDATE dm_messages SET status = 'READ', failReason = NULL WHERE LOWER(recipientId) = LOWER(:recipientId) AND isOutgoing = 1 AND timestamp <= :upToTimestamp AND status != 'READ'")
+    suspend fun markReadUpToTimestampForRecipient(recipientId: String, upToTimestamp: Long): Int
 
     @Query("UPDATE dm_messages SET conversationId = :newConversationId WHERE conversationId = :oldConversationId")
     suspend fun updateMessagesConversationId(oldConversationId: String, newConversationId: String)

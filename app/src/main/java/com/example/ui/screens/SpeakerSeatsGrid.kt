@@ -510,11 +510,19 @@ fun VoiceSpeakerItem(
             }
             if (speaker.isMuted || speaker.isHostAway) {
                 Spacer(modifier = Modifier.width(4.dp))
-                CustomMicIcon(
-                    tint = if (effectiveDark) Color.White.copy(alpha = 0.65f) else Color(0xFF64748B),
-                    isMuted = true,
-                    modifier = Modifier.size(11.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (effectiveDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.08f))
+                        .padding(3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CustomMicIcon(
+                        tint = if (effectiveDark) Color.White.copy(alpha = 0.78f) else Color(0xFF64748B),
+                        isMuted = true,
+                        modifier = Modifier.size(10.dp)
+                    )
+                }
             }
         }
     }

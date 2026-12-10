@@ -157,15 +157,15 @@ fun YeetalkRoomTopHeader(
     modifier: Modifier = Modifier
 ) {
     val pillBg = when {
-        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xFF0B1020).copy(alpha = 0.56f)
+        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xFF0B1020).copy(alpha = 0.62f)
         currentTheme.isNeonLuxe -> currentTheme.cardBgColor
-        currentTheme.isDark -> Color(0xFF0A101E).copy(alpha = 0.42f)
-        else -> Color.White.copy(alpha = 0.80f)
+        currentTheme.isDark -> Color(0xFF0A101E).copy(alpha = 0.48f)
+        else -> Color.White.copy(alpha = 0.84f)
     }
     val pillBorder = when {
         currentTheme.isNeonLuxe -> currentTheme.cardBorderColor
-        currentTheme.isDark -> Color.White.copy(alpha = 0.14f)
-        else -> Color.White.copy(alpha = 0.94f)
+        currentTheme.isDark -> Color.White.copy(alpha = 0.16f)
+        else -> Color.White.copy(alpha = 0.96f)
     }
     val textColor = currentTheme.primaryTextColor
     val subTextColor = currentTheme.secondaryTextColor
@@ -173,7 +173,7 @@ fun YeetalkRoomTopHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -182,16 +182,16 @@ fun YeetalkRoomTopHeader(
             modifier = Modifier
                 .weight(1f, fill = false)
                 .padding(end = 8.dp)
-                .heightIn(min = 44.dp)
+                .heightIn(min = 46.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(pillBg)
-                .border(0.8.dp, pillBorder, RoundedCornerShape(24.dp))
-                .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                .border(0.9.dp, pillBorder, RoundedCornerShape(24.dp))
+                .padding(start = 4.dp, end = 7.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .clickable { onBackClick() }
                     .testTag("room_header_back_button"),
@@ -230,12 +230,12 @@ fun YeetalkRoomTopHeader(
 
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
                     .background(
                         when {
-                            currentTheme.isNeonLuxe && currentTheme.isDark -> currentTheme.accentColor.copy(alpha = 0.16f)
-                            currentTheme.isDark -> Color.White.copy(alpha = 0.12f)
+                            currentTheme.isNeonLuxe && currentTheme.isDark -> currentTheme.accentColor.copy(alpha = 0.18f)
+                            currentTheme.isDark -> Color.White.copy(alpha = 0.13f)
                             else -> currentTheme.accentColor.copy(alpha = 0.14f)
                         }
                     )
@@ -244,7 +244,7 @@ fun YeetalkRoomTopHeader(
                 contentAlignment = Alignment.Center
             ) {
                 CustomBriefcaseOutlineIcon(
-                    tint = textColor.copy(alpha = 0.90f),
+                    tint = textColor.copy(alpha = 0.92f),
                     modifier = Modifier.size(15.dp)
                 )
             }
@@ -255,19 +255,27 @@ fun YeetalkRoomTopHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            // Flame / Activity pill
+            // Flame / Activity pill with subtle live dot
             Row(
                 modifier = Modifier
-                    .heightIn(min = 36.dp)
+                    .heightIn(min = 38.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(pillBg)
-                    .border(0.8.dp, pillBorder, RoundedCornerShape(20.dp))
+                    .border(0.9.dp, pillBorder, RoundedCornerShape(20.dp))
                     .clickable { onToolsClick() }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
                     .testTag("room_header_live_pill"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                if (realPeopleCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF22C55E))
+                    )
+                }
                 YeetalkMiniFlameIcon(
                     useNeonLuxe = currentTheme.isNeonLuxe,
                     modifier = Modifier.size(14.dp)
@@ -993,20 +1001,20 @@ fun YeetalkBottomBar(
     modifier: Modifier = Modifier
 ) {
     val pillBg = when {
-        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xFF0B1020).copy(alpha = 0.56f)
+        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xFF0B1020).copy(alpha = 0.62f)
         currentTheme.isNeonLuxe -> currentTheme.cardBgColor
-        currentTheme.isDark -> Color(0xFF0A101E).copy(alpha = 0.42f)
-        else -> Color.White.copy(alpha = 0.88f)
+        currentTheme.isDark -> Color(0xFF0A101E).copy(alpha = 0.48f)
+        else -> Color.White.copy(alpha = 0.90f)
     }
     val pillBorder = when {
-        isImeVisible -> currentTheme.accentColor.copy(alpha = 0.72f)
+        isImeVisible -> currentTheme.accentColor.copy(alpha = 0.78f)
         currentTheme.isNeonLuxe -> currentTheme.cardBorderColor
-        currentTheme.isDark -> Color.White.copy(alpha = 0.14f)
-        else -> Color.White.copy(alpha = 0.96f)
+        currentTheme.isDark -> Color.White.copy(alpha = 0.16f)
+        else -> Color.White.copy(alpha = 0.98f)
     }
     val iconTint = when {
-        currentTheme.isNeonLuxe -> currentTheme.primaryTextColor.copy(alpha = 0.92f)
-        currentTheme.isDark -> Color.White.copy(alpha = 0.92f)
+        currentTheme.isNeonLuxe -> currentTheme.primaryTextColor.copy(alpha = 0.94f)
+        currentTheme.isDark -> Color.White.copy(alpha = 0.94f)
         else -> Color(0xFF1E293B)
     }
 
@@ -1016,7 +1024,7 @@ fun YeetalkBottomBar(
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("room_bottom_bar"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         // Inline "Say something..." / "Talking..." input capsule
         Row(
@@ -1025,7 +1033,7 @@ fun YeetalkBottomBar(
                 .heightIn(min = 44.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(pillBg)
-                .border(0.8.dp, pillBorder, RoundedCornerShape(22.dp))
+                .border(0.9.dp, pillBorder, RoundedCornerShape(22.dp))
                 .clickable(enabled = !isChatBlocked) {
                     try {
                         focusRequester.requestFocus()
@@ -1209,7 +1217,7 @@ private fun YeetalkBottomCircleButton(
 ) {
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled) { onClick() }
             .testTag(testTagName),
@@ -1220,7 +1228,7 @@ private fun YeetalkBottomCircleButton(
                 .size(38.dp)
                 .clip(CircleShape)
                 .background(bgColor)
-                .border(0.8.dp, borderColor, CircleShape),
+                .border(0.9.dp, borderColor, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             content()

@@ -348,6 +348,7 @@ class ChatAblyStage1AndRestoreTest {
         AppFlagsRepository.setDebugChatAblyOverride(false)
         var receivedCount = 0
         var ackCount = 0
+        var readCount = 0
         var lastSenderSeen: String? = null
         AblyManager.registerIncomingHandler(object : AblyManager.IncomingMessageHandler {
             override suspend fun onAblyMessageReceived(
@@ -365,6 +366,14 @@ class ChatAblyStage1AndRestoreTest {
 
             override suspend fun onAblyAckReceived(cid: String, senderId: String) {
                 ackCount++
+            }
+
+            override suspend fun onAblyReadReceived(
+                senderId: String,
+                upToCid: String,
+                cids: List<String>
+            ) {
+                readCount++
             }
         })
 
@@ -418,6 +427,15 @@ class ChatAblyStage1AndRestoreTest {
         AblyManager.handleIncomingChannelMessage(ackMsg)
         delay(80L)
         assertEquals(1, ackCount)
+
+        // Read callback triggers handler
+        val readMsg = Message("read", """{"upToCid":"m1","cids":["m1"]}""").apply {
+            clientId = "unblocked_peer"
+            timestamp = 999999L
+        }
+        AblyManager.handleIncomingChannelMessage(readMsg)
+        delay(80L)
+        assertEquals(1, readCount)
 
         // Cleanup prefs
         ChatPreferencesManager.unblockUser(context, "real_sender_uuid")

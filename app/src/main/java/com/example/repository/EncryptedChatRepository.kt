@@ -8,6 +8,7 @@ import com.example.ActiveUserManager
 import com.example.AppFlagsRepository
 import com.example.AppwriteUploader
 import com.example.BuildConfig
+import com.example.ChatPreferencesManager
 import com.example.CloudinaryUploader
 import com.example.CreateSignedUrlRequest
 import com.example.GetOrCreateDmConversationRequest
@@ -486,9 +487,16 @@ object EncryptedChatRepository : AblyManager.IncomingMessageHandler {
 
     override suspend fun onAblyAckReceived(cid: String, senderId: String) {
         if (cid.isBlank()) return
+        val normSender = com.example.realtime.AblyProtocolHelper.normalizeUid(senderId)
         _optimisticMessages.update { list ->
             list.map { msg ->
-                if ((msg.id == cid || msg.clientId == cid) && msg.isOutgoing && msg.status != LocalMessageStatus.DELIVERED) {
+                if ((msg.id == cid || msg.clientId == cid) &&
+                    msg.isOutgoing &&
+                    com.example.realtime.AblyProtocolHelper.canAdvanceOutgoingStatus(
+                        msg.status,
+                        LocalMessageStatus.DELIVERED
+                    )
+                ) {
                     msg.copy(status = LocalMessageStatus.DELIVERED, failReason = null)
                 } else {
                     msg
@@ -497,8 +505,60 @@ object EncryptedChatRepository : AblyManager.IncomingMessageHandler {
         }
         val db = database ?: return
         val existing = db.messageDao().getMessage(cid) ?: db.messageDao().getMessageByClientId(cid) ?: return
-        if (existing.isOutgoing && (existing.recipientId.isBlank() || senderId.isBlank() || existing.recipientId == senderId)) {
-            db.messageDao().markDelivered(cid)
+        val normRecip = com.example.realtime.AblyProtocolHelper.normalizeUid(existing.recipientId)
+        if (existing.isOutgoing && (normRecip.isBlank() || normSender.isBlank() || normRecip == normSender)) {
+            if (com.example.realtime.AblyProtocolHelper.canAdvanceOutgoingStatus(
+                    existing.status,
+                    LocalMessageStatus.DELIVERED
+                )
+            ) {
+                db.messageDao().markDelivered(cid)
+            }
+        }
+    }
+
+    override suspend fun onAblyReadReceived(senderId: String, upToCid: String, cids: List<String>) {
+        // WhatsApp parity: when Read receipts is OFF, user neither sends read nor sees blue ticks.
+        if (!ChatPreferencesManager.isReadReceiptsEnabled()) return
+        val normSender = com.example.realtime.AblyProtocolHelper.normalizeUid(senderId)
+        val cleanCids = (cids + listOfNotNull(upToCid.takeIf { it.isNotBlank() }))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (cleanCids.isEmpty()) return
+
+        _optimisticMessages.update { list ->
+            list.map { msg ->
+                val msgKey = msg.clientId?.takeIf { it.isNotBlank() } ?: msg.id
+                val normRecip = com.example.realtime.AblyProtocolHelper.normalizeUid(msg.recipientId)
+                val peerMatches = normSender.isBlank() || normRecip.isBlank() || normRecip == normSender
+                if (msg.isOutgoing && peerMatches && (msg.id in cleanCids || msgKey in cleanCids)) {
+                    msg.copy(status = LocalMessageStatus.READ, failReason = null)
+                } else {
+                    msg
+                }
+            }
+        }
+
+        val db = database ?: return
+        if (cleanCids.isNotEmpty()) {
+            db.messageDao().markReadByIds(cleanCids)
+        }
+        if (upToCid.isNotBlank()) {
+            val anchor = db.messageDao().getOutgoingMessageByIdOrClientId(upToCid)
+            if (anchor != null) {
+                val anchorRecip = com.example.realtime.AblyProtocolHelper.normalizeUid(anchor.recipientId)
+                if (normSender.isBlank() || anchorRecip.isBlank() || anchorRecip == normSender) {
+                    db.messageDao().markReadUpToTimestamp(anchor.conversationId, anchor.timestamp)
+                }
+            } else if (normSender.isNotBlank()) {
+                // Fallback if anchor message matched only by recipient timestamp later
+                val cidTargets = cleanCids.firstOrNull { db.messageDao().getOutgoingMessageByIdOrClientId(it) != null }
+                    ?.let { db.messageDao().getOutgoingMessageByIdOrClientId(it) }
+                if (cidTargets != null) {
+                    db.messageDao().markReadUpToTimestampForRecipient(normSender, cidTargets.timestamp)
+                }
+            }
         }
     }
 
@@ -1800,9 +1860,10 @@ object EncryptedChatRepository : AblyManager.IncomingMessageHandler {
             val serverConvId = parseUuidResponse(rpcResp.body()?.string()?.trim().orEmpty())
                 ?: return Result.failure(IllegalStateException("Invalid conversation ID returned"))
             verifiedServerConvIds.add(serverConvId)
+            val existingByServerId = db.conversationDao().getConversation(serverConvId)
             if (serverConvId != localConversationId) {
                 migrateTempConversation(db, localConversationId, serverConvId)
-                if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+                if (existingByServerId == null && AppFlagsRepository.flags.value.chatAblyEnabled) {
                     AblyManager.refreshAuthorizationSuspend(context, "new_conversation")
                 }
             }
@@ -1823,12 +1884,13 @@ object EncryptedChatRepository : AblyManager.IncomingMessageHandler {
         }
         val serverConvId = parseUuidResponse(rpcResp.body()?.string()?.trim().orEmpty())
             ?: return Result.failure(IllegalStateException("Invalid conversation ID returned"))
+        val existingByServerId = db.conversationDao().getConversation(serverConvId)
         verifiedServerConvIds.add(serverConvId)
         offlineTempConvIds.remove(localConversationId)
         if (serverConvId != localConversationId) {
             migrateTempConversation(db, localConversationId, serverConvId)
         }
-        if (AppFlagsRepository.flags.value.chatAblyEnabled) {
+        if (existingByServerId == null && AppFlagsRepository.flags.value.chatAblyEnabled) {
             AblyManager.refreshAuthorizationSuspend(context, "new_conversation")
         }
         return Result.success(serverConvId)
@@ -2231,7 +2293,10 @@ object EncryptedChatRepository : AblyManager.IncomingMessageHandler {
                 while (attempt < maxAttempts) {
                     val currentRow = db.messageDao().getMessage(initialMessageId)
                         ?: return@withLock Result.failure(IllegalStateException("Message deleted"))
-                    if (currentRow.status == LocalMessageStatus.SENT || currentRow.status == LocalMessageStatus.DELIVERED) {
+                    if (currentRow.status == LocalMessageStatus.SENT ||
+                        currentRow.status == LocalMessageStatus.DELIVERED ||
+                        currentRow.status == LocalMessageStatus.READ
+                    ) {
                         return@withLock Result.success(currentRow)
                     }
 

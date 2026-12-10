@@ -2959,6 +2959,8 @@ class AuthViewModel : ViewModel() {
         _deletionStatus.value = DeletionStatusState.Idle
         _deletionReceipt.value = null
         com.example.realtime.RoomMicController.reset()
+        com.example.hub.GameHubRepository.onSignedOut()
+        com.example.stories.StoriesNotesRepository.clearOnSignOut()
         endVoiceSession()
         _authState.value = AuthState.Idle
         _sessionVerificationState.value = SessionVerificationState.Idle
@@ -3018,6 +3020,8 @@ class AuthViewModel : ViewModel() {
             com.example.gifting.GiftManager.resetForLogout()
             com.example.ModerationManager.resetForLogout()
             com.example.realtime.VoiceRoomRealtimeManager.resetForLogout()
+            com.example.hub.GameHubRepository.onSignedOut()
+            com.example.stories.StoriesNotesRepository.clearOnSignOut()
             com.example.realtime.AblyManager.resetForLogout()
         }
     }

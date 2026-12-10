@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +44,7 @@ fun ChatLongPressBottomSheet(
     val funkyColors = LocalFunkyColors.current
     val isMuted = ChatPreferencesManager.isChatMuted(chat.id)
     val isPinned = ChatPreferencesManager.isChatPinned(chat.id)
+    val isArchived = ChatPreferencesManager.isChatArchived(chat.id)
     val isBlocked = ChatPreferencesManager.isUserBlocked(chat.id)
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
@@ -147,6 +149,30 @@ fun ChatLongPressBottomSheet(
                 onClick = {
                     val mutedNow = ChatPreferencesManager.toggleMuteChat(context, chat.id)
                     Toast.makeText(context, if (mutedNow) "Notifications muted (Silent)" else "Notifications unmuted", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                }
+            )
+
+            // Action: Archive / Unarchive Chat
+            ChatCustomActionItem(
+                icon = {
+                    if (isArchived) {
+                        SoftUnarchiveIcon(size = 20.dp, color = funkyColors.ok)
+                    } else {
+                        SoftArchiveIcon(size = 20.dp, color = funkyColors.inkAccent)
+                    }
+                },
+                iconBg = if (isArchived) funkyColors.ok.copy(alpha = 0.14f) else funkyColors.soft,
+                title = if (isArchived) "Unarchive chat" else "Archive chat",
+                subtitle = if (isArchived) "Move ${chat.name} back to active chats" else "Hide from main list (swipe left anytime)",
+                modifier = Modifier.testTag("long_press_archive_action"),
+                onClick = {
+                    val nowArchived = ChatPreferencesManager.toggleArchiveChat(context, chat.id)
+                    Toast.makeText(
+                        context,
+                        if (nowArchived) "Chat archived" else "Chat unarchived",
+                        Toast.LENGTH_SHORT
+                    ).show()
                     onDismiss()
                 }
             )
@@ -621,12 +647,14 @@ private fun ChatCustomActionItem(
     title: String,
     subtitle: String,
     isDestructive: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val funkyColors = LocalFunkyColors.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(horizontal = 8.dp, vertical = 10.dp),

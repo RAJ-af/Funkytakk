@@ -44,6 +44,8 @@ fun HomeHeader(
     onJoinWithCode: () -> Unit
 ) {
     val unreadNotifications by NotificationsManager.unreadCount.collectAsState()
+    val unreadStoryReactions by com.example.stories.StoriesNotesRepository.unreadReactionCount.collectAsState()
+    val totalBellUnread = unreadNotifications + unreadStoryReactions
     val chestsState by com.example.repository.AchievementsChestReferralRepository.chestsState.collectAsState()
     val funkyColors = LocalFunkyColors.current
     val uiExperiments = LocalUiExperiments.current
@@ -187,7 +189,10 @@ fun HomeHeader(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clickable { onOpenNotifications() }
+                    .clickable {
+                        com.example.stories.StoriesNotesRepository.clearReactionBadge()
+                        onOpenNotifications()
+                    }
                     .testTag("home_notification_bell_button"),
                 contentAlignment = Alignment.Center
             ) {
@@ -202,11 +207,11 @@ fun HomeHeader(
                     Icon(
                         imageVector = Icons.Outlined.Notifications,
                         contentDescription = "Notifications",
-                        tint = if (unreadNotifications > 0) funkyColors.ink else funkyColors.mute,
+                        tint = if (totalBellUnread > 0) funkyColors.ink else funkyColors.mute,
                         modifier = Modifier.size(if (isModern) 19.dp else 20.dp)
                     )
                 }
-                if (unreadNotifications > 0) {
+                if (totalBellUnread > 0) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -218,7 +223,7 @@ fun HomeHeader(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (unreadNotifications > 99) "99+" else "$unreadNotifications",
+                            text = if (totalBellUnread > 99) "99+" else "$totalBellUnread",
                             color = androidx.compose.ui.graphics.Color.White,
                             fontSize = 8.5.sp,
                             fontWeight = FontWeight.Black

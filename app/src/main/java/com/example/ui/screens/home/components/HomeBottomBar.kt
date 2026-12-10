@@ -32,6 +32,7 @@ fun HomeBottomBar(
     activeTab: String,
     unreadChatCount: Int = 0,
     profileBadgeCount: Int = 0,
+    showGamesTab: Boolean = false,
     onTabSelected: (String) -> Unit
 ) {
     val isMomentsTab = activeTab == "moments"
@@ -49,13 +50,13 @@ fun HomeBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 6.dp),
+                .padding(horizontal = if (showGamesTab) 12.dp else 20.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 520.dp),
+                    .widthIn(max = 560.dp),
                 shape = RoundedCornerShape(26.dp),
                 color = dockBg,
                 border = BorderStroke(1.dp, funkyColors.line),
@@ -64,7 +65,7 @@ fun HomeBottomBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                        .padding(horizontal = if (showGamesTab) 4.dp else 8.dp, vertical = 5.dp),
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -114,6 +115,24 @@ fun HomeBottomBar(
                             )
                         }
                     )
+
+                    if (showGamesTab) {
+                        BottomNavItem(
+                            label = "Games",
+                            isSelected = activeTab == "games",
+                            activePillColor = funkyColors.mango,
+                            activePillBrush = funkyColors.accentBrush(),
+                            isModernDock = true,
+                            onClick = { onTabSelected("games") },
+                            icon = {
+                                FunkyGamesIcon(
+                                    color = if (activeTab == "games") activeIconColor else inactiveIconColor,
+                                    isFilled = activeTab == "games",
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        )
+                    }
 
                     BottomNavItem(
                         label = "Chats",
@@ -238,6 +257,23 @@ fun HomeBottomBar(
                     }
                 )
 
+                if (showGamesTab) {
+                    BottomNavItem(
+                        label = "Games",
+                        isSelected = activeTab == "games",
+                        activePillColor = activePillColor,
+                        activePillBrush = activePillBrush,
+                        onClick = { onTabSelected("games") },
+                        icon = {
+                            FunkyGamesIcon(
+                                color = if (activeTab == "games") activeIconColor else inactiveIconColor,
+                                isFilled = activeTab == "games",
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    )
+                }
+
                 BottomNavItem(
                     label = "Chats",
                     isSelected = activeTab == "chats",
@@ -293,7 +329,7 @@ private fun BottomNavItem(
 
     Box(
         modifier = Modifier
-            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(pillShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -314,11 +350,11 @@ private fun BottomNavItem(
                             Modifier.background(activePillColor)
                         }
                         bgMod.padding(
-                            horizontal = if (isModernDock) 15.dp else 18.dp,
+                            horizontal = if (isModernDock) 12.dp else 15.dp,
                             vertical = if (isModernDock) 7.dp else 9.dp
                         )
                     } else {
-                        Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                        Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                     }
                 ),
             contentAlignment = Alignment.Center

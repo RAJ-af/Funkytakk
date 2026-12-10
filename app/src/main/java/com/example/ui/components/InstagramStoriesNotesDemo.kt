@@ -399,12 +399,12 @@ fun InstagramStoriesNotesOverlays(
             initialNote = selfItem?.noteText.orEmpty(),
             initialMusic = selfItem?.musicTag,
             onShare = { newNote, newMusic ->
-                holder.items = StoriesNotesDemoDefaults.withUpdatedSelfNote(items, newNote, newMusic)
+                holder.items = StoriesNotesDemoDefaults.withUpdatedSelfNote(holder.items, newNote, newMusic)
                 holder.showNoteComposer = false
                 Toast.makeText(context, "Note shared to preview!", Toast.LENGTH_SHORT).show()
             },
             onClear = {
-                holder.items = StoriesNotesDemoDefaults.withUpdatedSelfNote(items, null, null)
+                holder.items = StoriesNotesDemoDefaults.withUpdatedSelfNote(holder.items, null, null)
                 holder.showNoteComposer = false
             },
             onDismiss = { holder.showNoteComposer = false }
@@ -416,7 +416,7 @@ fun InstagramStoriesNotesOverlays(
             selfName = holder.selfName,
             selfAvatarUrl = holder.selfAvatarUrl,
             onShareStory = { slide ->
-                holder.items = StoriesNotesDemoDefaults.withAddedSelfStory(items, slide)
+                holder.items = StoriesNotesDemoDefaults.withAddedSelfStory(holder.items, slide)
                 holder.showStoryComposer = false
                 Toast.makeText(context, "Story added to your ring!", Toast.LENGTH_SHORT).show()
             },
@@ -1087,11 +1087,6 @@ private fun StoryViewerOverlay(
 ) {
     BackHandler { onClose() }
 
-    if (users.isEmpty()) {
-        onClose()
-        return
-    }
-
     var userIdx by remember(initialUserId) {
         mutableStateOf(users.indexOfFirst { it.id == initialUserId }.coerceAtLeast(0))
     }
@@ -1100,9 +1095,19 @@ private fun StoryViewerOverlay(
     var replyText by remember { mutableStateOf("") }
     var burstEmoji by remember { mutableStateOf<String?>(null) }
 
-    val currentUser = users.getOrNull(userIdx) ?: return
-    val slides = currentUser.stories
-    val currentSlide = slides.getOrNull(slideIdx) ?: return
+    val currentUser = users.getOrNull(userIdx)
+    val slides = currentUser?.stories.orEmpty()
+    val currentSlide = slides.getOrNull(slideIdx)
+
+    LaunchedEffect(users.isEmpty(), currentUser == null, currentSlide == null) {
+        if (users.isEmpty() || currentUser == null || currentSlide == null) {
+            onClose()
+        }
+    }
+    if (currentUser == null || currentSlide == null) {
+        return
+    }
+
     val progress = remember(userIdx, slideIdx) { Animatable(0f) }
 
     LaunchedEffect(currentUser.id) {

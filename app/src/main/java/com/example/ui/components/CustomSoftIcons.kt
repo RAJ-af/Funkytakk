@@ -3100,3 +3100,96 @@ fun SoftStopCircleIcon(
     }
 }
 
+@Composable
+fun SoftArchiveIcon(
+    modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
+    color: Color = Color(0xFF475569)
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.095f
+        // Top lid bar
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.14f, h * 0.18f),
+            size = Size(w * 0.72f, h * 0.17f),
+            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Lower archive box
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.19f, h * 0.35f),
+            size = Size(w * 0.62f, h * 0.47f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Downward arrow inside box
+        drawLine(
+            color = color,
+            start = Offset(w * 0.50f, h * 0.46f),
+            end = Offset(w * 0.50f, h * 0.68f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+        val chevron = Path().apply {
+            moveTo(w * 0.38f, h * 0.59f)
+            lineTo(w * 0.50f, h * 0.70f)
+            lineTo(w * 0.62f, h * 0.59f)
+        }
+        drawPath(
+            path = chevron,
+            color = color,
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+@Composable
+fun SoftUnarchiveIcon(
+    modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
+    color: Color = Color(0xFF475569)
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.095f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.14f, h * 0.18f),
+            size = Size(w * 0.72f, h * 0.17f),
+            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.19f, h * 0.35f),
+            size = Size(w * 0.62f, h * 0.47f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Upward arrow inside box
+        drawLine(
+            color = color,
+            start = Offset(w * 0.50f, h * 0.70f),
+            end = Offset(w * 0.50f, h * 0.48f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+        val chevron = Path().apply {
+            moveTo(w * 0.38f, h * 0.57f)
+            lineTo(w * 0.50f, h * 0.46f)
+            lineTo(w * 0.62f, h * 0.57f)
+        }
+        drawPath(
+            path = chevron,
+            color = color,
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+

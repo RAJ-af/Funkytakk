@@ -33,7 +33,8 @@ import kotlinx.coroutines.withContext
 data class HomeFeedResult(
     val rooms: List<CustomRoom>,
     val friends: List<FollowedFriend>,
-    val events: List<SupabaseEvent>
+    val events: List<SupabaseEvent>,
+    val followedUserIds: Set<String> = emptySet()
 )
 
 object HomeFeedLoader {
@@ -279,7 +280,8 @@ object HomeFeedLoader {
         return HomeFeedResult(
             rooms = mappedRooms,
             friends = derivedFriends,
-            events = events
+            events = events,
+            followedUserIds = followedUserIds
         )
     }
 

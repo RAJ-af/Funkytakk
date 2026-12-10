@@ -24,7 +24,8 @@ data class AppFlags(
     val cloudBackupEnabled: Boolean = false,
     val zeroPinBackupEnabled: Boolean = false,
     val chatAblyEnabled: Boolean = false,
-    val chatR2MediaEnabled: Boolean = false
+    val chatR2MediaEnabled: Boolean = false,
+    val gamesHubEnabled: Boolean = false
 )
 
 /**
@@ -50,6 +51,7 @@ object AppFlagsRepository {
     private const val KEY_ZERO_PIN_BACKUP = "zero_pin_backup_enabled"
     private const val KEY_CHAT_ABLY = "chat_ably_enabled"
     private const val KEY_CHAT_R2_MEDIA = "chat_r2_media_enabled"
+    private const val KEY_GAMES_HUB = "games_hub_enabled"
     private const val STALE_AFTER_MS = 10L * 60L * 1000L
     private const val RPC_TIMEOUT_MS = 3000L
 
@@ -100,6 +102,9 @@ object AppFlagsRepository {
     @Volatile
     private var debugOverrideChatR2Media: Boolean? = null
 
+    @Volatile
+    private var debugOverrideGamesHub: Boolean? = null
+
     private val _flags = MutableStateFlow(AppFlags())
     val flags: StateFlow<AppFlags> = _flags.asStateFlow()
 
@@ -119,7 +124,8 @@ object AppFlagsRepository {
                     cloudBackupEnabled = prefs.getBoolean(KEY_CLOUD_BACKUP, false),
                     zeroPinBackupEnabled = prefs.getBoolean(KEY_ZERO_PIN_BACKUP, false),
                     chatAblyEnabled = prefs.getBoolean(KEY_CHAT_ABLY, false),
-                    chatR2MediaEnabled = prefs.getBoolean(KEY_CHAT_R2_MEDIA, false)
+                    chatR2MediaEnabled = prefs.getBoolean(KEY_CHAT_R2_MEDIA, false),
+                    gamesHubEnabled = prefs.getBoolean(KEY_GAMES_HUB, false)
                 )
                 publishEffectiveFlags()
             } else {
@@ -193,6 +199,7 @@ object AppFlagsRepository {
                     .putBoolean(KEY_ZERO_PIN_BACKUP, fetched.zeroPinBackupEnabled)
                     .putBoolean(KEY_CHAT_ABLY, fetched.chatAblyEnabled)
                     .putBoolean(KEY_CHAT_R2_MEDIA, fetched.chatR2MediaEnabled)
+                    .putBoolean(KEY_GAMES_HUB, fetched.gamesHubEnabled)
                     .apply()
             } else {
                 // Fail closed when RPC fails, times out, or returns an unexpected payload.
@@ -247,6 +254,11 @@ object AppFlagsRepository {
                 is Boolean -> v
                 else -> false
             }
+            val gamesHub = when (val v = obj.opt(KEY_GAMES_HUB)) {
+                is Boolean -> v
+                is String -> v.equals("true", ignoreCase = true)
+                else -> false
+            }
             AppFlags(
                 coinStoreEnabled = coinStore,
                 vipEnabled = vip,
@@ -257,7 +269,8 @@ object AppFlagsRepository {
                 cloudBackupEnabled = cloudBackup,
                 zeroPinBackupEnabled = zeroPinBackup,
                 chatAblyEnabled = chatAbly,
-                chatR2MediaEnabled = chatR2Media
+                chatR2MediaEnabled = chatR2Media,
+                gamesHubEnabled = gamesHub
             )
         } catch (_: Exception) {
             null
@@ -276,7 +289,8 @@ object AppFlagsRepository {
                 cloudBackupEnabled = debugOverrideCloudBackup ?: serverFlags.cloudBackupEnabled,
                 zeroPinBackupEnabled = debugOverrideZeroPinBackup ?: serverFlags.zeroPinBackupEnabled,
                 chatAblyEnabled = debugOverrideChatAbly ?: serverFlags.chatAblyEnabled,
-                chatR2MediaEnabled = debugOverrideChatR2Media ?: serverFlags.chatR2MediaEnabled
+                chatR2MediaEnabled = debugOverrideChatR2Media ?: serverFlags.chatR2MediaEnabled,
+                gamesHubEnabled = debugOverrideGamesHub ?: serverFlags.gamesHubEnabled
             )
         } else {
             serverFlags
@@ -346,6 +360,12 @@ object AppFlagsRepository {
         publishEffectiveFlags()
     }
 
+    fun setDebugGamesHubOverride(enabled: Boolean?) {
+        if (!BuildConfig.DEBUG) return
+        debugOverrideGamesHub = enabled
+        publishEffectiveFlags()
+    }
+
     fun hasDebugOverrides(): Boolean {
         if (!BuildConfig.DEBUG) return false
         return debugOverrideCoinStore != null ||
@@ -357,7 +377,8 @@ object AppFlagsRepository {
             debugOverrideCloudBackup != null ||
             debugOverrideZeroPinBackup != null ||
             debugOverrideChatAbly != null ||
-            debugOverrideChatR2Media != null
+            debugOverrideChatR2Media != null ||
+            debugOverrideGamesHub != null
     }
 
     fun clearDebugOverrides() {
@@ -372,6 +393,7 @@ object AppFlagsRepository {
         debugOverrideZeroPinBackup = null
         debugOverrideChatAbly = null
         debugOverrideChatR2Media = null
+        debugOverrideGamesHub = null
         publishEffectiveFlags()
     }
 }

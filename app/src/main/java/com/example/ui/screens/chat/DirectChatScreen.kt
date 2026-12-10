@@ -74,11 +74,16 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.*
 
-private fun mapDmStatus(msg: LocalDmMessage): MessageStatus? {
+private fun mapDmStatus(msg: LocalDmMessage, readReceiptsEnabled: Boolean): MessageStatus? {
     if (!msg.isOutgoing) return null
-    return when (msg.status) {
+    val effectiveStatus = com.example.realtime.AblyProtocolHelper.effectiveOutgoingDisplayStatus(
+        rawStatus = msg.status,
+        readReceiptsEnabled = readReceiptsEnabled
+    )
+    return when (effectiveStatus) {
         LocalMessageStatus.SENDING -> MessageStatus.Sending
         LocalMessageStatus.DELIVERED -> MessageStatus.Delivered
+        LocalMessageStatus.READ -> MessageStatus.Read
         LocalMessageStatus.FAILED -> MessageStatus.Failed
         else -> MessageStatus.Sent
     }
@@ -87,12 +92,18 @@ private fun mapDmStatus(msg: LocalDmMessage): MessageStatus? {
 sealed interface DmTimelineItem {
     val id: String
 
-    data class DateHeader(val label: String) : DmTimelineItem {
-        override val id: String = "date_$label"
+    data class DateHeader(
+        val label: String,
+        val uniqueId: String = "date_$label"
+    ) : DmTimelineItem {
+        override val id: String = uniqueId
     }
 
-    data class SecurityHeader(val text: String) : DmTimelineItem {
-        override val id: String = "sec_header"
+    data class SecurityHeader(
+        val text: String,
+        val uniqueId: String = "sec_header"
+    ) : DmTimelineItem {
+        override val id: String = uniqueId
     }
 
     data class MessageItem(
@@ -101,8 +112,9 @@ sealed interface DmTimelineItem {
         val reactions: List<ReactionUi>,
         val isFirstInGroup: Boolean,
         val isLastInGroup: Boolean,
+        val uniqueId: String = message.clientId?.takeIf { it.isNotBlank() } ?: message.id
     ) : DmTimelineItem {
-        override val id: String = message.clientId?.takeIf { it.isNotBlank() } ?: message.id
+        override val id: String = uniqueId
     }
 
     data class MediaAlbumItem(
@@ -111,9 +123,10 @@ sealed interface DmTimelineItem {
         val position: GroupPosition,
         val reactions: List<ReactionUi>,
         val isFirstInGroup: Boolean,
-        val isLastInGroup: Boolean
+        val isLastInGroup: Boolean,
+        val uniqueId: String = "album_${messages.first().clientId?.takeIf { it.isNotBlank() } ?: messages.first().id}"
     ) : DmTimelineItem {
-        override val id: String = "album_${messages.first().clientId?.takeIf { it.isNotBlank() } ?: messages.first().id}"
+        override val id: String = uniqueId
     }
 }
 
@@ -133,6 +146,7 @@ fun DirectChatScreen(
     partnerCountry: String? = null,
     partnerCountryCode: String? = null,
     embeddedInSheet: Boolean = false,
+    initialStoryQuote: com.example.stories.StoryReplyQuote? = null,
     onBack: () -> Unit
 ) {
     com.example.ui.components.SecureWindow(enabled = true)
@@ -154,7 +168,7 @@ fun DirectChatScreen(
     var conversationId by remember(partnerUserId) {
         mutableStateOf(
             EncryptedChatRepository.conversations.value
-                .firstOrNull { it.otherUserId == partnerUserId }
+                .firstOrNull { it.otherUserId.equals(partnerUserId, ignoreCase = true) }
                 ?.id
                 .orEmpty()
         )
@@ -168,6 +182,7 @@ fun DirectChatScreen(
     var inputText by remember { mutableStateOf("") }
     var isEmojiPickerOpen by remember { mutableStateOf(false) }
     var replyingToMessage by remember { mutableStateOf<LocalDmMessage?>(null) }
+    var pendingStoryQuote by remember(partnerUserId, initialStoryQuote) { mutableStateOf(initialStoryQuote) }
     var selectedMessageForMenu by remember { mutableStateOf<LocalDmMessage?>(null) }
     var failedMessageForSheet by remember { mutableStateOf<LocalDmMessage?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
@@ -188,12 +203,16 @@ fun DirectChatScreen(
     var isChatBlocked by remember { mutableStateOf(false) }
     val blockedUserIds by BlockRepository.blockedUserIds.collectAsState()
     val isPartnerBlockedLocally = partnerUserId.isNotBlank() && blockedUserIds.contains(partnerUserId)
+    val readReceiptsEnabled by ChatPreferencesManager.readReceiptsEnabled.collectAsState()
     val typingPeers by com.example.realtime.AblyManager.typingPeers.collectAsState()
+    val normalizedPartnerUid = remember(partnerUserId) {
+        com.example.realtime.AblyProtocolHelper.normalizeUid(partnerUserId)
+    }
     val isPartnerTyping = appFlags.chatAblyEnabled &&
-        partnerUserId.isNotBlank() &&
+        normalizedPartnerUid.isNotBlank() &&
         !isChatBlocked &&
         !isPartnerBlockedLocally &&
-        typingPeers.containsKey(partnerUserId)
+        typingPeers.containsKey(normalizedPartnerUid)
 
     val callAudioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -383,7 +402,7 @@ fun DirectChatScreen(
                         options = mapOf("auth_user_id" to "eq.$partnerUserId")
                     )
                     if (discResp.isSuccessful) {
-                        val dp = discResp.body()?.firstOrNull { it.auth_user_id == partnerUserId }
+                        val dp = discResp.body()?.firstOrNull { it.auth_user_id.equals(partnerUserId, ignoreCase = true) }
                         if (dp != null) {
                             if (!dp.avatar_url.isNullOrBlank()) resolvedAvatarUrl = dp.avatar_url
                             if (!dp.country_code.isNullOrBlank()) resolvedCountryCode = dp.country_code
@@ -478,22 +497,17 @@ fun DirectChatScreen(
     }
 
     val mergedMessages = remember(rawMessages, optimisticMessagesAll, conversationId, partnerUserId, conversationAliases) {
-        val existingKeys = HashSet<String>(rawMessages.size * 2)
-        rawMessages.forEach { m ->
-            existingKeys.add(m.id)
-            m.clientId?.takeIf { it.isNotBlank() }?.let { existingKeys.add(it) }
+        val matchingOptimistic = optimisticMessagesAll.filter { opt ->
+            (conversationId.isNotBlank() && (opt.conversationId == conversationId || conversationAliases[opt.conversationId] == conversationId)) ||
+                (partnerUserId.isNotBlank() && opt.recipientId.equals(partnerUserId, ignoreCase = true))
         }
-        val extraOptimistic = optimisticMessagesAll.filter { opt ->
-            val optKey = opt.clientId?.takeIf { it.isNotBlank() } ?: opt.id
-            val matchesConv = (conversationId.isNotBlank() && (opt.conversationId == conversationId || conversationAliases[opt.conversationId] == conversationId)) ||
-                (partnerUserId.isNotBlank() && opt.recipientId == partnerUserId)
-            matchesConv && !existingKeys.contains(opt.id) && !existingKeys.contains(optKey)
-        }
-        if (extraOptimistic.isEmpty()) {
-            rawMessages
-        } else {
-            (rawMessages + extraOptimistic).sortedBy { it.timestamp }
-        }
+        ChatTimelineSafetyHelper.mergeAndDeduplicateMessages(
+            primary = rawMessages,
+            secondary = matchingOptimistic,
+            idSelector = { it.id },
+            clientIdSelector = { it.clientId },
+            timestampSelector = { it.timestamp }
+        )
     }
 
     val seenBubbleKeys = remember(partnerUserId) { HashSet<String>() }
@@ -507,6 +521,68 @@ fun DirectChatScreen(
         }
     }
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var isScreenResumed by remember {
+        mutableStateOf(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        )
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> isScreenResumed = true
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> isScreenResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(
+        mergedMessages,
+        isScreenResumed,
+        readReceiptsEnabled,
+        appFlags.chatAblyEnabled,
+        partnerUserId,
+        conversationId,
+        isChatBlocked,
+        isPartnerBlockedLocally
+    ) {
+        if (!isScreenResumed || partnerUserId.isBlank() || isChatBlocked || isPartnerBlockedLocally) {
+            return@LaunchedEffect
+        }
+        ChatPreferencesManager.init(context)
+        if (conversationId.isNotBlank()) {
+            EncryptedChatRepository.markConversationRead(conversationId)
+        }
+        if (!appFlags.chatAblyEnabled || !readReceiptsEnabled) {
+            return@LaunchedEffect
+        }
+        val watermark = ChatPreferencesManager.getReadSentWatermark(partnerUserId)
+        val unseenIncoming = mergedMessages
+            .filter { !it.isOutgoing && it.timestamp > watermark }
+            .sortedBy { it.timestamp }
+        if (unseenIncoming.isNotEmpty()) {
+            val cids = unseenIncoming
+                .mapNotNull { m -> m.clientId?.takeIf { it.isNotBlank() } ?: m.id.takeIf { it.isNotBlank() } }
+                .distinct()
+                .takeLast(com.example.realtime.AblyProtocolHelper.MAX_READ_BATCH_CIDS)
+            val newestMsg = unseenIncoming.last()
+            val upToCid = newestMsg.clientId?.takeIf { it.isNotBlank() } ?: newestMsg.id
+            if (upToCid.isNotBlank() || cids.isNotEmpty()) {
+                ChatPreferencesManager.updateReadSentWatermark(context, partnerUserId, newestMsg.timestamp)
+                com.example.realtime.AblyManager.publishReadAsync(
+                    context = context,
+                    peerUserId = partnerUserId,
+                    upToCid = upToCid,
+                    cids = cids
+                )
+            }
+        }
+    }
+
     ProvideChatTheme(
         preset = chatPreset,
         darkTheme = com.example.ui.theme.LocalAppDarkTheme.current,
@@ -517,7 +593,13 @@ fun DirectChatScreen(
         val timelineItems = remember(mergedMessages, rawReactions, currentUserId) {
             val sorted = mergedMessages.sortedBy { it.timestamp }
             val items = mutableListOf<DmTimelineItem>()
-            items.add(DmTimelineItem.SecurityHeader("Messages are end-to-end encrypted. No one outside of this chat can read them."))
+            val seenKeys = HashSet<String>(sorted.size * 2 + 8)
+            items.add(
+                DmTimelineItem.SecurityHeader(
+                    text = "Messages are end-to-end encrypted. No one outside of this chat can read them.",
+                    uniqueId = ChatTimelineSafetyHelper.uniqueTimelineKey("sec_header", seenKeys)
+                )
+            )
 
             var prevDateLabel = ""
             var i = 0
@@ -525,7 +607,12 @@ fun DirectChatScreen(
                 val msg = sorted[i]
                 val dateLabel = formatChatDateChip(msg.timestamp)
                 if (dateLabel != prevDateLabel) {
-                    items.add(DmTimelineItem.DateHeader(dateLabel))
+                    items.add(
+                        DmTimelineItem.DateHeader(
+                            label = dateLabel,
+                            uniqueId = ChatTimelineSafetyHelper.uniqueTimelineKey("date_$dateLabel", seenKeys)
+                        )
+                    )
                     prevDateLabel = dateLabel
                 }
 
@@ -579,6 +666,7 @@ fun DirectChatScreen(
                             thumbnailBase64 = m.mediaThumbnail
                         )
                     }
+                    val albumBaseKey = "album_${msg.clientId?.takeIf { it.isNotBlank() } ?: msg.id}"
                     items.add(
                         DmTimelineItem.MediaAlbumItem(
                             messages = albumMsgs,
@@ -586,7 +674,8 @@ fun DirectChatScreen(
                             position = position,
                             reactions = firstReactions,
                             isFirstInGroup = !isOlderSameSender,
-                            isLastInGroup = !isNewerSameSender
+                            isLastInGroup = !isNewerSameSender,
+                            uniqueId = ChatTimelineSafetyHelper.uniqueTimelineKey(albumBaseKey, seenKeys)
                         )
                     )
                     i = j
@@ -613,13 +702,15 @@ fun DirectChatScreen(
                     )
                 }
 
+                val msgBaseKey = msg.clientId?.takeIf { it.isNotBlank() } ?: msg.id
                 items.add(
                     DmTimelineItem.MessageItem(
                         message = msg,
                         position = position,
                         reactions = reactionUis,
                         isFirstInGroup = !isOlderSameSender,
-                        isLastInGroup = !isNewerSameSender
+                        isLastInGroup = !isNewerSameSender,
+                        uniqueId = ChatTimelineSafetyHelper.uniqueTimelineKey(msgBaseKey, seenKeys)
                     )
                 )
                 i++
@@ -1012,11 +1103,19 @@ fun DirectChatScreen(
                         onSend = {
                             if (inputText.isNotBlank()) {
                                 val reply = replyingToMessage
-                                val textToSend = inputText
+                                val storyQuote = pendingStoryQuote
+                                val rawTextToSend = inputText
+                                val quotedPayload = if (storyQuote != null && reply == null) {
+                                    val storyPrefix = context.getString(com.example.R.string.story_reply_prefix)
+                                    "[$storyPrefix: ${storyQuote.preview.take(48)}]\n$rawTextToSend"
+                                } else {
+                                    rawTextToSend
+                                }
                                 val tapMs = ChatTimingTracker.nowMs()
                                 ensureVaultUnlocked {
                                     inputText = ""
                                     replyingToMessage = null
+                                    pendingStoryQuote = null
                                     isEmojiPickerOpen = false
                                     val activeConvId = conversationId.ifBlank { "dm_pending_$partnerUserId" }
                                     EncryptedChatRepository.enqueueSendMessage(
@@ -1025,11 +1124,13 @@ fun DirectChatScreen(
                                         recipientUserId = partnerUserId,
                                         recipientName = partnerName,
                                         recipientAvatar = partnerAvatarUrl,
-                                        text = textToSend,
-                                        replyToText = reply?.text,
-                                        replyToSender = if (reply != null) {
-                                            if (reply.isOutgoing) "You" else partnerName
-                                        } else null,
+                                        text = quotedPayload,
+                                        replyToText = reply?.text ?: storyQuote?.preview?.take(60),
+                                        replyToSender = when {
+                                            reply != null -> if (reply.isOutgoing) "You" else partnerName
+                                            storyQuote != null -> "${storyQuote.authorName}'s Story"
+                                            else -> null
+                                        },
                                         tapElapsedMs = tapMs
                                     )
                                     if (timelineItems.isNotEmpty()) {
@@ -1050,7 +1151,7 @@ fun DirectChatScreen(
                         isEmojiOpen = isEmojiPickerOpen,
                         showAiButton = isAiConsentGranted,
                         onAi = { showAiAssistSheet = true },
-                        topSlot = if (replyingToMessage != null || isPreparingMediaLabel != null) {
+                        topSlot = if (replyingToMessage != null || pendingStoryQuote != null || isPreparingMediaLabel != null) {
                             {
                                 Column {
                                     if (isPreparingMediaLabel != null) {
@@ -1079,6 +1180,12 @@ fun DirectChatScreen(
                                             title = if (replyingToMessage!!.isOutgoing) "You" else partnerName,
                                             preview = ChatAnimatedStickers.readableLabel(replyingToMessage!!.text).take(60),
                                             onClose = { replyingToMessage = null }
+                                        )
+                                    } else if (pendingStoryQuote != null) {
+                                        ReplyPreviewStrip(
+                                            title = "${pendingStoryQuote!!.authorName}'s Story",
+                                            preview = pendingStoryQuote!!.preview.take(60),
+                                            onClose = { pendingStoryQuote = null }
                                         )
                                     }
                                 }
@@ -1177,6 +1284,9 @@ fun DirectChatScreen(
                         FluentEmojiPicker(
                             onEmojiSelect = { emoji ->
                                 inputText += emoji
+                                if (appFlags.chatAblyEnabled && !isChatBlocked && !isPartnerBlockedLocally) {
+                                    com.example.realtime.AblyManager.sendTyping(context, partnerUserId)
+                                }
                             },
                             onBackspace = {
                                 if (inputText.isNotEmpty()) {
@@ -1263,7 +1373,10 @@ fun DirectChatScreen(
                                     when {
                                         failedMsgInAlbum != null -> MessageStatus.Failed
                                         item.messages.any { it.status == LocalMessageStatus.SENDING } -> MessageStatus.Sending
-                                        item.messages.all { it.status == LocalMessageStatus.DELIVERED } -> MessageStatus.Delivered
+                                        readReceiptsEnabled && item.messages.all { it.status == LocalMessageStatus.READ } -> MessageStatus.Read
+                                        item.messages.all {
+                                            it.status == LocalMessageStatus.DELIVERED || it.status == LocalMessageStatus.READ
+                                        } -> MessageStatus.Delivered
                                         else -> MessageStatus.Sent
                                     }
                                 }
@@ -1464,7 +1577,7 @@ fun DirectChatScreen(
                                 val isOutgoing = msg.isOutgoing
                                 val flashAlpha = flashAnimatables[msg.id]?.value ?: 0f
                                 val isSelected = selectedMessageIds.contains(msg.id)
-                                val status = mapDmStatus(msg)
+                                val status = mapDmStatus(msg, readReceiptsEnabled)
                                 val itemKey = msg.clientId?.takeIf { it.isNotBlank() } ?: msg.id
                                 val isNewItem = remember(itemKey) { hasInitialHistoryLoaded && seenBubbleKeys.add(itemKey) }
                                 SideEffect {

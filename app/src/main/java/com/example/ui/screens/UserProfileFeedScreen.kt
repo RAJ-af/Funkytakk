@@ -177,7 +177,9 @@ fun UserProfileFeedScreen(
     val isDark = funkyColors.isDark
 
     val selfUserId = remember(context) { SupabaseSessionManager.getUserId(context) ?: "" }
-    val isSelfProfile = remember(userId, selfUserId) { userId.isNotBlank() && userId == selfUserId }
+    val isSelfProfile = remember(userId, selfUserId) {
+        userId.isNotBlank() && userId.equals(selfUserId, ignoreCase = true)
+    }
 
     var selectedMainTab by remember { mutableStateOf(0) } // 0 = About Me, 1 = Feed
     var selectedFeedTab by remember { mutableStateOf(0) } // 0 = Grid, 1 = Video, 2 = Tagged
@@ -478,6 +480,15 @@ fun UserProfileFeedScreen(
 
         coroutineScope.launch {
             try {
+                val activeSelfUid = SupabaseSessionManager.getUserId(context)?.takeIf { it.isNotBlank() } ?: selfUserId
+                if (activeSelfUid.isBlank()) {
+                    isFollowing = previousState
+                    followersCount = previousCount
+                    isFollowLoading = false
+                    Toast.makeText(context, "Please sign in to follow users.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+
                 val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
                     ?: SupabaseSessionManager.getBearerToken(context)
                     ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
@@ -488,7 +499,7 @@ fun UserProfileFeedScreen(
                             apiKey = BuildConfig.SUPABASE_ANON_KEY,
                             auth = token,
                             follower = SupabaseFollower(
-                                follower_id = selfUserId,
+                                follower_id = activeSelfUid,
                                 following_id = userId
                             )
                         )
@@ -497,7 +508,7 @@ fun UserProfileFeedScreen(
                         val resp = SupabaseClient.api.unfollowUser(
                             apiKey = BuildConfig.SUPABASE_ANON_KEY,
                             auth = token,
-                            followerIdEq = "eq.$selfUserId",
+                            followerIdEq = "eq.$activeSelfUid",
                             followingIdEq = "eq.$userId"
                         )
                         resp.isSuccessful
@@ -534,6 +545,19 @@ fun UserProfileFeedScreen(
     var showVaultGateDialog by remember { mutableStateOf(false) }
     var pendingWaveGreeting by remember { mutableStateOf<String?>(null) }
     val vaultStatus by com.example.crypto.VaultSecurityManager.vaultStatus.collectAsState()
+
+    BackHandler(
+        enabled = activeFullPost == null &&
+            activeFollowerUserId == null &&
+            activeClickedProfile == null &&
+            !showWaveDialog &&
+            !showSendGiftSheet &&
+            !showReportDialog &&
+            !showBlockConfirmDialog &&
+            !showVaultGateDialog
+    ) {
+        onBack()
+    }
 
     // Say Hi / Wave Handler
     fun handleSendWave(greetingMessage: String) {

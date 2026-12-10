@@ -979,6 +979,65 @@ fun FunkyWaveHandIcon(
     )
 }
 
+@Composable
+fun FunkyGamesIcon(
+    color: Color = Color.Black,
+    isFilled: Boolean = false,
+    modifier: Modifier = Modifier.size(22.dp),
+    strokeWidth: Float = 1.8f
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = strokeWidth * density
 
+        val bodyPath = Path().apply {
+            moveTo(w * 0.28f, h * 0.28f)
+            lineTo(w * 0.72f, h * 0.28f)
+            cubicTo(w * 0.88f, h * 0.28f, w * 0.92f, h * 0.56f, w * 0.86f, h * 0.74f)
+            cubicTo(w * 0.82f, h * 0.84f, w * 0.70f, h * 0.82f, w * 0.63f, h * 0.70f)
+            lineTo(w * 0.37f, h * 0.70f)
+            cubicTo(w * 0.30f, h * 0.82f, w * 0.18f, h * 0.84f, w * 0.14f, h * 0.74f)
+            cubicTo(w * 0.08f, h * 0.56f, w * 0.12f, h * 0.28f, w * 0.28f, h * 0.28f)
+            close()
+        }
 
+        if (isFilled) {
+            drawPath(path = bodyPath, color = color, style = Fill)
+        } else {
+            drawPath(
+                path = bodyPath,
+                color = color,
+                style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
 
+        val detailColor = if (isFilled) Color.White.copy(alpha = 0.92f) else color
+        // D-pad on left
+        drawLine(
+            color = detailColor,
+            start = Offset(w * 0.32f, h * 0.42f),
+            end = Offset(w * 0.32f, h * 0.58f),
+            strokeWidth = sw * 0.9f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = detailColor,
+            start = Offset(w * 0.24f, h * 0.50f),
+            end = Offset(w * 0.40f, h * 0.50f),
+            strokeWidth = sw * 0.9f,
+            cap = StrokeCap.Round
+        )
+        // Action buttons on right
+        drawCircle(
+            color = detailColor,
+            radius = w * 0.048f,
+            center = Offset(w * 0.64f, h * 0.44f)
+        )
+        drawCircle(
+            color = detailColor,
+            radius = w * 0.048f,
+            center = Offset(w * 0.73f, h * 0.54f)
+        )
+    }
+}

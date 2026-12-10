@@ -83,7 +83,7 @@ private val ButterLight = ChatColors(
     textSecondaryOut = Color(0xFF5C522B),
     accentIn = Color(0xFF2F6FDE),
     accentOut = Color(0xFF1F5BC4),
-    tickRead = Color(0xFF2F6FDE),
+    tickRead = Color(0xFF0EA5E9),
     hairline = Color(0x18000000),
     voiceButtonIn = Color(0xFFFFC629),
     onVoiceButtonIn = Color(0xFF1B1B1B),
@@ -113,7 +113,7 @@ private val ButterDark = ChatColors(
     textSecondaryOut = Color(0xFFD8C98F),
     accentIn = Color(0xFF7FB0FF),
     accentOut = Color(0xFF8DB8FF),
-    tickRead = Color(0xFF8DB8FF),
+    tickRead = Color(0xFF38BDF8),
     hairline = Color(0x1FFFFFFF),
     voiceButtonIn = Color(0xFFF5B800),
     onVoiceButtonIn = Color(0xFF1B1B1B),
@@ -138,7 +138,7 @@ fun chatColors(preset: ChatPreset, dark: Boolean): ChatColors = when (preset) {
     ChatPreset.Sky -> if (dark) {
         ButterDark.copy(
             wallpaper = Color(0xFF0E1218), outgoingBubble = Color(0xFF1F3A66),
-            textSecondaryOut = Color(0xFFA9C2E8), accentOut = Color(0xFF9CC2FF), tickRead = Color(0xFF9CC2FF),
+            textSecondaryOut = Color(0xFFA9C2E8), accentOut = Color(0xFF9CC2FF), tickRead = Color(0xFF38BDF8),
             voiceButtonOut = Color(0xFF9CC2FF), onVoiceButtonOut = Color(0xFF0E2240),
             waveIdleOut = Color(0x599CC2FF), wavePlayedOut = Color(0xFF9CC2FF),
             brand = Color(0xFF7FB0FF), onBrand = Color(0xFF0E2240),
@@ -146,7 +146,7 @@ fun chatColors(preset: ChatPreset, dark: Boolean): ChatColors = when (preset) {
     } else {
         ButterLight.copy(
             wallpaper = Color(0xFFEEF3F8), outgoingBubble = Color(0xFFD6E8FF),
-            textSecondaryOut = Color(0xFF3F5F8F), accentOut = Color(0xFF0B57D0), tickRead = Color(0xFF0B57D0),
+            textSecondaryOut = Color(0xFF3F5F8F), accentOut = Color(0xFF0B57D0), tickRead = Color(0xFF0284C7),
             voiceButtonOut = Color(0xFF0B57D0), onVoiceButtonOut = Color(0xFFFFFFFF),
             waveIdleOut = Color(0x590B57D0), wavePlayedOut = Color(0xFF0B57D0),
             brand = Color(0xFF2F6FDE), onBrand = Color(0xFFFFFFFF),
@@ -155,7 +155,7 @@ fun chatColors(preset: ChatPreset, dark: Boolean): ChatColors = when (preset) {
     ChatPreset.Mint -> if (dark) {
         ButterDark.copy(
             wallpaper = Color(0xFF0E1513), outgoingBubble = Color(0xFF1B4A3A),
-            textSecondaryOut = Color(0xFFA6D4C0), accentOut = Color(0xFF5FD4B0), tickRead = Color(0xFF5FD4B0),
+            textSecondaryOut = Color(0xFFA6D4C0), accentOut = Color(0xFF5FD4B0), tickRead = Color(0xFF38BDF8),
             voiceButtonOut = Color(0xFF5FD4B0), onVoiceButtonOut = Color(0xFF0B2A20),
             waveIdleOut = Color(0x595FD4B0), wavePlayedOut = Color(0xFF5FD4B0),
             brand = Color(0xFF5FD4B0), onBrand = Color(0xFF0B2A20),
@@ -163,7 +163,7 @@ fun chatColors(preset: ChatPreset, dark: Boolean): ChatColors = when (preset) {
     } else {
         ButterLight.copy(
             wallpaper = Color(0xFFEEF4EF), outgoingBubble = Color(0xFFD5F2E3),
-            textSecondaryOut = Color(0xFF3E6B58), accentOut = Color(0xFF0F766E), tickRead = Color(0xFF0F766E),
+            textSecondaryOut = Color(0xFF3E6B58), accentOut = Color(0xFF0F766E), tickRead = Color(0xFF0284C7),
             voiceButtonOut = Color(0xFF0F766E), onVoiceButtonOut = Color(0xFFFFFFFF),
             waveIdleOut = Color(0x590F766E), wavePlayedOut = Color(0xFF0F766E),
             brand = Color(0xFF1D9A6C), onBrand = Color(0xFFFFFFFF),
@@ -172,7 +172,7 @@ fun chatColors(preset: ChatPreset, dark: Boolean): ChatColors = when (preset) {
     ChatPreset.Graphite -> if (dark) {
         ButterDark.copy(
             outgoingBubble = Color(0xFF2D3138),
-            textSecondaryOut = Color(0xFFB4B9C2), accentOut = Color(0xFF8FA8FF), tickRead = Color(0xFF8FA8FF),
+            textSecondaryOut = Color(0xFFB4B9C2), accentOut = Color(0xFF8FA8FF), tickRead = Color(0xFF38BDF8),
             voiceButtonOut = Color(0xFF8FA8FF), onVoiceButtonOut = Color(0xFF101935),
             waveIdleOut = Color(0x598FA8FF), wavePlayedOut = Color(0xFF8FA8FF),
             brand = Color(0xFF8FA8FF), onBrand = Color(0xFF101935),
@@ -180,7 +180,7 @@ fun chatColors(preset: ChatPreset, dark: Boolean): ChatColors = when (preset) {
     } else {
         ButterLight.copy(
             wallpaper = Color(0xFFF2F3F5), outgoingBubble = Color(0xFFE3E5E8),
-            textSecondaryOut = Color(0xFF5A5F68), accentOut = Color(0xFF3B5BDB), tickRead = Color(0xFF3B5BDB),
+            textSecondaryOut = Color(0xFF5A5F68), accentOut = Color(0xFF3B5BDB), tickRead = Color(0xFF0284C7),
             voiceButtonOut = Color(0xFF3B5BDB), onVoiceButtonOut = Color(0xFFFFFFFF),
             waveIdleOut = Color(0x593B5BDB), wavePlayedOut = Color(0xFF3B5BDB),
             brand = Color(0xFF3B5BDB), onBrand = Color(0xFFFFFFFF),
@@ -189,65 +189,65 @@ fun chatColors(preset: ChatPreset, dark: Boolean): ChatColors = when (preset) {
     ChatPreset.SunsetGlow -> if (dark) {
         ButterDark.copy(
             wallpaper = Color(0xFF1B0E12), outgoingBubble = Color(0xFF6B2D39),
-            textSecondaryOut = Color(0xFFF5B5C1), accentOut = Color(0xFFFF7A93), tickRead = Color(0xFFFF7A93),
+            textSecondaryOut = Color(0xFFF5B5C1), accentOut = Color(0xFFFF7A93), tickRead = Color(0xFF38BDF8),
             brand = Color(0xFFFF7A93), onBrand = Color(0xFF3B0A14),
         )
     } else {
         ButterLight.copy(
             wallpaper = Color(0xFFFFF4F1), outgoingBubble = Color(0xFFFFD4C1),
-            textSecondaryOut = Color(0xFF8C3A20), accentOut = Color(0xFFE54A20), tickRead = Color(0xFFE54A20),
+            textSecondaryOut = Color(0xFF8C3A20), accentOut = Color(0xFFE54A20), tickRead = Color(0xFF0284C7),
             brand = Color(0xFFFF6B35), onBrand = Color(0xFFFFFFFF),
         )
     }
     ChatPreset.LavenderBliss -> if (dark) {
         ButterDark.copy(
             wallpaper = Color(0xFF14101F), outgoingBubble = Color(0xFF3F2B6B),
-            textSecondaryOut = Color(0xFFCBB8F5), accentOut = Color(0xFFA77CFF), tickRead = Color(0xFFA77CFF),
+            textSecondaryOut = Color(0xFFCBB8F5), accentOut = Color(0xFFA77CFF), tickRead = Color(0xFF38BDF8),
             brand = Color(0xFFA77CFF), onBrand = Color(0xFF1F0842),
         )
     } else {
         ButterLight.copy(
             wallpaper = Color(0xFFF6F0FF), outgoingBubble = Color(0xFFE4D5FF),
-            textSecondaryOut = Color(0xFF593A8C), accentOut = Color(0xFF7C3AED), tickRead = Color(0xFF7C3AED),
+            textSecondaryOut = Color(0xFF593A8C), accentOut = Color(0xFF7C3AED), tickRead = Color(0xFF0284C7),
             brand = Color(0xFF8B5CF6), onBrand = Color(0xFFFFFFFF),
         )
     }
     ChatPreset.RoseVelvet -> if (dark) {
         ButterDark.copy(
             wallpaper = Color(0xFF1C0D16), outgoingBubble = Color(0xFF5E1B3D),
-            textSecondaryOut = Color(0xFFF2A3CA), accentOut = Color(0xFFFF66AA), tickRead = Color(0xFFFF66AA),
+            textSecondaryOut = Color(0xFFF2A3CA), accentOut = Color(0xFFFF66AA), tickRead = Color(0xFF38BDF8),
             brand = Color(0xFFFF66AA), onBrand = Color(0xFF380220),
         )
     } else {
         ButterLight.copy(
             wallpaper = Color(0xFFFFF0F5), outgoingBubble = Color(0xFFFBCFE8),
-            textSecondaryOut = Color(0xFF831843), accentOut = Color(0xFFDB2777), tickRead = Color(0xFFDB2777),
+            textSecondaryOut = Color(0xFF831843), accentOut = Color(0xFFDB2777), tickRead = Color(0xFF0284C7),
             brand = Color(0xFFEC4899), onBrand = Color(0xFFFFFFFF),
         )
     }
     ChatPreset.TelegramBlue -> if (dark) {
         ButterDark.copy(
             wallpaper = Color(0xFF0F1A24), outgoingBubble = Color(0xFF2B5278),
-            textSecondaryOut = Color(0xFF87B3D8), accentOut = Color(0xFF64B5EF), tickRead = Color(0xFF64B5EF),
+            textSecondaryOut = Color(0xFF87B3D8), accentOut = Color(0xFF64B5EF), tickRead = Color(0xFF38BDF8),
             brand = Color(0xFF64B5EF), onBrand = Color(0xFF0A2236),
         )
     } else {
         ButterLight.copy(
             wallpaper = Color(0xFFEDF4FA), outgoingBubble = Color(0xFFEFF7FF),
-            textSecondaryOut = Color(0xFF386B92), accentOut = Color(0xFF2A80B9), tickRead = Color(0xFF2A80B9),
+            textSecondaryOut = Color(0xFF386B92), accentOut = Color(0xFF2A80B9), tickRead = Color(0xFF0284C7),
             brand = Color(0xFF2B93D3), onBrand = Color(0xFFFFFFFF),
         )
     }
     ChatPreset.SignalEmerald -> if (dark) {
         ButterDark.copy(
             wallpaper = Color(0xFF0D1714), outgoingBubble = Color(0xFF184534),
-            textSecondaryOut = Color(0xFF89CFB1), accentOut = Color(0xFF34D399), tickRead = Color(0xFF34D399),
+            textSecondaryOut = Color(0xFF89CFB1), accentOut = Color(0xFF34D399), tickRead = Color(0xFF38BDF8),
             brand = Color(0xFF34D399), onBrand = Color(0xFF04291B),
         )
     } else {
         ButterLight.copy(
             wallpaper = Color(0xFFE8F5E9), outgoingBubble = Color(0xFFC8E6C9),
-            textSecondaryOut = Color(0xFF2E7D32), accentOut = Color(0xFF1B5E20), tickRead = Color(0xFF1B5E20),
+            textSecondaryOut = Color(0xFF2E7D32), accentOut = Color(0xFF1B5E20), tickRead = Color(0xFF0284C7),
             brand = Color(0xFF2E7D32), onBrand = Color(0xFFFFFFFF),
         )
     }
@@ -324,7 +324,7 @@ fun ProvideChatTheme(
                 textSecondaryOut = if (darkTheme) Color(0xFFCBD5E1) else Color(0xFF334155),
                 accentIn = accent,
                 accentOut = readableAccent,
-                tickRead = readableAccent,
+                tickRead = if (darkTheme) Color(0xFF38BDF8) else Color(0xFF0284C7),
                 hairline = funkyColors.line,
                 voiceButtonIn = accent,
                 onVoiceButtonIn = funkyColors.onMango,

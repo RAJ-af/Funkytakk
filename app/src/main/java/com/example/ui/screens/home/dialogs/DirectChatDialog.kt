@@ -13,6 +13,7 @@ import com.example.ui.theme.LocalFunkyColors
 fun DirectChatDialog(
     contact: DirectChat,
     messages: List<Pair<String, Boolean>>,
+    initialStoryQuote: com.example.stories.StoryReplyQuote? = null,
     onDismiss: () -> Unit,
     onSendMessage: (String) -> Unit
 ) {
@@ -55,6 +56,7 @@ fun DirectChatDialog(
             partnerAvatarUrl = if (contact.avatar.isNotBlank()) contact.avatar else "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200",
             partnerCountry = countryName,
             partnerCountryCode = flagCode,
+            initialStoryQuote = initialStoryQuote,
             onBack = onDismiss
         )
     }
