@@ -1272,7 +1272,9 @@ fun YeetalkMoreBottomSheetContent(
     onGamesClick: () -> Unit,
     onReportClick: () -> Unit,
     onLeaveClick: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    hubBoardGamesAvailable: Boolean = false,
+    onStartBoardGameQuick: (gameId: String, maxPlayers: Int) -> Unit = { _, _ -> }
 ) {
     val activeTheme = roomThemes.getOrNull(currentThemeIndex)
     val isNeonLuxeSheet = activeTheme?.isNeonLuxe == true
@@ -1306,6 +1308,22 @@ fun YeetalkMoreBottomSheetContent(
                     }
                 )
             )
+            if (hubBoardGamesAvailable) {
+                com.example.games.RoomGameRegistry.boardGameOptions.forEach { opt ->
+                    add(
+                        MoreActionItem(
+                            label = opt.title.substringBefore(" "),
+                            badgeText = "${opt.defaultMax}P",
+                            testTagName = "more_action_board_${opt.hubId}",
+                            icon = { Text(text = opt.emoji, fontSize = 20.sp) },
+                            onClick = {
+                                onDismiss()
+                                onStartBoardGameQuick(opt.hubId, opt.defaultMax)
+                            }
+                        )
+                    )
+                }
+            }
         }
         add(
             MoreActionItem(

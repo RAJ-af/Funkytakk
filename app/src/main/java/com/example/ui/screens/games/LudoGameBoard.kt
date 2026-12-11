@@ -32,6 +32,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.view.SoundEffectConstants
+import androidx.compose.ui.platform.LocalView
 import com.example.R
 import com.example.hub.LudoGameState
 import com.example.ui.theme.LocalFunkyColors
@@ -81,10 +83,14 @@ fun LudoGameBoard(
     mySeat: Int,
     onRoll: () -> Unit,
     onMoveToken: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compactMode: Boolean = false,
+    soundEnabled: Boolean = true
 ) {
     val funkyColors = LocalFunkyColors.current
-    val isMyTurn = !state.over && state.turn == mySeat
+    val view = LocalView.current
+    val isSpectator = mySeat < 0
+    val isMyTurn = !isSpectator && !state.over && state.turn == mySeat
     val canRoll = isMyTurn && state.phase == "roll"
     val canMove = isMyTurn && state.phase == "move"
 
@@ -98,20 +104,21 @@ fun LudoGameBoard(
 
     // Store rendered centers of my tokens for accurate tap hit-testing
     val myTokenCenters = remember { mutableStateMapOf<Int, Offset>() }
+    val boardMaxWidth = if (compactMode) 316.dp else 360.dp
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = if (compactMode) 4.dp else 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compactMode) 6.dp else 10.dp)
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 360.dp)
+                .widthIn(max = boardMaxWidth)
                 .aspectRatio(1f),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(if (compactMode) 18.dp else 24.dp),
             color = funkyColors.glassSurfaceColor(0.92f),
             border = BorderStroke(1.dp, funkyColors.line)
         ) {
@@ -133,7 +140,12 @@ fun LudoGameBoard(
                                     bestToken = tokenIdx
                                 }
                             }
-                            bestToken?.let { onMoveToken(it) }
+                            bestToken?.let {
+                                if (soundEnabled) {
+                                    runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) }
+                                }
+                                onMoveToken(it)
+                            }
                         }
                     }
                     .testTag("ludo_board_canvas")
@@ -255,64 +267,71 @@ fun LudoGameBoard(
         }
 
         // Dice + Roll / Move hint bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 360.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (state.dice != null || !isSpectator) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = boardMaxWidth),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                state.dice?.let { d ->
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(funkyColors.soft)
-                            .border(1.dp, funkyColors.line, RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    state.dice?.let { d ->
+                        Box(
+                            modifier = Modifier
+                                .size(if (compactMode) 40.dp else 44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(funkyColors.soft)
+                                .border(1.dp, funkyColors.line, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "$d",
+                                fontSize = if (compactMode) 16.sp else 18.sp,
+                                fontWeight = FontWeight.Black,
+                                color = funkyColors.ink
+                            )
+                        }
+                    }
+                    if (canMove) {
                         Text(
-                            text = "$d",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Black,
-                            color = funkyColors.ink
+                            text = stringResource(R.string.games_tap_token_move),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = funkyColors.inkAccent
                         )
                     }
                 }
-                if (canMove) {
-                    Text(
-                        text = stringResource(R.string.games_tap_token_move),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = funkyColors.inkAccent
-                    )
-                }
-            }
 
-            if (canRoll || !isMyTurn) {
-                Button(
-                    onClick = onRoll,
-                    enabled = canRoll,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = funkyColors.mango,
-                        contentColor = funkyColors.onMango,
-                        disabledContainerColor = funkyColors.soft,
-                        disabledContentColor = funkyColors.mute
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("ludo_roll_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.games_roll_dice),
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp
-                    )
+                if (!isSpectator && (canRoll || !isMyTurn)) {
+                    Button(
+                        onClick = {
+                            if (soundEnabled) {
+                                runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) }
+                            }
+                            onRoll()
+                        },
+                        enabled = canRoll,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = funkyColors.mango,
+                            contentColor = funkyColors.onMango,
+                            disabledContainerColor = funkyColors.soft,
+                            disabledContentColor = funkyColors.mute
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("ludo_roll_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.games_roll_dice),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.sp
+                        )
+                    }
                 }
             }
         }

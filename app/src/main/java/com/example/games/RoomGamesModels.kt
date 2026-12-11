@@ -196,7 +196,7 @@ internal fun parseRoomGameTypesJson(raw: String): List<RoomGameType> {
             val enabled = obj.optBoolean("enabled", true)
             if (key.isBlank() || title.isBlank() || !enabled) continue
             if (tier !in setOf("free", "premium")) continue
-            if (mode != null && mode !in setOf("score", "turn")) continue
+            if (mode != null && mode !in setOf("score", "turn", "hub")) continue
             if (grading != null && grading !in setOf("client", "server")) continue
             out.add(
                 RoomGameType(

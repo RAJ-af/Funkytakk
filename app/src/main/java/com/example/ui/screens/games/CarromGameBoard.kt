@@ -69,7 +69,9 @@ fun CarromGameBoard(
     players: List<HubPlayer>,
     blockedFeedbackTrigger: Int,
     onShoot: (x: Float, angle: Float, power: Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compactMode: Boolean = false,
+    soundEnabled: Boolean = true
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -77,14 +79,16 @@ fun CarromGameBoard(
     val density = LocalDensity.current
     val funkyColors = LocalFunkyColors.current
 
-    val rotate180 = mySeat == 1
+    val effectiveViewSeat = if (mySeat in 0..1) mySeat else 0
+    val rotate180 = effectiveViewSeat == 1
     fun toViewX(boardX: Float): Float = if (rotate180) 1000f - boardX else boardX
     fun toViewY(boardY: Float): Float = if (rotate180) 1000f - boardY else boardY
     fun toBoardX(viewX: Float): Float = if (rotate180) 1000f - viewX else viewX
 
-    val myBaselineBoardY = state.cfg.baseY.getOrElse(mySeat) { if (mySeat == 1) 135f else 865f }
+    val myBaselineBoardY = state.cfg.baseY.getOrElse(effectiveViewSeat) { if (effectiveViewSeat == 1) 135f else 865f }
     val myBaselineViewY = toViewY(myBaselineBoardY) // Always near bottom (~865)
-    val oppBaselineViewY = toViewY(state.cfg.baseY.getOrElse(1 - mySeat) { if (mySeat == 1) 865f else 135f })
+    val oppViewSeat = 1 - effectiveViewSeat
+    val oppBaselineViewY = toViewY(state.cfg.baseY.getOrElse(oppViewSeat) { if (effectiveViewSeat == 1) 865f else 135f })
 
     val viewXMin = if (rotate180) 1000f - state.cfg.xMax else state.cfg.xMin
     val viewXMax = if (rotate180) 1000f - state.cfg.xMin else state.cfg.xMax
@@ -186,7 +190,9 @@ fun CarromGameBoard(
                     }
                     activeBursts.add(PocketBurst(pIdx, burstColor, System.currentTimeMillis()))
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) }
+                    if (soundEnabled) {
+                        runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) }
+                    }
                 }
             }
             last.strikerPocket?.let { sp ->
@@ -254,10 +260,10 @@ fun CarromGameBoard(
         }
     }
 
-    val isMyTurn = !state.over && !isReplaying && state.turn == mySeat
+    val isMyTurn = mySeat in 0..1 && !state.over && !isReplaying && state.turn == mySeat
 
     // Interactive striker position & slingshot aim state (in MY view coordinates)
-    var strikerViewX by remember(mySeat) { mutableFloatStateOf(500f) }
+    var strikerViewX by remember(effectiveViewSeat) { mutableFloatStateOf(500f) }
     var aimAngleRad by remember { mutableStateOf<Float?>(null) }
     var aimPower by remember { mutableFloatStateOf(0f) }
 
@@ -273,29 +279,35 @@ fun CarromGameBoard(
     val maxDragPx = with(density) { 260.dp.toPx() }
     val strikerHitRadiusPx = with(density) { 38.dp.toPx() }
 
-    val myDoneCount = state.done.getOrNull(mySeat)?.size ?: 0
-    val oppSeat = 1 - mySeat
-    val oppDoneCount = state.done.getOrNull(oppSeat)?.size ?: 0
+    val bottomDoneCount = state.done.getOrNull(effectiveViewSeat)?.size ?: 0
+    val topDoneCount = state.done.getOrNull(oppViewSeat)?.size ?: 0
+    val boardMaxWidth = if (compactMode) 320.dp else 380.dp
+    val boardCorner = if (compactMode) 18.dp else 24.dp
+    val bottomLabel = if (mySeat in 0..1) {
+        stringResource(R.string.games_you_badge)
+    } else {
+        players.firstOrNull { it.seat == effectiveViewSeat }?.name ?: "P1"
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = if (compactMode) 4.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compactMode) 6.dp else 8.dp)
     ) {
         // Queen status + pocketed count chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 380.dp),
+                .widthIn(max = boardMaxWidth),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             PocketDiscsRow(
-                label = players.firstOrNull { it.seat == oppSeat }?.name ?: "Opponent",
-                count = oppDoneCount,
-                discColor = if (oppSeat == 0) Color(0xFFF8FAFC) else Color(0xFF1E293B),
+                label = players.firstOrNull { it.seat == oppViewSeat }?.name ?: "Opponent",
+                count = topDoneCount,
+                discColor = if (oppViewSeat == 0) Color(0xFFF8FAFC) else Color(0xFF1E293B),
                 borderColor = funkyColors.line
             )
 
@@ -336,9 +348,9 @@ fun CarromGameBoard(
             }
 
             PocketDiscsRow(
-                label = stringResource(R.string.games_you_badge),
-                count = myDoneCount,
-                discColor = if (mySeat == 0) Color(0xFFF8FAFC) else Color(0xFF1E293B),
+                label = bottomLabel,
+                count = bottomDoneCount,
+                discColor = if (effectiveViewSeat == 0) Color(0xFFF8FAFC) else Color(0xFF1E293B),
                 borderColor = funkyColors.line
             )
         }
@@ -347,14 +359,14 @@ fun CarromGameBoard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 380.dp)
+                .widthIn(max = boardMaxWidth)
                 .aspectRatio(1f),
             contentAlignment = Alignment.Center
         ) {
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(boardCorner))
                     .pointerInput(isMyTurn, rotate180, viewXMin, viewXMax, myBaselineViewY) {
                         var draggingAim = false
                         var dragVectorX = 0f
@@ -429,7 +441,7 @@ fun CarromGameBoard(
                     brush = Brush.linearGradient(listOf(Color(0xFF5D3A1A), Color(0xFF3E240E))),
                     topLeft = Offset.Zero,
                     size = size,
-                    cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+                    cornerRadius = CornerRadius(boardCorner.toPx(), boardCorner.toPx())
                 )
 
                 // Playing surface (warm light maple wood inside 56..944 frame)
@@ -624,7 +636,7 @@ fun CarromGameBoard(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 380.dp),
+                    .widthIn(max = boardMaxWidth),
                 shape = RoundedCornerShape(18.dp),
                 color = funkyColors.glassSurfaceColor(0.86f),
                 border = BorderStroke(0.8.dp, funkyColors.line)

@@ -23,7 +23,8 @@ object HubErrorMapper {
             "blocked" -> context.getString(R.string.carrom_blocked_move)
             "bad_move", "invalid_move", "illegal_move" -> context.getString(R.string.hub_err_invalid_move)
             "timeout" -> context.getString(R.string.hub_err_timeout)
-            "bad_shot", "media_not_configured", "games_disabled" -> null
+            "bad_shot", "media_not_configured", "games_disabled",
+            "not_in_voice_room", "game_in_voice_room", "already_in_room", "not_host" -> null
             else -> null
         }
     }

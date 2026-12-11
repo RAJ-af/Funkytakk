@@ -7,6 +7,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.example.AppFlagsRepository
 import com.example.BuildConfig
+import com.example.GameRoomPassRequest
 import com.example.R
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
@@ -120,6 +121,26 @@ object GameHubRepository {
     private val _storyReactedEvents = MutableSharedFlow<JSONObject>(extraBufferCapacity = 32)
     val storyReactedEvents: SharedFlow<JSONObject> = _storyReactedEvents.asSharedFlow()
 
+    private val _vroomState = MutableStateFlow<VroomGameState?>(null)
+    val vroomState: StateFlow<VroomGameState?> = _vroomState.asStateFlow()
+
+    @Volatile
+    private var watchedVoiceRoomId: String? = null
+
+    @Volatile
+    private var watchedVoiceRole: String? = null
+
+    @Volatile
+    private var watchedPass: String? = null
+
+    @Volatile
+    private var watchedPassExpiresAtMs: Long = 0L
+
+    @Volatile
+    private var passRefreshJob: Job? = null
+
+    private const val PASS_REFRESH_THRESHOLD_MS = 10L * 60L * 1000L
+
     fun currentServerNowMs(): Long = System.currentTimeMillis() + _serverClockOffsetMs.value
 
     fun init(context: Context) {
@@ -167,6 +188,7 @@ object GameHubRepository {
     fun onSignedOut() {
         cachedToken = null
         consecutiveNonExpiredErrors = 0
+        clearVoiceWatchInternal()
         clearGameSessionState()
         markUnavailable("signed_out")
         disconnectSocketInternal()
@@ -191,6 +213,8 @@ object GameHubRepository {
         reconnectJob = null
         tokenRefreshJob?.cancel()
         tokenRefreshJob = null
+        passRefreshJob?.cancel()
+        passRefreshJob = null
     }
 
     fun clearGameSessionState() {
@@ -421,6 +445,30 @@ object GameHubRepository {
             }
 
             _hubReadyEvents.tryEmit(payload)
+
+            val activeVoiceRoom = watchedVoiceRoomId
+            val activeVoiceRole = watchedVoiceRole
+            if (!activeVoiceRoom.isNullOrBlank() && !activeVoiceRole.isNullOrBlank() && isForeground) {
+                scope.launch {
+                    val ctx = appContext ?: return@launch
+                    val pass = fetchVoiceRoomPass(ctx, activeVoiceRoom, forceRefresh = isWatchedPassExpiringSoon())
+                    if (!pass.isNullOrBlank() && watchedVoiceRoomId == activeVoiceRoom) {
+                        val ack = emitAck(
+                            "vroom:watch",
+                            JSONObject()
+                                .put("roomId", activeVoiceRoom)
+                                .put("pass", pass)
+                                .put("role", watchedVoiceRole ?: activeVoiceRole)
+                        )
+                        if (ack.ok) {
+                            val vObj = ack.data?.optJSONObject("vroom") ?: ack.data?.optJSONObject("game")
+                            if (vObj != null) {
+                                _vroomState.value = HubParsers.parseVroomGameState(vObj)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         s.on("hub:kicked") {
@@ -448,6 +496,59 @@ object GameHubRepository {
                 if (room.status == "waiting") {
                     _gameOver.value = null
                 }
+                val currentVroom = _vroomState.value
+                if (currentVroom != null && currentVroom.code == room.code) {
+                    _vroomState.value = currentVroom.copy(
+                        status = room.status,
+                        hostUid = room.hostUid,
+                        spectators = room.spectators.coerceAtLeast(0),
+                        players = room.players.map { p ->
+                            VroomGamePlayer(
+                                uid = p.uid,
+                                name = p.name,
+                                avatar = p.avatar,
+                                level = p.level,
+                                seat = p.seat,
+                                isHost = p.isHost
+                            )
+                        }
+                    )
+                }
+            }
+        }
+
+        s.on("vroom:game") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val parsed = HubParsers.parseVroomGameState(obj)
+            val watched = watchedVoiceRoomId
+            if (parsed == null) {
+                val eventRoomId = obj.optString("roomId").ifBlank { obj.optString("voiceRoomId") }
+                if (watched == null || eventRoomId.isBlank() || eventRoomId == watched) {
+                    _vroomState.value = null
+                }
+                return@on
+            }
+            if (watched != null && parsed.roomId.isNotBlank() && parsed.roomId != watched) {
+                return@on
+            }
+            _vroomState.value = parsed
+            val activeRoom = _roomState.value
+            if (activeRoom != null && activeRoom.code == parsed.code) {
+                _roomState.value = activeRoom.copy(
+                    status = parsed.status,
+                    hostUid = parsed.hostUid,
+                    spectators = parsed.spectators,
+                    players = parsed.players.map { p ->
+                        HubPlayer(
+                            uid = p.uid,
+                            name = p.name,
+                            avatar = p.avatar,
+                            level = p.level,
+                            seat = p.seat,
+                            isHost = p.isHost
+                        )
+                    }
+                )
             }
         }
 
@@ -488,10 +589,18 @@ object GameHubRepository {
             }
         }
 
-        s.on("room:closed") {
-            val msg = appContext?.getString(R.string.games_room_closed) ?: "Room closed"
-            _notices.tryEmit(msg)
-            clearGameSessionState()
+        s.on("room:closed") { args ->
+            val obj = args.firstOrNull() as? JSONObject
+            val closedCode = obj?.optString("code")?.takeIf { it.isNotBlank() && it != "null" }
+            val activeCode = _roomState.value?.code
+            if (closedCode == null || activeCode == null || closedCode == activeCode) {
+                val msg = appContext?.getString(R.string.games_room_closed) ?: "Room closed"
+                _notices.tryEmit(msg)
+                clearGameSessionState()
+            }
+            if (closedCode == null || _vroomState.value?.code == closedCode) {
+                _vroomState.value = null
+            }
         }
 
         s.on("feed:update") { args ->
@@ -608,11 +717,54 @@ object GameHubRepository {
         return emitAck("quick:cancel", JSONObject())
     }
 
-    suspend fun createRoom(game: String, max: Int): HubAck {
-        val ack = emitAck("room:create", JSONObject().put("game", game).put("max", max))
+    suspend fun createRoom(game: String, max: Int, linkVoiceRoomId: String? = null): HubAck {
+        val payload = JSONObject().put("game", game).put("max", max)
+        val ctx = appContext
+        if (!linkVoiceRoomId.isNullOrBlank() && ctx != null) {
+            val pass = fetchVoiceRoomPass(ctx, linkVoiceRoomId, forceRefresh = isWatchedPassExpiringSoon())
+            if (pass.isNullOrBlank()) {
+                return HubAck(ok = false, error = "not_in_voice_room")
+            }
+            payload.put("voiceRoomId", linkVoiceRoomId)
+            payload.put("pass", pass)
+        }
+        var ack = emitAck("room:create", payload)
+        if (!ack.ok && ack.error == "not_in_voice_room" && !linkVoiceRoomId.isNullOrBlank() && ctx != null) {
+            val freshPass = fetchVoiceRoomPass(ctx, linkVoiceRoomId, forceRefresh = true)
+            if (!freshPass.isNullOrBlank()) {
+                payload.put("pass", freshPass)
+                ack = emitAck("room:create", payload)
+            }
+        }
         if (ack.ok) {
-            ack.data?.optJSONObject("room")?.let {
-                HubParsers.parseRoomState(it)?.let { room -> _roomState.value = room }
+            val roomObj = ack.data?.optJSONObject("room")
+            roomObj?.let {
+                HubParsers.parseRoomState(it)?.let { room ->
+                    _roomState.value = room
+                    if (!linkVoiceRoomId.isNullOrBlank()) {
+                        val vroomObj = ack.data?.optJSONObject("vroom")
+                        _vroomState.value = HubParsers.parseVroomGameState(vroomObj)
+                            ?: VroomGameState(
+                                roomId = linkVoiceRoomId,
+                                code = room.code,
+                                game = room.game,
+                                max = room.max,
+                                hostUid = room.hostUid,
+                                status = room.status,
+                                players = room.players.map { p ->
+                                    VroomGamePlayer(
+                                        uid = p.uid,
+                                        name = p.name,
+                                        avatar = p.avatar,
+                                        level = p.level,
+                                        seat = p.seat,
+                                        isHost = p.isHost
+                                    )
+                                },
+                                spectators = room.spectators
+                            )
+                    }
+                }
             }
         }
         return ack
@@ -622,11 +774,101 @@ object GameHubRepository {
         val clean = code.trim().uppercase()
         val ack = emitAck("room:join", JSONObject().put("code", clean))
         if (ack.ok) {
-            ack.data?.optJSONObject("room")?.let {
-                HubParsers.parseRoomState(it)?.let { room -> _roomState.value = room }
-            }
+            applyJoinedRoomPayload(ack.data)
         }
         return ack
+    }
+
+    suspend fun joinRoomInVoice(code: String, voiceRoomId: String): HubAck {
+        val ctx = appContext ?: return HubAck(ok = false, error = "offline")
+        val clean = code.trim().uppercase()
+        val pass = fetchVoiceRoomPass(ctx, voiceRoomId, forceRefresh = isWatchedPassExpiringSoon())
+            ?: return HubAck(ok = false, error = "not_in_voice_room")
+        var ack = emitAck(
+            "room:join",
+            JSONObject()
+                .put("code", clean)
+                .put("voiceRoomId", voiceRoomId)
+                .put("pass", pass)
+        )
+        if (!ack.ok && ack.error == "not_in_voice_room") {
+            val refreshed = fetchVoiceRoomPass(ctx, voiceRoomId, forceRefresh = true)
+            if (!refreshed.isNullOrBlank()) {
+                ack = emitAck(
+                    "room:join",
+                    JSONObject()
+                        .put("code", clean)
+                        .put("voiceRoomId", voiceRoomId)
+                        .put("pass", refreshed)
+                )
+            }
+        }
+        if (ack.ok) {
+            applyJoinedRoomPayload(ack.data)
+        }
+        return ack
+    }
+
+    suspend fun spectateRoom(code: String): HubAck {
+        val clean = code.trim().uppercase()
+        val ack = emitAck("room:spectate", JSONObject().put("code", clean))
+        if (ack.ok) {
+            applyJoinedRoomPayload(ack.data)
+        }
+        return ack
+    }
+
+    suspend fun spectateRoomInVoice(code: String, voiceRoomId: String): HubAck {
+        val ctx = appContext ?: return HubAck(ok = false, error = "offline")
+        val clean = code.trim().uppercase()
+        val pass = fetchVoiceRoomPass(ctx, voiceRoomId, forceRefresh = isWatchedPassExpiringSoon())
+            ?: return HubAck(ok = false, error = "not_in_voice_room")
+        var ack = emitAck(
+            "room:spectate",
+            JSONObject()
+                .put("code", clean)
+                .put("voiceRoomId", voiceRoomId)
+                .put("pass", pass)
+        )
+        if (!ack.ok && ack.error == "not_in_voice_room") {
+            val refreshed = fetchVoiceRoomPass(ctx, voiceRoomId, forceRefresh = true)
+            if (!refreshed.isNullOrBlank()) {
+                ack = emitAck(
+                    "room:spectate",
+                    JSONObject()
+                        .put("code", clean)
+                        .put("voiceRoomId", voiceRoomId)
+                        .put("pass", refreshed)
+                )
+            }
+        }
+        if (ack.ok) {
+            applyJoinedRoomPayload(ack.data)
+        }
+        return ack
+    }
+
+    private fun applyJoinedRoomPayload(data: JSONObject?) {
+        if (data == null) return
+        val roomObj = data.optJSONObject("room") ?: data
+        HubParsers.parseRoomState(roomObj)?.let { room ->
+            _roomState.value = room
+            if (room.status == "waiting") {
+                _gameOver.value = null
+            }
+        }
+        if (data.has("state")) {
+            val st = data.optJSONObject("state")
+            if (st != null) {
+                _gameStateJson.value = JSONObject().apply {
+                    put("state", st)
+                    if (data.has("deadline")) put("deadline", data.opt("deadline"))
+                    if (data.has("serverNow")) put("serverNow", data.opt("serverNow"))
+                }
+            } else {
+                _gameStateJson.value = data
+            }
+        }
     }
 
     suspend fun leaveRoom(): HubAck {
@@ -635,13 +877,208 @@ object GameHubRepository {
         return ack
     }
 
+    suspend fun closeRoom(): HubAck {
+        val activeCode = _roomState.value?.code ?: _vroomState.value?.code
+        var ack = emitAck("room:close", JSONObject().apply {
+            if (!activeCode.isNullOrBlank()) put("code", activeCode)
+        })
+        if (!ack.ok && ack.error != "not_host") {
+            ack = emitAck("room:leave", JSONObject())
+        }
+        clearGameSessionState()
+        if (activeCode == null || _vroomState.value?.code == activeCode) {
+            _vroomState.value = null
+        }
+        return ack
+    }
+
     suspend fun startGame(): HubAck = emitAck("room:start", JSONObject())
+
+    suspend fun emitGameStart(): HubAck = startGame()
+
+    suspend fun emitLeaveGame(): HubAck = leaveRoom()
 
     suspend fun sendGameAction(action: JSONObject): HubAck =
         emitAck("game:act", JSONObject().put("action", action))
 
     suspend fun sendEmote(emoji: String): HubAck =
         emitAck("room:emote", JSONObject().put("e", emoji))
+
+    // -----------------------------------------------------------------------
+    // Voice Room Game Watch & Pass Lifecycle
+    // -----------------------------------------------------------------------
+
+    fun watchVoiceRoom(context: Context, voiceRoomId: String, role: String) {
+        if (voiceRoomId.isBlank()) return
+        val ctx = context.applicationContext
+        init(ctx)
+        val changedRoom = watchedVoiceRoomId != voiceRoomId
+        if (changedRoom) {
+            passRefreshJob?.cancel()
+            watchedPass = null
+            watchedPassExpiresAtMs = 0L
+            _vroomState.value = null
+        }
+        watchedVoiceRoomId = voiceRoomId
+        watchedVoiceRole = role
+
+        scope.launch {
+            if (!AppFlagsRepository.flags.value.gamesHubEnabled) return@launch
+            ensureConnected()
+            val pass = fetchVoiceRoomPass(ctx, voiceRoomId, forceRefresh = changedRoom)
+            if (pass.isNullOrBlank() || watchedVoiceRoomId != voiceRoomId) return@launch
+            if (socket?.connected() == true) {
+                val ack = emitAck(
+                    "vroom:watch",
+                    JSONObject()
+                        .put("roomId", voiceRoomId)
+                        .put("pass", pass)
+                        .put("role", watchedVoiceRole ?: role)
+                )
+                if (ack.ok) {
+                    val vObj = ack.data?.optJSONObject("vroom") ?: ack.data?.optJSONObject("game")
+                    if (vObj != null) {
+                        _vroomState.value = HubParsers.parseVroomGameState(vObj)
+                    }
+                }
+            }
+        }
+    }
+
+    fun onVoiceRoleChanged(role: String) {
+        val roomId = watchedVoiceRoomId ?: return
+        if (watchedVoiceRole == role) return
+        watchedVoiceRole = role
+        val ctx = appContext ?: return
+        scope.launch {
+            val pass = fetchVoiceRoomPass(ctx, roomId, forceRefresh = isWatchedPassExpiringSoon()) ?: return@launch
+            if (watchedVoiceRoomId == roomId && socket?.connected() == true) {
+                emitAck(
+                    "vroom:watch",
+                    JSONObject()
+                        .put("roomId", roomId)
+                        .put("pass", pass)
+                        .put("role", role)
+                )
+            }
+        }
+    }
+
+    fun unwatchVoiceRoom(voiceRoomId: String? = null) {
+        val currentRoom = watchedVoiceRoomId ?: return
+        if (voiceRoomId != null && voiceRoomId != currentRoom) return
+        val activeLinked = _roomState.value?.voiceRoomId == currentRoom
+        clearVoiceWatchInternal()
+        scope.launch {
+            if (activeLinked) {
+                emitAck("room:leave", JSONObject())
+                clearGameSessionState()
+            }
+            if (socket?.connected() == true) {
+                emitAck("vroom:unwatch", JSONObject().put("roomId", currentRoom))
+            }
+        }
+    }
+
+    private fun clearVoiceWatchInternal() {
+        passRefreshJob?.cancel()
+        passRefreshJob = null
+        watchedVoiceRoomId = null
+        watchedVoiceRole = null
+        watchedPass = null
+        watchedPassExpiresAtMs = 0L
+        _vroomState.value = null
+    }
+
+    private fun isWatchedPassExpiringSoon(): Boolean {
+        val pass = watchedPass ?: return true
+        if (pass.isBlank()) return true
+        return (watchedPassExpiresAtMs - System.currentTimeMillis()) < PASS_REFRESH_THRESHOLD_MS
+    }
+
+    private suspend fun fetchVoiceRoomPass(
+        ctx: Context,
+        voiceRoomId: String,
+        forceRefresh: Boolean = false
+    ): String? {
+        if (!forceRefresh && watchedVoiceRoomId == voiceRoomId && !isWatchedPassExpiringSoon()) {
+            return watchedPass
+        }
+        val uid = SupabaseSessionManager.getUserId(ctx)
+        if (uid.isNullOrBlank()) return null
+
+        return withTimeoutOrNull(HUB_CALL_TIMEOUT_MS) {
+            try {
+                SupabaseSessionManager.ensureActiveSession(ctx)
+                var bearer = SupabaseSessionManager.getAuthenticatedBearerToken(ctx)
+                    ?: SupabaseSessionManager.getAccessToken(ctx)?.let { "Bearer $it" }
+                    ?: return@withTimeoutOrNull null
+
+                var resp = SupabaseClient.api.getGameRoomPass(
+                    auth = bearer,
+                    body = GameRoomPassRequest(room_id = voiceRoomId)
+                )
+                if (resp.code() == 401) {
+                    val refreshed = SupabaseSessionManager.forceRefreshSession(ctx)
+                    if (!refreshed.isNullOrBlank()) {
+                        bearer = "Bearer $refreshed"
+                        resp = SupabaseClient.api.getGameRoomPass(
+                            auth = bearer,
+                            body = GameRoomPassRequest(room_id = voiceRoomId)
+                        )
+                    }
+                }
+                if (!resp.isSuccessful) {
+                    logHubNonFatal("game-room-pass HTTP ${resp.code()}")
+                    return@withTimeoutOrNull null
+                }
+                val raw = resp.body()?.string()?.trim().orEmpty()
+                val json = JSONObject(raw)
+                val pass = json.optString("pass")
+                if (pass.isBlank()) return@withTimeoutOrNull null
+                val rawExp = json.optLong("exp", 0L)
+                val expiresAtMs = if (rawExp > 0L) {
+                    HubParsers.normalizeEpochMs(rawExp)
+                } else {
+                    val expIn = json.optLong("expires_in", 3600L).coerceAtLeast(120L)
+                    System.currentTimeMillis() + expIn * 1000L
+                }
+                if (watchedVoiceRoomId == voiceRoomId || watchedVoiceRoomId == null) {
+                    watchedPass = pass
+                    watchedPassExpiresAtMs = expiresAtMs
+                    schedulePassRefresh(ctx, voiceRoomId, expiresAtMs)
+                }
+                pass
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                logHubNonFatal("game-room-pass exception", t)
+                null
+            }
+        }
+    }
+
+    private fun schedulePassRefresh(ctx: Context, voiceRoomId: String, expiresAtMs: Long) {
+        passRefreshJob?.cancel()
+        val delayMs = (expiresAtMs - System.currentTimeMillis() - PASS_REFRESH_THRESHOLD_MS)
+            .coerceAtLeast(30_000L)
+        passRefreshJob = scope.launch {
+            delay(delayMs)
+            if (isForeground && watchedVoiceRoomId == voiceRoomId && AppFlagsRepository.flags.value.gamesHubEnabled) {
+                val fresh = fetchVoiceRoomPass(ctx, voiceRoomId, forceRefresh = true)
+                val role = watchedVoiceRole
+                if (!fresh.isNullOrBlank() && !role.isNullOrBlank() && socket?.connected() == true) {
+                    emitAck(
+                        "vroom:watch",
+                        JSONObject()
+                            .put("roomId", voiceRoomId)
+                            .put("pass", fresh)
+                            .put("role", role)
+                    )
+                }
+            }
+        }
+    }
 
     private fun logHubNonFatal(message: String, t: Throwable? = null) {
         if (BuildConfig.DEBUG) {

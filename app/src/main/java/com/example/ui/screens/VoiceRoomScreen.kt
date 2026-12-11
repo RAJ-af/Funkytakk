@@ -49,6 +49,15 @@ import com.example.ReportSpeakerLogItem
 import com.example.RoomEndSummaryResponse
 import com.example.repository.EncryptedChatRepository
 import com.example.ui.screens.chat.DirectChatScreen
+import com.example.hub.GameHubRepository
+import com.example.hub.HubAck
+import com.example.hub.HubAvailability
+import com.example.hub.HubEmoteEvent
+import com.example.hub.HubErrorMapper
+import com.example.hub.HubParsers
+import com.example.hub.VroomGamePlayer
+import com.example.hub.VroomGameState
+import com.example.ui.screens.voiceroom.CompactGameChatOverlay
 import com.example.ui.screens.voiceroom.EntryAnimationData
 import com.example.ui.screens.voiceroom.EntryAnimationManager
 import com.example.ui.screens.voiceroom.EntryAnimationOverlay
@@ -56,8 +65,12 @@ import com.example.ui.screens.voiceroom.GiftAnimationData
 import com.example.ui.screens.voiceroom.GiftAnimationManager
 import com.example.ui.screens.voiceroom.GiftAnimationOverlay
 import com.example.ui.screens.voiceroom.GiftReceiverUser
+import com.example.ui.screens.voiceroom.InRoomGameBanner
+import com.example.ui.screens.voiceroom.InRoomGameMiniBar
+import com.example.ui.screens.voiceroom.InRoomGameStage
 import com.example.ui.screens.voiceroom.RoomGiftBottomSheet
 import com.example.ui.screens.voiceroom.YeetalkBottomBar
+import com.example.ui.screens.voiceroom.YeetalkCompactSpeakerStrip
 import com.example.ui.screens.voiceroom.YeetalkDrawerParticipant
 import com.example.ui.screens.voiceroom.YeetalkMoreBottomSheetContent
 import com.example.ui.screens.voiceroom.YeetalkParticipantsSideDrawer
@@ -764,6 +777,144 @@ fun VoiceRoomScreen(
         !isCurrentUserHost &&
         (screenShareState.role == ScreenShareRole.WATCHING || screenShareState.isConnecting)
 
+    // In-room Hub board games state & VoiceRoom-to-Hub pass lifecycle
+    val hubVroomState by GameHubRepository.vroomState.collectAsState()
+    val hubRoomState by GameHubRepository.roomState.collectAsState()
+    val hubGameStateJson by GameHubRepository.gameStateJson.collectAsState()
+    val hubGameOver by GameHubRepository.gameOver.collectAsState()
+    val hubAvailability by GameHubRepository.availability.collectAsState()
+
+    var isInRoomStageExpanded by remember(activeRoomId) { mutableStateOf(false) }
+    var isInRoomStageMinimized by remember(activeRoomId) { mutableStateOf(false) }
+    val inRoomGamePrefs = remember(context) {
+        context.getSharedPreferences("room_games_prefs", Context.MODE_PRIVATE)
+    }
+    var inRoomBoardSoundEnabled by remember {
+        mutableStateOf(inRoomGamePrefs.getBoolean("in_room_board_sound_enabled", true))
+    }
+    var inRoomRecentEmote by remember { mutableStateOf<HubEmoteEvent?>(null) }
+
+    val hubBoardGamesAvailable = appFlags.roomGamesEnabled &&
+        appFlags.gamesHubEnabled &&
+        hubAvailability == HubAvailability.Available
+
+    val vroomRole = when {
+        isCurrentUserHost -> "host"
+        isSpeaker -> "speaker"
+        else -> "listener"
+    }
+
+    LaunchedEffect(activeRoomId, appFlags.gamesHubEnabled) {
+        if (activeRoomId.isNotBlank() && appFlags.gamesHubEnabled) {
+            GameHubRepository.watchVoiceRoom(context, activeRoomId, vroomRole)
+        }
+    }
+
+    LaunchedEffect(vroomRole) {
+        if (activeRoomId.isNotBlank() && appFlags.gamesHubEnabled) {
+            GameHubRepository.onVoiceRoleChanged(vroomRole)
+        }
+    }
+
+    DisposableEffect(activeRoomId) {
+        onDispose {
+            if (activeRoomId.isNotBlank()) {
+                GameHubRepository.unwatchVoiceRoom(activeRoomId)
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        GameHubRepository.recentEmote.collect { ev ->
+            inRoomRecentEmote = ev
+            delay(2200L)
+            if (inRoomRecentEmote == ev) {
+                inRoomRecentEmote = null
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        GameHubRepository.notices.collect { notice ->
+            if (isInRoomStageExpanded || isInRoomStageMinimized) {
+                com.example.util.ToastDeduper.showOnce(context, notice)
+            }
+        }
+    }
+
+    val linkedHubRoom = remember(hubRoomState, hubVroomState, activeRoomId) {
+        hubRoomState?.takeIf { r ->
+            r.voiceRoomId == activeRoomId || (hubVroomState != null && r.code == hubVroomState?.code)
+        }
+    }
+    val activeBoardVroom = remember(hubVroomState, linkedHubRoom, activeRoomId) {
+        hubVroomState ?: linkedHubRoom?.let { r ->
+            VroomGameState(
+                roomId = activeRoomId,
+                code = r.code,
+                game = r.game,
+                max = r.max,
+                hostUid = r.hostUid,
+                status = r.status,
+                players = r.players.map { p ->
+                    VroomGamePlayer(
+                        uid = p.uid,
+                        name = p.name,
+                        avatar = p.avatar,
+                        level = p.level,
+                        seat = p.seat,
+                        isHost = p.isHost
+                    )
+                },
+                spectators = r.spectators
+            )
+        }
+    }
+    val hasInRoomBoardGame = appFlags.roomGamesEnabled && appFlags.gamesHubEnabled && activeBoardVroom != null
+
+    val isSeatedInBoard = remember(linkedHubRoom, activeBoardVroom, currentUserId) {
+        val uids = linkedHubRoom?.players?.map { it.uid }
+            ?: activeBoardVroom?.players?.map { it.uid }.orEmpty()
+        uids.any { it.equals(currentUserId, ignoreCase = true) }
+    }
+    val isHostInBoard = remember(linkedHubRoom, activeBoardVroom, currentUserId) {
+        val hUid = linkedHubRoom?.hostUid?.ifBlank { activeBoardVroom?.hostUid.orEmpty() }
+            ?: activeBoardVroom?.hostUid.orEmpty()
+        currentUserId.isNotBlank() && hUid.equals(currentUserId, ignoreCase = true)
+    }
+    val isMyTurnInBoard = remember(linkedHubRoom, activeBoardVroom, hubGameStateJson, hubGameOver, currentUserId) {
+        val gId = linkedHubRoom?.game ?: activeBoardVroom?.game ?: return@remember false
+        val status = linkedHubRoom?.status ?: activeBoardVroom?.status ?: "waiting"
+        if (!status.equals("playing", ignoreCase = true) || hubGameOver != null) return@remember false
+        val mySeat = linkedHubRoom?.players?.firstOrNull { it.uid.equals(currentUserId, ignoreCase = true) }?.seat
+            ?: activeBoardVroom?.players?.firstOrNull { it.uid.equals(currentUserId, ignoreCase = true) }?.seat
+            ?: -1
+        val stateJson = if (mySeat >= 0) hubGameStateJson else null
+        if (stateJson == null) return@remember false
+        val turn = when (gId) {
+            "xo" -> HubParsers.parseXoState(stateJson)?.takeIf { !it.over }?.turn
+            "snakes" -> HubParsers.parseSnakesState(stateJson)?.takeIf { !it.over }?.turn
+            "ludo" -> HubParsers.parseLudoState(stateJson)?.takeIf { !it.over }?.turn
+            "carrom" -> HubParsers.parseCarromState(stateJson)?.takeIf { !it.over }?.turn
+            else -> null
+        }
+        turn != null && turn == mySeat
+    }
+
+    LaunchedEffect(hasInRoomBoardGame) {
+        if (!hasInRoomBoardGame) {
+            isInRoomStageExpanded = false
+            isInRoomStageMinimized = false
+        }
+    }
+
+    LaunchedEffect(screenShareState.role, isWatchingScreenShare) {
+        if ((screenShareState.role == ScreenShareRole.SHARING || isWatchingScreenShare) && isInRoomStageExpanded) {
+            isInRoomStageExpanded = false
+            isInRoomStageMinimized = true
+        }
+    }
+
     BackHandler {
         if (openDirectChatPartner != null || showOneToOneChatSheet) {
             val reopenList = openedDmFromChatList
@@ -773,6 +924,9 @@ fun VoiceRoomScreen(
             if (reopenList) showChatSheet = true
         } else if (isWatchingScreenShare && isScreenShareUiCleared) {
             isScreenShareUiCleared = false
+        } else if (isInRoomStageExpanded) {
+            isInRoomStageExpanded = false
+            isInRoomStageMinimized = true
         } else if (isCurrentUserHost) {
             showHostLeaveDialog = true
         } else {
@@ -787,6 +941,58 @@ fun VoiceRoomScreen(
     }
     val scope = rememberCoroutineScope()
 
+    val startInRoomBoardGame: (String, Int) -> Unit = { gameId, maxPlayers ->
+        if (hubBoardGamesAvailable && activeRoomId.isNotBlank()) {
+            RoomGamesManager.dismissGamesPicker()
+            scope.launch {
+                val ack = GameHubRepository.createRoom(
+                    game = gameId,
+                    max = maxPlayers,
+                    linkVoiceRoomId = activeRoomId
+                )
+                if (ack.ok) {
+                    isInRoomStageExpanded = true
+                    isInRoomStageMinimized = false
+                } else {
+                    HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
+                        com.example.util.ToastDeduper.showOnce(context, msg)
+                    }
+                }
+            }
+        }
+    }
+
+    val openOrJoinInRoomBoardGame: () -> Unit = {
+        val vroom = activeBoardVroom
+        if (vroom != null && activeRoomId.isNotBlank()) {
+            val inLinkedRoom = linkedHubRoom != null && linkedHubRoom.code == vroom.code
+            val alreadySeated = vroom.players.any { it.uid.equals(currentUserId, ignoreCase = true) }
+            if (inLinkedRoom && alreadySeated) {
+                isInRoomStageExpanded = true
+                isInRoomStageMinimized = false
+            } else if (hubBoardGamesAvailable) {
+                scope.launch {
+                    val isWaitingAndOpen = !vroom.status.equals("playing", ignoreCase = true) &&
+                        vroom.players.size < vroom.max &&
+                        !alreadySeated
+                    val ack = when {
+                        isWaitingAndOpen -> GameHubRepository.joinRoomInVoice(vroom.code, activeRoomId)
+                        !inLinkedRoom -> GameHubRepository.spectateRoomInVoice(vroom.code, activeRoomId)
+                        else -> HubAck(ok = true)
+                    }
+                    if (ack.ok) {
+                        isInRoomStageExpanded = true
+                        isInRoomStageMinimized = false
+                    } else {
+                        HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
+                            com.example.util.ToastDeduper.showOnce(context, msg)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     val triggerRoomEnded: (String, String) -> Unit = { reason, triggerDesc ->
         if (!isRoomEnded && !hasShownRoomEnded) {
             hasShownRoomEnded = true
@@ -796,6 +1002,7 @@ fun VoiceRoomScreen(
 
             RoomScreenShareManager.onRoomExited(context, effectiveRoomId.ifBlank { null }, "room_ended")
             RoomGamesManager.onRoomExited(context, effectiveRoomId.ifBlank { null }, "room_ended")
+            GameHubRepository.unwatchVoiceRoom(effectiveRoomId.ifBlank { null })
             com.example.realtime.AgoraVoiceManager.leaveChannel()
             com.example.realtime.AgoraVoiceManager.muteLocalAudioStream(true)
             viewModel?.setMicEnabled(false)
@@ -3094,7 +3301,31 @@ fun VoiceRoomScreen(
                 }
             }
 
-            // 1C. PARTY GAMES BANNERS (strictly flag-gated; visible to everyone in the room)
+            // 1C. PARTY GAMES BANNERS & IN-ROOM BOARD MINI BAR
+            if (hasInRoomBoardGame && isInRoomStageMinimized && !isInRoomStageExpanded) {
+                activeBoardVroom?.let { miniVroom ->
+                    InRoomGameMiniBar(
+                        vroom = miniVroom,
+                        isMyTurn = isMyTurnInBoard,
+                        isHost = isHostInBoard,
+                        isSeated = isSeatedInBoard,
+                        onOpen = openOrJoinInRoomBoardGame,
+                        onCloseOrLeave = {
+                            scope.launch {
+                                if (isHostInBoard) {
+                                    GameHubRepository.closeRoom()
+                                } else {
+                                    GameHubRepository.emitLeaveGame()
+                                }
+                                isInRoomStageExpanded = false
+                                isInRoomStageMinimized = false
+                            }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+            }
+
             if (appFlags.roomGamesEnabled && roomGameState.phase != RoomGamePhase.PLAYING) {
                 roomGameState.activeSession?.let { liveGameSession ->
                     RoomGameInviteBanner(
@@ -3128,81 +3359,206 @@ fun VoiceRoomScreen(
                 }
             }
 
-            // 2. SPEAKERS VISUAL SYSTEM
+            // 2. SPEAKERS & STAGE / CHAT VISUAL SYSTEM
             val currentParticipant = participantsData.find { it.user_id == currentUserId }
             val isCurrentUserSpeakerOrHost = (currentUserId == roomHostId || currentParticipant?.role == "speaker" || speakerSeats.any { it.userId == currentUserId })
             val isHostOrModerator = (currentUserId == roomHostId || currentParticipant?.role == "host" || currentParticipant?.role == "moderator")
-            SpeakerSeatsGrid(
-                hostSeat = hostSeat,
-                speakerSeats = speakerSeats,
-                speakerReactions = speakerReactions,
-                currentTheme = currentTheme,
-                isRoomDarkMode = effectiveDarkMode,
-                activeRoomId = activeRoomId,
-                currentUserId = currentUserId,
-                scope = scope,
-                onHostClick = {
-                    val targetHostUid = hostSeat.userId.ifBlank { roomHostId.orEmpty() }
-                    if (targetHostUid.isNotBlank() && targetHostUid != currentUserId) {
-                        selectedPersonTarget = ModerationTargetUser(
-                            userId = targetHostUid,
-                            name = hostSeat.name,
-                            imageUrl = hostSeat.imageUrl,
-                            flagCode = hostSeat.flagCode,
-                            role = "host"
-                        )
-                    }
-                },
-                onSpeakerClick = { _, sp ->
-                    if (sp.userId.isNotBlank() && sp.userId != currentUserId) {
-                        selectedPersonTarget = ModerationTargetUser(
-                            userId = sp.userId,
-                            name = sp.name,
-                            imageUrl = sp.imageUrl,
-                            flagCode = sp.flagCode,
-                            role = if (sp.isHost) "host" else "speaker"
-                        )
-                    }
-                },
-                isSpeakerRequestPending = isSpeakerRequestPending || mySpeakerRequestStatus == "pending",
-                isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost,
-                isCurrentUserHostOrModerator = isHostOrModerator,
-                onHostInviteSeatClick = { showPeopleSheet = true },
-                onRequestSpeakerSeat = handleRequestSpeakerSeat,
-                compactForKeyboard = isWatchingScreenShare
-            )
 
-            // 3. MINIMAL COMPACT CHAT LOG ROW (flexes cleanly above keyboard without shrinking PFPs)
-            val speakerIdsSet = remember(speakers) {
-                speakers.map { it.userId }.filter { it.isNotBlank() }.toSet()
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.BottomStart
-            ) {
-                RoomChatPanel(
-                    chatListState = chatListState,
-                    renderedMessages = renderedMessages,
-                    messages = messages,
-                    renderedMessageCount = renderedMessageCount,
-                    onRenderedCountChange = { renderedMessageCount = it },
-                    currentTheme = currentTheme,
-                    currentUserId = currentUserId,
-                    currentUserName = currentUserName,
-                    isSpeakerRequestSubmitting = isSpeakerRequestSubmitting,
-                    onSpeakerRequestSubmittingChange = { isSpeakerRequestSubmitting = it },
-                    isSpeakerRequestPending = isSpeakerRequestPending,
-                    onSpeakerRequestPendingChange = { isSpeakerRequestPending = it },
-                    activeRoomId = activeRoomId,
-                    scope = scope,
-                    isOverLiveVideo = isWatchingScreenShare,
-                    isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost,
-                    isCurrentUserHost = (currentUserId == roomHostId && currentUserId.isNotBlank()),
-                    speakerUserIds = speakerIdsSet,
-                    onInviteUserToMic = handleInviteToMic
+            if (isInRoomStageExpanded && hasInRoomBoardGame) {
+                YeetalkCompactSpeakerStrip(
+                    speakers = speakers,
+                    onSpeakerClick = { sp ->
+                        if (sp.userId.isNotBlank() && sp.userId != currentUserId) {
+                            selectedPersonTarget = ModerationTargetUser(
+                                userId = sp.userId,
+                                name = sp.name,
+                                imageUrl = sp.imageUrl,
+                                flagCode = sp.flagCode,
+                                role = if (sp.isHost) "host" else "speaker"
+                            )
+                        }
+                    }
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                InRoomGameStage(
+                    vroom = activeBoardVroom,
+                    room = linkedHubRoom,
+                    gameStateJson = hubGameStateJson,
+                    gameOver = hubGameOver,
+                    recentEmote = inRoomRecentEmote,
+                    hubAvailability = hubAvailability,
+                    currentUserId = currentUserId,
+                    soundEnabled = inRoomBoardSoundEnabled,
+                    onToggleSound = {
+                        val next = !inRoomBoardSoundEnabled
+                        inRoomBoardSoundEnabled = next
+                        inRoomGamePrefs.edit().putBoolean("in_room_board_sound_enabled", next).apply()
+                    },
+                    onMinimize = {
+                        isInRoomStageExpanded = false
+                        isInRoomStageMinimized = true
+                    },
+                    onTakeSeat = {
+                        val code = activeBoardVroom?.code.orEmpty()
+                        if (code.isNotBlank() && activeRoomId.isNotBlank() && hubBoardGamesAvailable) {
+                            scope.launch {
+                                val ack = GameHubRepository.joinRoomInVoice(code, activeRoomId)
+                                if (!ack.ok) {
+                                    HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
+                                        com.example.util.ToastDeduper.showOnce(context, msg)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onStartGame = {
+                        scope.launch {
+                            val ack = GameHubRepository.emitGameStart()
+                            if (!ack.ok) {
+                                HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
+                                    com.example.util.ToastDeduper.showOnce(context, msg)
+                                }
+                            }
+                        }
+                    },
+                    onLeaveSeat = {
+                        scope.launch {
+                            GameHubRepository.emitLeaveGame()
+                            isInRoomStageExpanded = false
+                            isInRoomStageMinimized = false
+                        }
+                    },
+                    onCloseGame = {
+                        scope.launch {
+                            GameHubRepository.closeRoom()
+                            isInRoomStageExpanded = false
+                            isInRoomStageMinimized = false
+                        }
+                    },
+                    onSendAction = { action, onBlocked ->
+                        scope.launch {
+                            val ack = GameHubRepository.sendGameAction(action)
+                            if (!ack.ok) {
+                                if (ack.error == "blocked") {
+                                    onBlocked()
+                                }
+                                HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
+                                    com.example.util.ToastDeduper.showOnce(context, msg)
+                                }
+                            }
+                        }
+                    },
+                    onSendEmote = { emoji ->
+                        scope.launch {
+                            GameHubRepository.sendEmote(emoji)
+                        }
+                    },
+                    onPlayAgain = {
+                        val currentGid = activeBoardVroom?.game
+                        val currentMax = activeBoardVroom?.max ?: 2
+                        if (!currentGid.isNullOrBlank() && isHostInBoard && hubBoardGamesAvailable) {
+                            scope.launch {
+                                GameHubRepository.closeRoom()
+                                val ack = GameHubRepository.createRoom(
+                                    game = currentGid,
+                                    max = currentMax,
+                                    linkVoiceRoomId = activeRoomId
+                                )
+                                if (!ack.ok) {
+                                    HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
+                                        com.example.util.ToastDeduper.showOnce(context, msg)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+                CompactGameChatOverlay(recentMessages = renderedMessages)
+            } else {
+                SpeakerSeatsGrid(
+                    hostSeat = hostSeat,
+                    speakerSeats = speakerSeats,
+                    speakerReactions = speakerReactions,
+                    currentTheme = currentTheme,
+                    isRoomDarkMode = effectiveDarkMode,
+                    activeRoomId = activeRoomId,
+                    currentUserId = currentUserId,
+                    scope = scope,
+                    onHostClick = {
+                        val targetHostUid = hostSeat.userId.ifBlank { roomHostId.orEmpty() }
+                        if (targetHostUid.isNotBlank() && targetHostUid != currentUserId) {
+                            selectedPersonTarget = ModerationTargetUser(
+                                userId = targetHostUid,
+                                name = hostSeat.name,
+                                imageUrl = hostSeat.imageUrl,
+                                flagCode = hostSeat.flagCode,
+                                role = "host"
+                            )
+                        }
+                    },
+                    onSpeakerClick = { _, sp ->
+                        if (sp.userId.isNotBlank() && sp.userId != currentUserId) {
+                            selectedPersonTarget = ModerationTargetUser(
+                                userId = sp.userId,
+                                name = sp.name,
+                                imageUrl = sp.imageUrl,
+                                flagCode = sp.flagCode,
+                                role = if (sp.isHost) "host" else "speaker"
+                            )
+                        }
+                    },
+                    isSpeakerRequestPending = isSpeakerRequestPending || mySpeakerRequestStatus == "pending",
+                    isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost,
+                    isCurrentUserHostOrModerator = isHostOrModerator,
+                    onHostInviteSeatClick = { showPeopleSheet = true },
+                    onRequestSpeakerSeat = handleRequestSpeakerSeat,
+                    compactForKeyboard = isWatchingScreenShare
+                )
+
+                // 3. MINIMAL COMPACT CHAT LOG ROW (flexes cleanly above keyboard without shrinking PFPs)
+                val speakerIdsSet = remember(speakers) {
+                    speakers.map { it.userId }.filter { it.isNotBlank() }.toSet()
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.BottomStart
+                ) {
+                    RoomChatPanel(
+                        chatListState = chatListState,
+                        renderedMessages = renderedMessages,
+                        messages = messages,
+                        renderedMessageCount = renderedMessageCount,
+                        onRenderedCountChange = { renderedMessageCount = it },
+                        currentTheme = currentTheme,
+                        currentUserId = currentUserId,
+                        currentUserName = currentUserName,
+                        isSpeakerRequestSubmitting = isSpeakerRequestSubmitting,
+                        onSpeakerRequestSubmittingChange = { isSpeakerRequestSubmitting = it },
+                        isSpeakerRequestPending = isSpeakerRequestPending,
+                        onSpeakerRequestPendingChange = { isSpeakerRequestPending = it },
+                        activeRoomId = activeRoomId,
+                        scope = scope,
+                        isOverLiveVideo = isWatchingScreenShare,
+                        isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost,
+                        isCurrentUserHost = (currentUserId == roomHostId && currentUserId.isNotBlank()),
+                        speakerUserIds = speakerIdsSet,
+                        onInviteUserToMic = handleInviteToMic
+                    )
+                }
+
+                if (hubBoardGamesAvailable && activeBoardVroom != null && !isInRoomStageMinimized) {
+                    InRoomGameBanner(
+                        vroom = activeBoardVroom,
+                        currentUserId = currentUserId,
+                        isDarkMode = effectiveDarkMode,
+                        onActionClick = openOrJoinInRoomBoardGame
+                    )
+                }
             }
 
             androidx.compose.animation.AnimatedVisibility(visible = showEmojiPicker) {
@@ -3402,11 +3758,16 @@ fun VoiceRoomScreen(
                             if (isCurrentUserHost) {
                                 showHostLeaveDialog = true
                             } else {
+                                GameHubRepository.unwatchVoiceRoom(activeRoomId)
                                 viewModel?.leaveRoom(context, trigger = "user_leave_button")
                                 onBack()
                             }
                         },
-                        onDismiss = { showMoreFeaturesSheet = false }
+                        onDismiss = { showMoreFeaturesSheet = false },
+                        hubBoardGamesAvailable = hubBoardGamesAvailable,
+                        onStartBoardGameQuick = { gid, maxP ->
+                            startInRoomBoardGame(gid, maxP)
+                        }
                     )
                 }
             }
@@ -4375,7 +4736,7 @@ fun VoiceRoomScreen(
         }
     }
 
-    // Host Party Games picker sheet (shows enabled free & premium games with crown badge)
+    // Host Party Games picker sheet (shows enabled free & premium games with crown badge + Yeetalk board games)
     if (appFlags.roomGamesEnabled && roomGameState.showGamesPickerSheet && isCurrentUserHost) {
         RoomGamesPickerSheet(
             games = roomGameState.availableGames,
@@ -4391,6 +4752,10 @@ fun VoiceRoomScreen(
             },
             onDismiss = {
                 RoomGamesManager.dismissGamesPicker()
+            },
+            hubBoardGamesAvailable = hubBoardGamesAvailable,
+            onStartBoardGame = { gid, maxP ->
+                startInRoomBoardGame(gid, maxP)
             }
         )
     }

@@ -901,6 +901,12 @@ private suspend fun submitUserReportRpc(
             }
         }
 
+        val effectiveReason = if (contextType.equals("story", ignoreCase = true) && !contextId.isNullOrBlank()) {
+            if (reason.isBlank()) "Story ID: $contextId" else "${reason.trim()} (Story ID: $contextId)"
+        } else {
+            reason.ifBlank { null }
+        }
+
         val resp = SupabaseClient.api.reportUser(
             apiKey = BuildConfig.SUPABASE_ANON_KEY,
             auth = token,
@@ -908,7 +914,7 @@ private suspend fun submitUserReportRpc(
                 p_reported_user_id = effectiveReportedUserId,
                 p_context_type = contextType,
                 p_category = category,
-                p_reason = reason.ifBlank { null },
+                p_reason = effectiveReason,
                 p_context_id = contextId,
                 p_screenshot_url = existingScreenshotUrl,
                 p_evidence = evidence,

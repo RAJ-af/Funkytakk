@@ -35,7 +35,29 @@ data class HubRoomState(
     val max: Int,
     val hostUid: String,
     val status: String,
-    val players: List<HubPlayer>
+    val players: List<HubPlayer>,
+    val voiceRoomId: String? = null,
+    val spectators: Int = 0
+)
+
+data class VroomGamePlayer(
+    val uid: String,
+    val name: String,
+    val avatar: String?,
+    val level: Int = 1,
+    val seat: Int = 0,
+    val isHost: Boolean = false
+)
+
+data class VroomGameState(
+    val roomId: String,
+    val code: String,
+    val game: String,
+    val max: Int,
+    val hostUid: String,
+    val status: String,
+    val players: List<VroomGamePlayer>,
+    val spectators: Int = 0
 )
 
 data class HubEmoteEvent(
@@ -207,13 +229,71 @@ object HubParsers {
                 )
             )
         }
+        val voiceRoomId = obj.optString("voiceRoomId")
+            .ifBlank { obj.optString("roomId") }
+            .takeIf { it.isNotBlank() && it != "null" }
+        val spectators = when {
+            obj.has("spectators") && !obj.isNull("spectators") -> obj.optInt("spectators", 0)
+            obj.has("spectatorCount") && !obj.isNull("spectatorCount") -> obj.optInt("spectatorCount", 0)
+            else -> 0
+        }.coerceAtLeast(0)
         return HubRoomState(
             code = code,
             game = game,
             max = max,
             hostUid = hostUid.ifBlank { players.firstOrNull { it.isHost }?.uid.orEmpty() },
             status = status,
-            players = players.sortedBy { it.seat }
+            players = players.sortedBy { it.seat },
+            voiceRoomId = voiceRoomId,
+            spectators = spectators
+        )
+    }
+
+    fun parseVroomGameState(obj: JSONObject?): VroomGameState? {
+        if (obj == null) return null
+        val roomId = obj.optString("roomId")
+            .ifBlank { obj.optString("voiceRoomId") }
+            .takeIf { it != "null" }
+            .orEmpty()
+        val code = obj.optString("code").ifBlank { obj.optString("roomCode") }
+        val game = obj.optString("game")
+        val status = obj.optString("status", "waiting")
+        if (code.isBlank() || game.isBlank() || status == "none" || status == "closed") return null
+        val max = obj.optInt("max", 2).coerceAtLeast(2)
+        val hostUid = obj.optString("hostUid").ifBlank { obj.optString("host") }
+        val playersArr = obj.optJSONArray("players") ?: JSONArray()
+        val players = mutableListOf<VroomGamePlayer>()
+        for (i in 0 until playersArr.length()) {
+            val p = playersArr.optJSONObject(i) ?: continue
+            val uid = p.optString("uid").ifBlank { p.optString("id") }
+            if (uid.isBlank()) continue
+            val seat = if (p.has("seat")) p.optInt("seat", i) else i
+            val isHost = p.optBoolean("isHost", uid == hostUid || i == 0)
+            players.add(
+                VroomGamePlayer(
+                    uid = uid,
+                    name = p.optString("name").ifBlank { "Player" },
+                    avatar = p.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
+                    level = p.optInt("level", 1).coerceAtLeast(1),
+                    seat = seat,
+                    isHost = isHost
+                )
+            )
+        }
+        val spectators = when {
+            obj.has("spectators") && !obj.isNull("spectators") -> obj.optInt("spectators", 0)
+            obj.has("spectatorCount") && !obj.isNull("spectatorCount") -> obj.optInt("spectatorCount", 0)
+            else -> 0
+        }.coerceAtLeast(0)
+        return VroomGameState(
+            roomId = roomId,
+            code = code,
+            game = game,
+            max = max,
+            hostUid = hostUid.ifBlank { players.firstOrNull { it.isHost }?.uid.orEmpty() },
+            status = status,
+            players = players.sortedBy { it.seat },
+            spectators = spectators
         )
     }
 

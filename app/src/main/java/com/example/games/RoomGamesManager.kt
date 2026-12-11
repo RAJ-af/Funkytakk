@@ -91,6 +91,9 @@ object RoomGamesManager {
 
         scope.launch {
             refreshOpenSessionForRoom(ctx, roomId)
+            if (_state.value.availableGames.isEmpty() && AppFlagsRepository.flags.value.roomGamesEnabled) {
+                loadAvailableGamesInternal(ctx, showLoading = false)
+            }
         }
         NumberGuessManager.onRoomEntered(ctx, roomId)
     }
@@ -132,6 +135,9 @@ object RoomGamesManager {
         if (roomId.isBlank() || !AppFlagsRepository.flags.value.roomGamesEnabled) return
         if (!RoomGameRegistry.isSupported(gameType)) {
             _notices.tryEmit(RoomGameNotice.ToastMessage("This game isn't available yet"))
+            return
+        }
+        if (RoomGameRegistry.isHubBoardGame(gameType)) {
             return
         }
         if (RoomGameRegistry.isTurnBased(gameType)) {
@@ -708,8 +714,10 @@ object RoomGamesManager {
         NumberGuessManager.stopForAppExit()
     }
 
-    private suspend fun loadAvailableGamesInternal(context: Context) {
-        _state.update { it.copy(isLoadingGames = true, gamesLoadError = null) }
+    private suspend fun loadAvailableGamesInternal(context: Context, showLoading: Boolean = true) {
+        if (showLoading) {
+            _state.update { it.copy(isLoadingGames = true, gamesLoadError = null) }
+        }
         try {
             val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
                 ?: SupabaseSessionManager.getBearerToken(context)
@@ -727,7 +735,7 @@ object RoomGamesManager {
                 _state.update {
                     it.copy(
                         isLoadingGames = false,
-                        gamesLoadError = "Couldn't load games right now"
+                        gamesLoadError = if (showLoading) "Couldn't load games right now" else it.gamesLoadError
                     )
                 }
                 return
@@ -735,7 +743,9 @@ object RoomGamesManager {
 
             val raw = resp.body()?.string().orEmpty()
             val allGames = parseRoomGameTypesJson(raw)
-            val supported = allGames.filter { RoomGameRegistry.isSupported(it.key) }
+            val supported = allGames.filter {
+                RoomGameRegistry.isSupported(it.key) && !RoomGameRegistry.isHubBoardGame(it.key)
+            }
             lastLoadedTypesAtMs = System.currentTimeMillis()
             _state.update {
                 it.copy(

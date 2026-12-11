@@ -179,27 +179,19 @@ fun HomeTabContent(
             }
         }
 
-        // 2.4 STORIES & NOTES STRIP
+        // 2.4 UNIFIED FRIENDS, STORIES & NOTES STRIP
         item {
             StoriesAndNotesRow(
                 currentUserProfile = currentUserProfile,
+                activeFriendsList = activeFriendsList,
                 authors = storyAuthors,
                 notes = userNotes,
                 hubAvailability = hubAvailability,
                 onOpenStoryViewer = onOpenStoryViewer,
                 onOpenCreateStory = onOpenCreateStory,
-                onOpenNoteEditor = onOpenNoteEditor
+                onOpenNoteEditor = onOpenNoteEditor,
+                onFriendClick = onFriendClick
             )
-        }
-
-        // 2.5 FOLLOWED FRIENDS STORIES WITH LIVE WAVEFORM SPEAKING OVERLAYS
-        if (activeFriendsList.isNotEmpty()) {
-            item {
-                ActiveFriendsRow(
-                    activeFriendsList = activeFriendsList,
-                    onFriendClick = onFriendClick
-                )
-            }
         }
 
         // 3. SEARCH & FILTER ROW

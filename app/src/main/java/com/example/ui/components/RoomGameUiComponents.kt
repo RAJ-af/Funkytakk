@@ -35,7 +35,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,10 +51,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.games.BoardGameOption
 import com.example.games.EmojiSongSubmitResult
 import com.example.games.RoomGameRegistry
 import com.example.games.RoomGameResultEntry
@@ -104,7 +109,9 @@ fun RoomGamesPickerSheet(
     isDarkMode: Boolean,
     onSelectGame: (RoomGameType) -> Unit,
     onRetryLoad: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    hubBoardGamesAvailable: Boolean = false,
+    onStartBoardGame: (gameId: String, maxPlayers: Int) -> Unit = { _, _ -> }
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val sheetBg = if (isDarkMode) Color(0xFF0F172A) else Color.White
@@ -112,6 +119,11 @@ fun RoomGamesPickerSheet(
     val secondaryText = if (isDarkMode) Color(0xFF94A3B8) else Color(0xFF64748B)
     val cardBg = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFF8FAFC)
     val cardBorder = if (isDarkMode) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
+    val selectedMaxByGame = remember {
+        mutableStateMapOf<String, Int>().apply {
+            RoomGameRegistry.boardGameOptions.forEach { put(it.hubId, it.defaultMax) }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -148,170 +160,322 @@ fun RoomGamesPickerSheet(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Everyone in the room plays the same round",
+                        text = "Everyone in the room plays together",
                         color = secondaryText,
                         fontSize = 12.sp
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            when {
-                isLoading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            color = Color(0xFF10B981),
-                            modifier = Modifier.size(30.dp)
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (hubBoardGamesAvailable) {
+                    item(key = "board_games_header") {
+                        Text(
+                            text = stringResource(R.string.room_board_games_header),
+                            color = secondaryText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
                         )
                     }
-                }
-                !errorMessage.isNullOrBlank() -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(cardBg)
-                            .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
-                            .padding(18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = errorMessage,
-                            color = primaryText,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
+                    items(RoomGameRegistry.boardGameOptions, key = { "board_${it.hubId}" }) { option ->
+                        val chosenMax = selectedMaxByGame[option.hubId] ?: option.defaultMax
+                        BoardGamePickerRow(
+                            option = option,
+                            chosenMax = chosenMax,
+                            isStarting = isStarting,
+                            primaryText = primaryText,
+                            secondaryText = secondaryText,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onSelectMax = { maxP -> selectedMaxByGame[option.hubId] = maxP },
+                            onStart = { onStartBoardGame(option.hubId, chosenMax) }
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(
-                            onClick = onRetryLoad,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
-                        ) {
-                            Text("Retry", fontWeight = FontWeight.Bold)
+                    }
+                    if (games.isNotEmpty() || isLoading || !errorMessage.isNullOrBlank()) {
+                        item(key = "party_games_header") {
+                            Text(
+                                text = "Quick Party Rounds",
+                                color = secondaryText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                            )
                         }
                     }
                 }
-                games.isEmpty() -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(cardBg)
-                            .padding(20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No games available right now.",
-                            color = secondaryText,
-                            fontSize = 14.sp
-                        )
-                    }
-                }
-                else -> {
-                    games.forEach { game ->
-                        val meta = RoomGameRegistry.get(game.key)
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .clickable(enabled = !isStarting) { onSelectGame(game) }
-                                .testTag("room_game_option_${game.key}"),
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = cardBg),
-                            border = BorderStroke(1.dp, cardBorder)
-                        ) {
-                            Row(
+
+                when {
+                    isLoading -> {
+                        item(key = "loading_games") {
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .height(96.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF10B981).copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center
+                                CircularProgressIndicator(
+                                    color = Color(0xFF10B981),
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+                    !errorMessage.isNullOrBlank() -> {
+                        item(key = "error_games") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(cardBg)
+                                    .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
+                                    .padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = errorMessage,
+                                    color = primaryText,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(
+                                    onClick = onRetryLoad,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
                                 ) {
-                                    Text(
-                                        text = meta?.emoji ?: "\uD83C\uDFAE",
-                                        fontSize = 24.sp
-                                    )
+                                    Text("Retry", fontWeight = FontWeight.Bold)
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            }
+                        }
+                    }
+                    games.isEmpty() && !hubBoardGamesAvailable -> {
+                        item(key = "empty_games") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(cardBg)
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No games available right now.",
+                                    color = secondaryText,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        items(games, key = { "party_${it.key}" }) { game ->
+                            val meta = RoomGameRegistry.get(game.key)
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !isStarting) { onSelectGame(game) }
+                                    .testTag("room_game_option_${game.key}"),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = cardBg),
+                                border = BorderStroke(1.dp, cardBorder)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0xFF10B981).copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = game.title,
-                                            color = primaryText,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
+                                            text = meta?.emoji ?: "\uD83C\uDFAE",
+                                            fontSize = 24.sp
                                         )
-                                        if (game.tier == "premium") {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = Color(0xFFF59E0B).copy(alpha = 0.18f),
-                                                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f))
-                                            ) {
-                                                Text(
-                                                    text = "\uD83D\uDC51",
-                                                    fontSize = 11.sp,
-                                                    modifier = Modifier
-                                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                                        .testTag("room_game_premium_crown_${game.key}")
-                                                )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = game.title,
+                                                color = primaryText,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (game.tier == "premium") {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = Color(0xFFF59E0B).copy(alpha = 0.18f),
+                                                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f))
+                                                ) {
+                                                    Text(
+                                                        text = "\uD83D\uDC51",
+                                                        fontSize = 11.sp,
+                                                        modifier = Modifier
+                                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            .testTag("room_game_premium_crown_${game.key}")
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
-                                    val descText = if (game.mode == "turn") {
-                                        meta?.subtitle ?: "Turn-based room game"
-                                    } else {
-                                        "${game.durationSeconds}s round • ${meta?.subtitle ?: "Highest score wins"}"
-                                    }
-                                    Text(
-                                        text = descText,
-                                        color = secondaryText,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(
-                                    onClick = { onSelectGame(game) },
-                                    enabled = !isStarting,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF10B981),
-                                        contentColor = Color.White
-                                    ),
-                                    shape = RoundedCornerShape(14.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    if (isStarting) {
-                                        CircularProgressIndicator(
-                                            color = Color.White,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(16.dp)
+                                        val descText = if (game.mode == "turn") {
+                                            meta?.subtitle ?: "Turn-based room game"
+                                        } else {
+                                            "${game.durationSeconds}s round • ${meta?.subtitle ?: "Highest score wins"}"
+                                        }
+                                        Text(
+                                            text = descText,
+                                            color = secondaryText,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                    } else {
-                                        Text("Start", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Button(
+                                        onClick = { onSelectGame(game) },
+                                        enabled = !isStarting,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF10B981),
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        if (isStarting) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        } else {
+                                            Text("Start", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoardGamePickerRow(
+    option: BoardGameOption,
+    chosenMax: Int,
+    isStarting: Boolean,
+    primaryText: Color,
+    secondaryText: Color,
+    cardBg: Color,
+    cardBorder: Color,
+    onSelectMax: (Int) -> Unit,
+    onStart: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("room_board_option_${option.hubId}"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+        border = BorderStroke(1.dp, cardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF38BDF8).copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text = option.emoji, fontSize = 22.sp)
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = option.title,
+                    color = primaryText,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = option.subtitle,
+                    color = secondaryText,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    option.playerCounts.forEach { count ->
+                        val selected = chosenMax == count
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) Color(0xFF38BDF8).copy(alpha = 0.22f) else Color.Transparent,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) Color(0xFF38BDF8) else cardBorder
+                            ),
+                            modifier = Modifier
+                                .clickable(enabled = option.playerCounts.size > 1) { onSelectMax(count) }
+                                .testTag("room_board_${option.hubId}_${count}p")
+                        ) {
+                            Text(
+                                text = "${count}P",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Color(0xFF38BDF8) else secondaryText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Button(
+                onClick = onStart,
+                enabled = !isStarting,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF38BDF8),
+                    contentColor = Color(0xFF090D16)
+                ),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("room_board_start_${option.hubId}")
+            ) {
+                Text(
+                    text = stringResource(R.string.room_game_start),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.sp
+                )
             }
         }
     }
@@ -854,7 +1018,7 @@ private fun ResultRowItem(
  * Low-cost pre-allocated Canvas confetti (16 particles, runs max 3.5s then rests).
  */
 @Composable
-internal fun CheapResultConfettiOverlay(modifier: Modifier = Modifier) {
+fun CheapResultConfettiOverlay(modifier: Modifier = Modifier) {
     val count = 16
     val xs = remember { FloatArray(count) { ((it * 73) % 100) / 100f } }
     val ys = remember { FloatArray(count) { -(((it * 19) % 45) / 100f) } }

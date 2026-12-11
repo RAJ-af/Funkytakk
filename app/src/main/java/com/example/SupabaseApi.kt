@@ -2053,6 +2053,13 @@ interface SupabaseApi {
         @Body body: Map<String, String> = emptyMap()
     ): Response<ResponseBody>
 
+    @POST("functions/v1/game-room-pass")
+    suspend fun getGameRoomPass(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: GameRoomPassRequest
+    ): Response<ResponseBody>
+
     @POST("rest/v1/rpc/end_call")
     suspend fun endCallRpc(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
@@ -3650,4 +3657,9 @@ data class ClaimMissionRequest(
 @JsonClass(generateAdapter = true)
 data class ClaimPassTierRequest(
     val p_tier: Int
+)
+
+@JsonClass(generateAdapter = true)
+data class GameRoomPassRequest(
+    val room_id: String
 )

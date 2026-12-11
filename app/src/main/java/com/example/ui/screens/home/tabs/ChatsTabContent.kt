@@ -94,9 +94,16 @@ internal fun splitArchivedConversations(
 fun ChatsTabContent(
     conversationsList: List<DirectChat> = emptyList(),
     supabaseProfiles: List<com.example.UserProfile> = emptyList(),
+    currentUserId: String = "",
     currentUserName: String = "",
     currentUserAvatarUrl: String = "",
     currentUserCountryCode: String = "",
+    storyAuthors: List<com.example.stories.StoryAuthor> = emptyList(),
+    userNotes: List<com.example.stories.UserNote> = emptyList(),
+    hubAvailability: com.example.hub.HubAvailability = com.example.hub.HubAvailability.Unavailable,
+    onOpenStoryViewer: (String) -> Unit = {},
+    onOpenCreateStory: () -> Unit = {},
+    onOpenNoteEditor: () -> Unit = {},
     onSelectChat: (DirectChat) -> Unit,
     onOpenSupportChat: (reportId: String?) -> Unit = {},
     onNavigateToDiscover: () -> Unit = {},
@@ -116,11 +123,6 @@ fun ChatsTabContent(
     var showPendingInvitesSheet by remember { mutableStateOf(false) }
     var showBlockedUsersSheet by remember { mutableStateOf(false) }
     var showBlockedGroupsSheet by remember { mutableStateOf(false) }
-    val storiesNotesHolder = rememberStoriesNotesDemoHolder(
-        selfName = currentUserName,
-        selfAvatarUrl = currentUserAvatarUrl,
-        selfCountryCode = currentUserCountryCode
-    )
     val haptic = LocalHapticFeedback.current
     var selectedChatForMenu by remember { mutableStateOf<DirectChat?>(null) }
     var showClearAllConfirmDialog by remember { mutableStateOf(false) }
@@ -309,8 +311,7 @@ fun ChatsTabContent(
         showBlockedUsersSheet,
         showBlockedGroupsSheet,
         showArchivedChatsSheet,
-        selectedPendingInvite,
-        storiesNotesHolder.isStoryViewerVisible
+        selectedPendingInvite
     ) {
         onOverlayVisibilityChange(
             showCreateGroupSheet ||
@@ -318,8 +319,7 @@ fun ChatsTabContent(
                 showBlockedUsersSheet ||
                 showBlockedGroupsSheet ||
                 showArchivedChatsSheet ||
-                selectedPendingInvite != null ||
-                storiesNotesHolder.isStoryViewerVisible
+                selectedPendingInvite != null
         )
     }
 
@@ -924,10 +924,19 @@ fun ChatsTabContent(
                 }
             }
 
-            // Instagram-inspired Notes & Stories Preview Tray
+            // Live Instagram-inspired Notes & Stories Strip
             item {
                 Spacer(modifier = Modifier.height(if (isModernChats) 6.dp else 10.dp))
-                InstagramNotesAndStoriesTray(holder = storiesNotesHolder)
+                com.example.ui.screens.home.components.MessagesNotesStoriesStrip(
+                    currentUserId = currentUserId,
+                    currentUserAvatarUrl = currentUserAvatarUrl,
+                    authors = storyAuthors,
+                    notes = userNotes,
+                    hubAvailability = hubAvailability,
+                    onOpenStoryViewer = onOpenStoryViewer,
+                    onOpenCreateStory = onOpenCreateStory,
+                    onOpenNoteEditor = onOpenNoteEditor
+                )
             }
 
             // Filter Chips Row ("All", "Unread", "Language", "Groups")
@@ -1852,10 +1861,7 @@ fun ChatsTabContent(
             }
         }
 
-        // --- 4. INSTAGRAM STORIES & NOTES COMPOSER SHEETS + FULLSCREEN VIEWER ---
-        InstagramStoriesNotesOverlays(holder = storiesNotesHolder)
-
-        // --- 5. ARCHIVED CHATS MODAL SHEET ---
+        // --- 4. ARCHIVED CHATS MODAL SHEET ---
         if (showArchivedChatsSheet) {
             ArchivedChatsBottomSheet(
                 archivedChats = archivedConversations,

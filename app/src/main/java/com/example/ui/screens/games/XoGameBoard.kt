@@ -22,6 +22,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.view.SoundEffectConstants
+import androidx.compose.ui.platform.LocalView
 import com.example.hub.XoGameState
 import com.example.ui.theme.LocalFunkyColors
 
@@ -30,10 +32,13 @@ fun XoGameBoard(
     state: XoGameState,
     mySeat: Int,
     onPlaceCell: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compactMode: Boolean = false,
+    soundEnabled: Boolean = true
 ) {
     val funkyColors = LocalFunkyColors.current
-    val isMyTurn = !state.over && state.turn == mySeat
+    val view = LocalView.current
+    val isMyTurn = mySeat >= 0 && !state.over && state.turn == mySeat
     val xColor = funkyColors.mango
     val oColor = if (funkyColors.isNeonLuxe) funkyColors.secondaryAccent else Color(0xFF38BDF8)
 
@@ -50,22 +55,22 @@ fun XoGameBoard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = if (compactMode) 12.dp else 24.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 340.dp)
+                .widthIn(max = if (compactMode) 280.dp else 340.dp)
                 .aspectRatio(1f),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(if (compactMode) 20.dp else 28.dp),
             color = funkyColors.glassSurfaceColor(0.88f),
             border = BorderStroke(1.dp, funkyColors.line)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(18.dp)
+                    .padding(if (compactMode) 12.dp else 18.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxSize(),
@@ -104,6 +109,9 @@ fun XoGameBoard(
                                             shape = RoundedCornerShape(18.dp)
                                         )
                                         .clickable(enabled = isMyTurn && cellVal == null) {
+                                            if (soundEnabled) {
+                                                runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) }
+                                            }
                                             onPlaceCell(cellIdx)
                                         }
                                         .testTag("xo_cell_$cellIdx"),

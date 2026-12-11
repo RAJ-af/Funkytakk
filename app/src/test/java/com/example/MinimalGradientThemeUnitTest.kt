@@ -188,45 +188,46 @@ class MinimalGradientThemeUnitTest {
     }
 
     @Test
-    fun storiesNotesDemoStateHelpersUpdateNotesStoriesAndViewedStatus() {
-        val initial = com.example.ui.components.StoriesNotesDemoDefaults.createInitialItems(
-            selfName = "Aarav",
-            selfAvatar = "",
-            selfCountry = "in"
-        )
-        assertTrue(initial.first().isSelf)
-        assertEquals("Aarav", initial.first().displayName)
+    fun storiesParsersParseAndRoundTripAuthorsAndNotesSafely() {
+        val noteJson = org.json.JSONObject().apply {
+            put("uid", "user_1")
+            put("name", "Aarav")
+            put("text", "Vibing in voice room")
+            put("emoji", "🎧")
+            put("ts", 1_700_000_000L)
+            put("exp", 1_700_086_400L)
+        }
+        val parsedNote = com.example.stories.StoriesParsers.parseNote(noteJson)
+        assertEquals("user_1", parsedNote?.uid)
+        assertEquals("Aarav", parsedNote?.name)
+        assertEquals("Vibing in voice room", parsedNote?.text)
+        assertEquals("🎧", parsedNote?.emoji)
+        assertEquals(1_700_000_000_000L, parsedNote?.tsMs)
 
-        val longNote = "x".repeat(80)
-        val withNote = com.example.ui.components.StoriesNotesDemoDefaults.withUpdatedSelfNote(
-            items = initial,
-            noteText = longNote,
-            musicTag = "Lo-fi"
+        val emptyNote = com.example.stories.StoriesParsers.parseNote(
+            org.json.JSONObject().put("uid", "user_2").put("text", "  ").put("emoji", "")
         )
-        assertEquals(60, withNote.first().noteText?.length)
-        assertEquals("Lo-fi", withNote.first().musicTag)
+        assertNull(emptyNote)
 
-        val cleared = com.example.ui.components.StoriesNotesDemoDefaults.withUpdatedSelfNote(
-            items = withNote,
-            noteText = "   ",
-            musicTag = "Lo-fi"
-        )
-        assertNull(cleared.first().noteText)
-        assertNull(cleared.first().musicTag)
-
-        val slide = com.example.ui.components.DemoStorySlide(
-            id = "s_1",
-            gradientIndex = 0,
-            caption = "Hello",
-            stickerEmoji = "🔥",
-            createdAtLabel = "Just now"
-        )
-        val withStory = com.example.ui.components.StoriesNotesDemoDefaults.withAddedSelfStory(cleared, slide)
-        assertEquals(1, withStory.first().stories.size)
-        assertFalse(withStory.first().isViewed)
-
-        val viewed = com.example.ui.components.StoriesNotesDemoDefaults.withMarkedViewed(withStory, "demo_sora")
-        assertTrue(viewed.first { it.id == "demo_sora" }.isViewed)
+        val authorJson = org.json.JSONObject().apply {
+            put("uid", "user_1")
+            put("name", "Aarav")
+            put("items", org.json.JSONArray().put(
+                org.json.JSONObject().apply {
+                    put("id", "s_1")
+                    put("type", "text")
+                    put("text", "Hello world")
+                    put("bg", 2)
+                    put("seen", false)
+                    put("ts", 1_700_000_100L)
+                    put("exp", 1_700_086_500L)
+                }
+            ))
+        }
+        val author = com.example.stories.StoriesParsers.parseAuthor(authorJson)
+        assertEquals("user_1", author?.uid)
+        assertEquals(1, author?.items?.size)
+        assertFalse(author?.allSeen ?: true)
     }
 }
 

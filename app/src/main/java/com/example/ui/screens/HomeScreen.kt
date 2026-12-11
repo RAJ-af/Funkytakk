@@ -800,9 +800,16 @@ fun HomeScreen(
                         ChatsTabContent(
                             conversationsList = dynamicInitiatedChats,
                             supabaseProfiles = supabaseProfiles,
+                            currentUserId = currentUserId,
                             currentUserName = currentUserProfile.displayName ?: currentUserProfile.username.orEmpty(),
                             currentUserAvatarUrl = currentUserProfile.avatar.orEmpty(),
                             currentUserCountryCode = currentUserProfile.countryCode.orEmpty(),
+                            storyAuthors = storyAuthors,
+                            userNotes = userNotes,
+                            hubAvailability = hubAvailability,
+                            onOpenStoryViewer = { uid -> activeStoryAuthorUid = uid },
+                            onOpenCreateStory = { showCreateStorySheet = true },
+                            onOpenNoteEditor = { showNoteEditorSheet = true },
                             onSelectChat = { chat ->
                                 requireUnlockedVault {
                                     activeChatWindowContact = chat

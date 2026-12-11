@@ -177,4 +177,51 @@
     <string name="cd_story_more">Story options</string>
     <string name="cd_story_send">Send message</string>
     <string name="cd_carrom_rules">Carrom rules</string>
+
+    <!-- Friends / Stories UI Refinements -->
+    <string name="friends_section_title">Friends</string>
+    <string name="friends_online_format">%1$d Online</string>
+    <string name="friends_all_offline">All offline</string>
+    <string name="fun_jokes_title">Fun Jokes</string>
+    <string name="fun_jokes_subtitle">Tap for laugh</string>
+    <string name="stories_you_label">You</string>
+    <string name="story_tab_photo">Photo</string>
+    <string name="story_tab_video">Video</string>
+    <string name="story_tab_text">Text</string>
+    <string name="story_media_coming_soon">Photo stories are coming soon</string>
+    <string name="story_pick_photo_camera">Camera</string>
+    <string name="story_pick_photo_gallery">Gallery</string>
+    <string name="story_pick_video_camera">Record Video</string>
+    <string name="story_pick_video_gallery">Choose Video</string>
+    <string name="story_menu_add">Add story</string>
+    <string name="story_menu_edit_note">Edit note</string>
+    <string name="story_menu_edit_note_format">Edit note (%1$s)</string>
+    <string name="story_menu_delete_note">Delete note</string>
+    <string name="story_uploading_percent_format">Uploading %1$d%%</string>
+    <string name="story_messages_notes_title">Notes &amp; Stories</string>
+    <string name="story_note_prompt_short">Note…</string>
+    <string name="story_add_note_chip">+ Note</string>
+    <string name="story_add_story_chip">+ Story</string>
+
+    <!-- In-Room Board Games (Yeetalk Style) -->
+    <string name="room_board_games_header">Board games</string>
+    <string name="room_game_banner_players_format">%1$s · %2$d/%3$d players</string>
+    <string name="room_game_banner_playing_format">%1$s · Playing now</string>
+    <string name="room_game_your_game">Your game</string>
+    <string name="room_game_open">Open</string>
+    <string name="room_game_join">Join</string>
+    <string name="room_game_watch">Watch</string>
+    <string name="room_game_start">Start</string>
+    <string name="room_game_close">Close game</string>
+    <string name="room_game_leave_seat">Leave seat</string>
+    <string name="room_game_take_seat">Take a seat</string>
+    <string name="room_game_waiting_slot">Waiting…</string>
+    <string name="room_game_minimize">Minimize</string>
+    <string name="room_game_leave">Leave</string>
+    <string name="room_game_spectators_format">%1$d watching</string>
+    <string name="room_game_waiting_for_host">Waiting for host…</string>
+    <string name="room_game_reconnecting">Reconnecting…</string>
+    <string name="room_game_select_players">Players</string>
+    <string name="room_game_sound_on">Game sound on</string>
+    <string name="room_game_sound_off">Game sound off</string>
 </resources>

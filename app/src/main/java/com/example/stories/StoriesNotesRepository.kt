@@ -38,11 +38,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.asRequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -60,6 +61,28 @@ object StoriesNotesRepository {
     private const val MAX_IMAGE_BYTES = 500_000
     private const val MAX_VIDEO_MS = 15_500L
     private const val MAX_VIDEO_BYTES = 25L * 1024L * 1024L
+
+    data class PendingStoryUpload(
+        val kind: String,
+        val mime: String,
+        val key: String,
+        val uploadUrl: String,
+        val headers: Map<String, String>,
+        val payloadBytes: ByteArray?,
+        val tempFilePath: String?,
+        val durationSec: Int?,
+        val caption: String,
+        val putSucceeded: Boolean = false
+    )
+
+    sealed interface StoryPostOutcome {
+        data object Success : StoryPostOutcome
+        data class Failure(
+            val message: String,
+            val canRetry: Boolean = false,
+            val pendingUpload: PendingStoryUpload? = null
+        ) : StoryPostOutcome
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -278,6 +301,20 @@ object StoriesNotesRepository {
             return Result.failure(IllegalStateException(mapAckFailure(ack.error)))
         }
         if (selfUid.isNotBlank()) {
+            val now = GameHubRepository.currentServerNowMs()
+            val existing = rawNotes.value.firstOrNull { it.uid == selfUid }
+            val optimistic = UserNote(
+                uid = selfUid,
+                name = existing?.name ?: "You",
+                avatar = existing?.avatar,
+                text = cleanText,
+                emoji = cleanEmoji,
+                tsMs = now,
+                expMs = now + 24L * 60L * 60L * 1000L
+            )
+            rawNotes.value = rawNotes.value.filterNot { it.uid == selfUid } + optimistic
+            recomputeVisibleFeeds()
+            saveCached()
             fetchSingleUserFeed(selfUid)
         }
         return Result.success(Unit)
@@ -321,119 +358,246 @@ object StoriesNotesRepository {
         context: Context,
         uri: Uri,
         isVideo: Boolean,
-        caption: String
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+        caption: String,
+        retryFrom: PendingStoryUpload? = null,
+        onProgress: (Float) -> Unit = {}
+    ): StoryPostOutcome = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
         val cleanCaption = caption.trim().take(140)
-        var tempUploadFile: File? = null
+        var tempUploadFile: File? = retryFrom?.tempFilePath?.let { File(it) }?.takeIf { it.exists() }
+        var keepTempForRetry = false
 
         try {
-            val mime: String
-            val kind: String
-            val uploadSizeBytes: Long
-            var durationSec: Int? = null
-            var imageBytes: ByteArray? = null
+            onProgress(0.05f)
+            val currentPending: PendingStoryUpload = if (retryFrom != null) {
+                retryFrom.copy(caption = cleanCaption)
+            } else {
+                val mime: String
+                val kind: String
+                val uploadSizeBytes: Long
+                var durationSec: Int? = null
+                var imageBytes: ByteArray? = null
 
-            if (isVideo) {
-                kind = "video"
-                mime = "video/mp4"
-                val prepared = prepareStoryVideoFile(ctx, uri)
-                if (prepared.isFailure) {
-                    return@withContext Result.failure(
-                        prepared.exceptionOrNull()
-                            ?: IllegalStateException(ctx.getString(R.string.story_upload_failed))
+                if (isVideo) {
+                    kind = "video"
+                    mime = "video/mp4"
+                    val prepared = prepareStoryVideoFile(ctx, uri)
+                    if (prepared.isFailure) {
+                        val msg = prepared.exceptionOrNull()?.message
+                            ?: ctx.getString(R.string.story_upload_failed)
+                        return@withContext StoryPostOutcome.Failure(message = msg, canRetry = false)
+                    }
+                    val (file, dur) = prepared.getOrThrow()
+                    tempUploadFile = file
+                    uploadSizeBytes = file.length()
+                    durationSec = dur
+                } else {
+                    kind = "image"
+                    mime = "image/jpeg"
+                    val bytes = compressStoryImage(ctx, uri)
+                        ?: return@withContext StoryPostOutcome.Failure(
+                            message = ctx.getString(R.string.story_upload_failed),
+                            canRetry = false
+                        )
+                    imageBytes = bytes
+                    uploadSizeBytes = bytes.size.toLong()
+                }
+
+                onProgress(0.12f)
+
+                // 1. Ask hub for presigned PUT URL
+                val urlAck = GameHubRepository.emitAck(
+                    "story:upload_url",
+                    JSONObject()
+                        .put("kind", kind)
+                        .put("mime", mime)
+                        .put("size", uploadSizeBytes)
+                )
+                if (!urlAck.ok || urlAck.data == null) {
+                    if (urlAck.error?.equals("media_not_configured", ignoreCase = true) == true) {
+                        _mediaConfigured.value = false
+                        saveCached()
+                    }
+                    val err = urlAck.error.orEmpty()
+                    val nonRetryable = err.equals("media_not_configured", true) ||
+                        err.equals("too_large", true) ||
+                        err.equals("too_many", true) ||
+                        err.equals("daily_limit", true)
+                    return@withContext StoryPostOutcome.Failure(
+                        message = mapAckFailure(urlAck.error),
+                        canRetry = !nonRetryable
                     )
                 }
-                val (file, dur) = prepared.getOrThrow()
-                tempUploadFile = file
-                uploadSizeBytes = file.length()
-                durationSec = dur
-            } else {
-                kind = "image"
-                mime = "image/jpeg"
-                val bytes = compressStoryImage(ctx, uri)
-                    ?: return@withContext Result.failure(IllegalStateException(ctx.getString(R.string.story_upload_failed)))
-                imageBytes = bytes
-                uploadSizeBytes = bytes.size.toLong()
-            }
 
-            // 1. Ask hub for presigned PUT URL
-            val urlAck = GameHubRepository.emitAck(
-                "story:upload_url",
-                JSONObject()
-                    .put("kind", kind)
-                    .put("mime", mime)
-                    .put("size", uploadSizeBytes)
-            )
-            if (!urlAck.ok || urlAck.data == null) {
-                if (urlAck.error?.equals("media_not_configured", ignoreCase = true) == true) {
-                    _mediaConfigured.value = false
-                    saveCached()
+                val uploadUrl = urlAck.data.optString("url")
+                val key = urlAck.data.optString("key")
+                val headersObj = urlAck.data.optJSONObject("headers")
+                if (uploadUrl.isBlank() || key.isBlank()) {
+                    return@withContext StoryPostOutcome.Failure(
+                        message = ctx.getString(R.string.story_upload_failed),
+                        canRetry = true
+                    )
                 }
-                return@withContext Result.failure(IllegalStateException(mapAckFailure(urlAck.error)))
-            }
 
-            val uploadUrl = urlAck.data.optString("url")
-            val key = urlAck.data.optString("key")
-            val headersObj = urlAck.data.optJSONObject("headers")
-            if (uploadUrl.isBlank() || key.isBlank()) {
-                return@withContext Result.failure(IllegalStateException(ctx.getString(R.string.story_upload_failed)))
-            }
-
-            // 2. HTTP PUT directly to presigned URL using ONLY returned headers
-            val mediaType = mime.toMediaTypeOrNull()
-            val body = if (tempUploadFile != null) {
-                tempUploadFile.asRequestBody(mediaType)
-            } else {
-                (imageBytes ?: ByteArray(0)).toRequestBody(mediaType)
-            }
-
-            val reqBuilder = Request.Builder()
-                .url(uploadUrl)
-                .put(body)
-            if (headersObj != null) {
-                val keys = headersObj.keys()
-                while (keys.hasNext()) {
-                    val hName = keys.next()
-                    val hVal = headersObj.optString(hName)
-                    if (hName.isNotBlank() && hVal.isNotBlank() && !hName.equals("Authorization", ignoreCase = true)) {
-                        reqBuilder.header(hName, hVal)
+                val headersMap = linkedMapOf<String, String>()
+                if (headersObj != null) {
+                    val keys = headersObj.keys()
+                    while (keys.hasNext()) {
+                        val hName = keys.next()
+                        val hVal = headersObj.optString(hName)
+                        if (hName.isNotBlank() && hVal.isNotBlank() && !hName.equals("Authorization", ignoreCase = true)) {
+                            headersMap[hName] = hVal
+                        }
                     }
                 }
+
+                PendingStoryUpload(
+                    kind = kind,
+                    mime = mime,
+                    key = key,
+                    uploadUrl = uploadUrl,
+                    headers = headersMap,
+                    payloadBytes = imageBytes,
+                    tempFilePath = tempUploadFile?.absolutePath,
+                    durationSec = durationSec,
+                    caption = cleanCaption,
+                    putSucceeded = false
+                )
             }
 
-            val putResp = presignedUploadClient.newCall(reqBuilder.build()).execute()
-            val putOk = putResp.isSuccessful || putResp.code in 200..299
-            putResp.close()
-            if (!putOk) {
-                logNonFatal("Story presigned PUT HTTP ${putResp.code}")
-                return@withContext Result.failure(IllegalStateException(ctx.getString(R.string.story_upload_failed)))
+            // 2. HTTP PUT directly to presigned URL using returned headers (fallback to mime Content-Type)
+            var putDone = currentPending.putSucceeded
+            if (!putDone) {
+                val mediaType = currentPending.mime.toMediaTypeOrNull()
+                val body = CountingStoryRequestBody(
+                    mediaType = mediaType,
+                    file = tempUploadFile,
+                    bytes = currentPending.payloadBytes,
+                    onFraction = { frac ->
+                        onProgress((0.15f + 0.72f * frac).coerceIn(0.15f, 0.87f))
+                    }
+                )
+
+                val reqBuilder = Request.Builder()
+                    .url(currentPending.uploadUrl)
+                    .put(body)
+                var hasContentType = false
+                currentPending.headers.forEach { (hName, hVal) ->
+                    if (hName.equals("Content-Type", ignoreCase = true)) {
+                        hasContentType = true
+                    }
+                    reqBuilder.header(hName, hVal)
+                }
+                if (!hasContentType) {
+                    reqBuilder.header("Content-Type", currentPending.mime)
+                }
+
+                val putResp = presignedUploadClient.newCall(reqBuilder.build()).execute()
+                val putCode = putResp.code
+                val putOk = putResp.isSuccessful || putCode in 200..299
+                putResp.close()
+                if (!putOk) {
+                    logNonFatal("Story presigned PUT HTTP $putCode")
+                    keepTempForRetry = tempUploadFile != null
+                    return@withContext StoryPostOutcome.Failure(
+                        message = ctx.getString(R.string.story_upload_failed),
+                        canRetry = true,
+                        pendingUpload = currentPending.copy(putSucceeded = false)
+                    )
+                }
+                putDone = true
             }
+
+            onProgress(0.90f)
 
             // 3. Notify hub to register story
             val postPayload = JSONObject()
-                .put("type", kind)
-                .put("key", key)
-                .put("mime", mime)
-            if (durationSec != null) postPayload.put("dur", durationSec)
+                .put("type", currentPending.kind)
+                .put("key", currentPending.key)
+                .put("mime", currentPending.mime)
+            if (currentPending.durationSec != null) postPayload.put("dur", currentPending.durationSec)
             if (cleanCaption.isNotEmpty()) postPayload.put("caption", cleanCaption)
 
             val postAck = GameHubRepository.emitAck("story:post", postPayload)
             if (!postAck.ok) {
-                return@withContext Result.failure(IllegalStateException(mapAckFailure(postAck.error)))
+                val err = postAck.error.orEmpty()
+                val nonRetryable = err.equals("too_many", true) ||
+                    err.equals("daily_limit", true) ||
+                    err.equals("too_large", true)
+                keepTempForRetry = !nonRetryable && tempUploadFile != null
+                return@withContext StoryPostOutcome.Failure(
+                    message = mapAckFailure(postAck.error),
+                    canRetry = !nonRetryable,
+                    pendingUpload = if (nonRetryable) null else currentPending.copy(putSucceeded = putDone)
+                )
             }
 
+            onProgress(1f)
             if (selfUid.isNotBlank()) {
                 fetchSingleUserFeed(selfUid)
             }
-            Result.success(Unit)
+            StoryPostOutcome.Success
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
             logNonFatal("postMediaStory failed", t)
-            Result.failure(IllegalStateException(ctx.getString(R.string.story_upload_failed)))
+            keepTempForRetry = retryFrom != null && tempUploadFile != null
+            StoryPostOutcome.Failure(
+                message = ctx.getString(R.string.story_upload_failed),
+                canRetry = retryFrom != null,
+                pendingUpload = retryFrom
+            )
         } finally {
-            tempUploadFile?.delete()
+            if (!keepTempForRetry) {
+                tempUploadFile?.delete()
+            }
+        }
+    }
+
+    private class CountingStoryRequestBody(
+        private val mediaType: MediaType?,
+        private val file: File?,
+        private val bytes: ByteArray?,
+        private val onFraction: (Float) -> Unit
+    ) : RequestBody() {
+        override fun contentType(): MediaType? = mediaType
+
+        override fun contentLength(): Long = file?.length() ?: (bytes?.size?.toLong() ?: 0L)
+
+        override fun writeTo(sink: BufferedSink) {
+            val total = contentLength().coerceAtLeast(1L)
+            val buffer = ByteArray(8192)
+            var uploaded = 0L
+            var lastReported = -1f
+            if (file != null) {
+                file.inputStream().use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        sink.write(buffer, 0, read)
+                        uploaded += read
+                        val frac = (uploaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        if (frac - lastReported >= 0.02f || frac >= 1f) {
+                            lastReported = frac
+                            onFraction(frac)
+                        }
+                    }
+                }
+            } else {
+                val arr = bytes ?: ByteArray(0)
+                var offset = 0
+                while (offset < arr.size) {
+                    val count = minOf(buffer.size, arr.size - offset)
+                    sink.write(arr, offset, count)
+                    offset += count
+                    uploaded += count
+                    val frac = (uploaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    if (frac - lastReported >= 0.02f || frac >= 1f) {
+                        lastReported = frac
+                        onFraction(frac)
+                    }
+                }
+            }
         }
     }
 
