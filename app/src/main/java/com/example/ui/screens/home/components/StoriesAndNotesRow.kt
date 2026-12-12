@@ -92,6 +92,7 @@ fun StoriesAndNotesRow(
     val funkyColors = LocalFunkyColors.current
     val isDark = LocalAppDarkTheme.current
     val isHubAvailable = hubAvailability == HubAvailability.Available
+    val hasPendingOutbox by StoriesNotesRepository.hasPendingOutbox.collectAsState()
     val currentUid = currentUserProfile.uid
     var showJokeDialog by remember { mutableStateOf(false) }
 
@@ -237,6 +238,7 @@ fun StoriesAndNotesRow(
                     ownAuthor = ownAuthor,
                     ownNote = ownNote,
                     isHubAvailable = isHubAvailable,
+                    hasPendingOutbox = hasPendingOutbox,
                     storyRingBrush = storyRingBrush,
                     onOpenOwnStory = { onOpenStoryViewer(currentUid) },
                     onOpenCreateStory = onOpenCreateStory,
@@ -414,6 +416,7 @@ fun MessagesNotesStoriesStrip(
     val scope = rememberCoroutineScope()
     val funkyColors = LocalFunkyColors.current
     val isHubAvailable = hubAvailability == HubAvailability.Available
+    val hasPendingOutbox by StoriesNotesRepository.hasPendingOutbox.collectAsState()
 
     val ownAuthor = remember(authors, currentUserId) {
         authors.firstOrNull { it.uid == currentUserId }
@@ -474,38 +477,36 @@ fun MessagesNotesStoriesStrip(
                 color = funkyColors.ink
             )
 
-            if (isHubAvailable) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(
-                        onClick = onOpenNoteEditor,
-                        shape = RoundedCornerShape(100.dp),
-                        color = funkyColors.glassSurfaceColor(),
-                        border = BorderStroke(0.8.dp, funkyColors.line),
-                        modifier = Modifier.testTag("messages_quick_post_note_chip")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.story_add_note_chip),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = funkyColors.ink,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                    Surface(
-                        onClick = onOpenCreateStory,
-                        shape = RoundedCornerShape(100.dp),
-                        color = funkyColors.glassSurfaceColor(),
-                        border = BorderStroke(0.8.dp, funkyColors.line),
-                        modifier = Modifier.testTag("messages_quick_post_story_chip")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.story_add_story_chip),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = funkyColors.inkAccent,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    onClick = onOpenNoteEditor,
+                    shape = RoundedCornerShape(100.dp),
+                    color = funkyColors.glassSurfaceColor(),
+                    border = BorderStroke(0.8.dp, funkyColors.line),
+                    modifier = Modifier.testTag("messages_quick_post_note_chip")
+                ) {
+                    Text(
+                        text = stringResource(R.string.story_add_note_chip),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = funkyColors.ink,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Surface(
+                    onClick = onOpenCreateStory,
+                    shape = RoundedCornerShape(100.dp),
+                    color = funkyColors.glassSurfaceColor(),
+                    border = BorderStroke(0.8.dp, funkyColors.line),
+                    modifier = Modifier.testTag("messages_quick_post_story_chip")
+                ) {
+                    Text(
+                        text = stringResource(R.string.story_add_story_chip),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = funkyColors.inkAccent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
             }
         }
@@ -523,6 +524,7 @@ fun MessagesNotesStoriesStrip(
                     ownAuthor = ownAuthor,
                     ownNote = ownNote,
                     isHubAvailable = isHubAvailable,
+                    hasPendingOutbox = hasPendingOutbox,
                     storyRingBrush = storyRingBrush,
                     onOpenOwnStory = { onOpenStoryViewer(currentUserId) },
                     onOpenCreateStory = onOpenCreateStory,
@@ -621,6 +623,7 @@ private fun SelfStoryNoteTile(
     ownAuthor: StoryAuthor?,
     ownNote: UserNote?,
     isHubAvailable: Boolean,
+    hasPendingOutbox: Boolean,
     storyRingBrush: Brush,
     onOpenOwnStory: () -> Unit,
     onOpenCreateStory: () -> Unit,
@@ -645,7 +648,7 @@ private fun SelfStoryNoteTile(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(74.dp)
+        modifier = Modifier.width(if (hasPendingOutbox) 86.dp else 74.dp)
     ) {
         Box(
             modifier = Modifier
@@ -665,7 +668,7 @@ private fun SelfStoryNoteTile(
                         .clip(CircleShape)
                         .then(
                             when {
-                                hasOwnStories && isHubAvailable && !ownAuthor!!.allSeen ->
+                                hasOwnStories && (isHubAvailable || hasPendingOutbox) && !ownAuthor!!.allSeen ->
                                     Modifier.border(2.5.dp, storyRingBrush, CircleShape)
                                 hasOwnStories ->
                                     Modifier.border(1.8.dp, funkyColors.line, CircleShape)
@@ -677,12 +680,12 @@ private fun SelfStoryNoteTile(
                         .clip(CircleShape)
                         .background(funkyColors.soft)
                         .combinedClickable(
-                            enabled = hasOwnStories || isHubAvailable,
+                            enabled = true,
                             onClick = {
-                                if (hasOwnStories) onOpenOwnStory() else if (isHubAvailable) onOpenCreateStory()
+                                if (hasOwnStories) onOpenOwnStory() else onOpenNoteEditor()
                             },
                             onLongClick = {
-                                if (isHubAvailable) showLongPressMenu = true
+                                showLongPressMenu = true
                             }
                         )
                         .testTag("your_story_avatar"),
@@ -698,22 +701,22 @@ private fun SelfStoryNoteTile(
                     )
                 }
 
-                // Bottom-right + story badge
+                // Bottom-right + story badge (ALWAYS clickable)
                 val addStoryCd = stringResource(R.string.cd_story_add)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .size(22.dp)
                         .clip(CircleShape)
-                        .background(if (isHubAvailable) funkyColors.mango else funkyColors.soft)
+                        .background(funkyColors.mango)
                         .border(2.dp, funkyColors.surface, CircleShape)
-                        .clickable(enabled = isHubAvailable) { onOpenCreateStory() }
+                        .clickable { onOpenCreateStory() }
                         .semantics { contentDescription = addStoryCd }
                         .testTag("your_story_add_badge"),
                     contentAlignment = Alignment.Center
                 ) {
                     FunkyPlusIcon(
-                        color = if (isHubAvailable) funkyColors.onMango else funkyColors.mute,
+                        color = funkyColors.onMango,
                         modifier = Modifier.size(11.dp),
                         strokeWidth = 2.4f
                     )
@@ -764,11 +767,10 @@ private fun SelfStoryNoteTile(
 
             InstagramThoughtBubble(
                 note = ownNote,
-                placeholder = if (isHubAvailable) stringResource(R.string.story_note_prompt_short)
-                else stringResource(R.string.stories_back_soon),
+                placeholder = stringResource(R.string.story_note_prompt_short),
                 isSelf = true,
-                enabled = isHubAvailable,
-                onClick = { if (isHubAvailable) onOpenNoteEditor() },
+                enabled = true,
+                onClick = onOpenNoteEditor,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
         }
@@ -776,15 +778,34 @@ private fun SelfStoryNoteTile(
         Spacer(modifier = Modifier.height(4.dp))
 
         Text(
-            text = if (!isHubAvailable && !hasOwnStories) stringResource(R.string.stories_back_soon)
-            else stringResource(R.string.stories_you_label),
+            text = stringResource(R.string.stories_you_label),
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (isHubAvailable || hasOwnStories) funkyColors.ink else funkyColors.mute,
+            color = funkyColors.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
+
+        if (hasPendingOutbox) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Surface(
+                shape = RoundedCornerShape(100.dp),
+                color = funkyColors.mango.copy(alpha = 0.16f),
+                border = BorderStroke(0.6.dp, funkyColors.mango.copy(alpha = 0.45f)),
+                modifier = Modifier.testTag("your_story_pending_chip")
+            ) {
+                Text(
+                    text = stringResource(R.string.outbox_will_post_when_connected),
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = funkyColors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                )
+            }
+        }
     }
 }
 

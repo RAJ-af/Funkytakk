@@ -209,7 +209,12 @@ object HubParsers {
         if (code.isBlank() || game.isBlank()) return null
         val max = obj.optInt("max", 2).coerceAtLeast(2)
         val hostUid = obj.optString("hostUid").ifBlank { obj.optString("host") }
-        val status = obj.optString("status", "waiting")
+        val rawStatus = obj.optString("status", "waiting")
+        val status = when (rawStatus.lowercase()) {
+            "lobby" -> "waiting"
+            "ended" -> "over"
+            else -> rawStatus
+        }
         val playersArr = obj.optJSONArray("players") ?: JSONArray()
         val players = mutableListOf<HubPlayer>()
         for (i in 0 until playersArr.length()) {
@@ -230,6 +235,7 @@ object HubParsers {
             )
         }
         val voiceRoomId = obj.optString("voiceRoomId")
+            .ifBlank { obj.optString("link") }
             .ifBlank { obj.optString("roomId") }
             .takeIf { it.isNotBlank() && it != "null" }
         val spectators = when {
@@ -251,13 +257,20 @@ object HubParsers {
 
     fun parseVroomGameState(obj: JSONObject?): VroomGameState? {
         if (obj == null) return null
-        val roomId = obj.optString("roomId")
+        if (obj.optBoolean("closed", false)) return null
+        val roomId = obj.optString("link")
+            .ifBlank { obj.optString("roomId") }
             .ifBlank { obj.optString("voiceRoomId") }
             .takeIf { it != "null" }
             .orEmpty()
         val code = obj.optString("code").ifBlank { obj.optString("roomCode") }
         val game = obj.optString("game")
-        val status = obj.optString("status", "waiting")
+        val rawStatus = obj.optString("status", "waiting")
+        val status = when (rawStatus.lowercase()) {
+            "lobby" -> "waiting"
+            "ended" -> "over"
+            else -> rawStatus
+        }
         if (code.isBlank() || game.isBlank() || status == "none" || status == "closed") return null
         val max = obj.optInt("max", 2).coerceAtLeast(2)
         val hostUid = obj.optString("hostUid").ifBlank { obj.optString("host") }

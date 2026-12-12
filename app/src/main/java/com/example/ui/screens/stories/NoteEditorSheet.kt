@@ -1,12 +1,12 @@
 package com.example.ui.screens.stories
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
@@ -24,10 +24,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.hub.GameHubRepository
+import com.example.hub.HubClient
+import com.example.hub.HubState
 import com.example.stories.STORY_QUICK_EMOJIS
 import com.example.stories.StoriesNotesRepository
+import com.example.stories.StoriesNotesRepository.OptimisticPostOutcome
 import com.example.stories.UserNote
 import com.example.ui.theme.LocalFunkyColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -39,10 +43,13 @@ fun NoteEditorSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val funkyColors = LocalFunkyColors.current
+    val hubState by HubClient.state.collectAsState()
+    val isHubNoteReady = hubState is HubState.Ready && HubClient.hasFeature("notes")
 
     var noteText by remember(existingNote) { mutableStateOf(existingNote?.text.orEmpty()) }
     var selectedEmoji by remember(existingNote) { mutableStateOf(existingNote?.emoji.orEmpty()) }
     var isSaving by remember { mutableStateOf(false) }
+    var queuedNoticeVisible by remember { mutableStateOf(false) }
 
     val remainingLabel = remember(existingNote) {
         val exp = existingNote?.expMs ?: 0L
@@ -83,18 +90,39 @@ fun NoteEditorSheet(
                     fontWeight = FontWeight.ExtraBold,
                     color = funkyColors.ink
                 )
-                if (!remainingLabel.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = funkyColors.soft
-                    ) {
-                        Text(
-                            text = remainingLabel,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = funkyColors.mute,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!isHubNoteReady) {
+                        Surface(
+                            shape = RoundedCornerShape(100.dp),
+                            color = funkyColors.soft,
+                            border = BorderStroke(0.6.dp, funkyColors.line),
+                            modifier = Modifier.testTag("note_offline_chip")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.outbox_will_post_when_connected),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = funkyColors.mute,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (!remainingLabel.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = funkyColors.soft
+                        ) {
+                            Text(
+                                text = remainingLabel,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = funkyColors.mute,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -183,6 +211,37 @@ fun NoteEditorSheet(
                 }
             }
 
+            AnimatedVisibility(visible = queuedNoticeVisible) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = funkyColors.mango.copy(alpha = 0.14f),
+                    border = BorderStroke(0.8.dp, funkyColors.mango.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("note_queued_result_chip")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = funkyColors.mango
+                        )
+                        Text(
+                            text = stringResource(R.string.outbox_will_post_when_connected),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = funkyColors.ink
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -206,7 +265,7 @@ fun NoteEditorSheet(
                         },
                         enabled = !isSaving,
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, funkyColors.danger.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, funkyColors.line),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -214,7 +273,7 @@ fun NoteEditorSheet(
                     ) {
                         Text(
                             text = stringResource(R.string.note_delete_action),
-                            color = funkyColors.danger,
+                            color = funkyColors.ink,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -225,14 +284,21 @@ fun NoteEditorSheet(
                         if (isSaving) return@Button
                         isSaving = true
                         scope.launch {
-                            val res = StoriesNotesRepository.setNote(noteText, selectedEmoji)
-                            isSaving = false
-                            if (res.isSuccess) {
-                                onDismiss()
-                            } else {
-                                res.exceptionOrNull()?.message?.let { msg ->
-                                    if (msg != "empty") {
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            when (val outcome = StoriesNotesRepository.setNote(noteText, selectedEmoji)) {
+                                OptimisticPostOutcome.PostedNow -> {
+                                    isSaving = false
+                                    onDismiss()
+                                }
+                                OptimisticPostOutcome.QueuedOffline -> {
+                                    isSaving = false
+                                    queuedNoticeVisible = true
+                                    delay(950L)
+                                    onDismiss()
+                                }
+                                is OptimisticPostOutcome.Failure -> {
+                                    isSaving = false
+                                    if (outcome.message != "empty") {
+                                        Toast.makeText(context, outcome.message, Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             }

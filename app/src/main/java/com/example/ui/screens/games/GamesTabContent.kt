@@ -48,11 +48,13 @@ import com.example.R
 import com.example.hub.GameHubRepository
 import com.example.hub.HubAck
 import com.example.hub.HubAvailability
+import com.example.hub.HubClient
 import com.example.hub.HubEmoteEvent
 import com.example.hub.HubErrorMapper
 import com.example.hub.HubParsers
 import com.example.hub.HubPlayer
 import com.example.hub.HubRoomState
+import com.example.hub.HubState
 import com.example.ui.components.FunkyBackArrowIcon
 import com.example.ui.components.FunkyCopyIcon
 import com.example.ui.components.FunkyGamesIcon
@@ -113,6 +115,7 @@ fun GamesTabContent(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val hubState by HubClient.state.collectAsState()
     val availability by GameHubRepository.availability.collectAsState()
     val roomState by GameHubRepository.roomState.collectAsState()
     val gameStateJson by GameHubRepository.gameStateJson.collectAsState()
@@ -120,6 +123,13 @@ fun GamesTabContent(
     val searchingGame by GameHubRepository.searchingGame.collectAsState()
 
     var activeEmoteBanner by remember { mutableStateOf<HubEmoteEvent?>(null) }
+    var inlineStartingUpPill by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(hubState) {
+        if (hubState is HubState.Ready) {
+            inlineStartingUpPill = null
+        }
+    }
 
     LaunchedEffect(roomState) {
         onInsideRoomChange(roomState != null)
@@ -149,8 +159,20 @@ fun GamesTabContent(
         }
     }
 
+    LaunchedEffect(inlineStartingUpPill) {
+        if (inlineStartingUpPill != null) {
+            delay(4000L)
+            inlineStartingUpPill = null
+        }
+    }
+
     fun showAckErrorIfMapped(ack: HubAck) {
         if (!ack.ok) {
+            if (ack.error == "timeout" || ack.error == "offline" || ack.error == "legacy") {
+                inlineStartingUpPill = context.getString(R.string.hub_starting_up_games)
+                GameHubRepository.reconnectNow()
+                return
+            }
             val friendly = HubErrorMapper.mapAckError(context, ack.error)
             if (!friendly.isNullOrBlank()) {
                 Toast.makeText(context, friendly, Toast.LENGTH_SHORT).show()
@@ -158,27 +180,83 @@ fun GamesTabContent(
         }
     }
 
+    val isGamesReady = hubState is HubState.Ready && HubClient.hasFeature("games")
     val activeRoom = roomState
     when {
-        activeRoom == null && availability == HubAvailability.Unavailable -> {
-            GamesCalmBreakView()
+        activeRoom == null && !isGamesReady -> {
+            GamesCalmBreakView(
+                onRetry = { GameHubRepository.reconnectNow() }
+            )
         }
         activeRoom == null -> {
-            GamesLobbyView(
-                searchingGame = searchingGame,
-                onQuickJoin = { gameId ->
-                    scope.launch { showAckErrorIfMapped(GameHubRepository.quickJoin(gameId)) }
-                },
-                onCancelSearch = {
-                    scope.launch { GameHubRepository.quickCancel() }
-                },
-                onCreateRoom = { gameId, maxPlayers ->
-                    scope.launch { showAckErrorIfMapped(GameHubRepository.createRoom(gameId, maxPlayers)) }
-                },
-                onJoinRoom = { code ->
-                    scope.launch { showAckErrorIfMapped(GameHubRepository.joinRoom(code)) }
+            Box(modifier = Modifier.fillMaxSize()) {
+                GamesLobbyView(
+                    searchingGame = searchingGame,
+                    hubState = hubState,
+                    onQuickJoin = { gameId ->
+                        if (!HubClient.hasLobbyGameFeature(gameId)) {
+                            inlineStartingUpPill = context.getString(R.string.hub_starting_up_games)
+                            GameHubRepository.reconnectNow()
+                        } else {
+                            scope.launch { showAckErrorIfMapped(GameHubRepository.quickJoin(gameId)) }
+                        }
+                    },
+                    onCancelSearch = {
+                        scope.launch { GameHubRepository.quickCancel() }
+                    },
+                    onCreateRoom = { gameId, maxPlayers ->
+                        if (!HubClient.hasLobbyGameFeature(gameId)) {
+                            inlineStartingUpPill = context.getString(R.string.hub_starting_up_games)
+                            GameHubRepository.reconnectNow()
+                        } else {
+                            scope.launch { showAckErrorIfMapped(GameHubRepository.createRoom(gameId, maxPlayers)) }
+                        }
+                    },
+                    onJoinRoom = { code ->
+                        scope.launch { showAckErrorIfMapped(GameHubRepository.joinRoom(code)) }
+                    }
+                )
+                if (inlineStartingUpPill != null) {
+                    val fc = LocalFunkyColors.current
+                    Surface(
+                        shape = RoundedCornerShape(100.dp),
+                        color = fc.glassSurfaceColor(0.96f),
+                        border = BorderStroke(0.8.dp, fc.line),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = fc.mango
+                            )
+                            Text(
+                                text = inlineStartingUpPill!!,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = fc.ink
+                            )
+                            TextButton(
+                                onClick = { GameHubRepository.reconnectNow() },
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.hub_retry_action),
+                                    fontWeight = FontWeight.Bold,
+                                    color = fc.mango
+                                )
+                            }
+                        }
+                    }
                 }
-            )
+            }
         }
         activeRoom.status == "waiting" -> {
             BackHandler {
@@ -234,7 +312,9 @@ fun GamesTabContent(
 }
 
 @Composable
-private fun GamesCalmBreakView() {
+private fun GamesCalmBreakView(
+    onRetry: () -> Unit
+) {
     val funkyColors = LocalFunkyColors.current
     Box(
         modifier = Modifier
@@ -263,25 +343,42 @@ private fun GamesCalmBreakView() {
                         .background(funkyColors.soft),
                     contentAlignment = Alignment.Center
                 ) {
-                    FunkyGamesIcon(
-                        color = funkyColors.mango,
-                        modifier = Modifier.size(28.dp)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(26.dp),
+                        strokeWidth = 2.6.dp,
+                        color = funkyColors.mango
                     )
                 }
                 Text(
-                    text = stringResource(R.string.games_hub_break_title),
+                    text = stringResource(R.string.hub_starting_up_games),
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     color = funkyColors.ink,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = stringResource(R.string.games_hub_break_sub),
+                    text = stringResource(R.string.hub_starting_up_games_sub),
                     fontSize = 13.5.sp,
                     color = funkyColors.mute,
                     textAlign = TextAlign.Center,
                     lineHeight = 19.sp
                 )
+                Spacer(modifier = Modifier.height(2.dp))
+                OutlinedButton(
+                    onClick = onRetry,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, funkyColors.line),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("games_starting_up_retry")
+                ) {
+                    Text(
+                        text = stringResource(R.string.hub_retry_action),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = funkyColors.ink
+                    )
+                }
             }
         }
     }
@@ -291,6 +388,7 @@ private fun GamesCalmBreakView() {
 @Composable
 private fun GamesLobbyView(
     searchingGame: String?,
+    hubState: HubState,
     onQuickJoin: (String) -> Unit,
     onCancelSearch: () -> Unit,
     onCreateRoom: (gameId: String, maxPlayers: Int) -> Unit,
@@ -461,6 +559,7 @@ private fun GamesLobbyView(
 
         // 4 Clean Game Cards
         items(GAME_CATALOG, key = { it.id }) { entry ->
+            val gameFeatureReady = com.example.hub.HubProtocolLogic.hasLobbyGameFeature(hubState, entry.id)
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = funkyColors.glassSurfaceColor(0.92f),
@@ -485,14 +584,34 @@ private fun GamesLobbyView(
                             modifier = Modifier.size(54.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(entry.titleRes),
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = funkyColors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(entry.titleRes),
+                                    fontSize = 16.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = funkyColors.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!gameFeatureReady) {
+                                    Surface(
+                                        shape = RoundedCornerShape(100.dp),
+                                        color = funkyColors.soft,
+                                        border = BorderStroke(0.6.dp, funkyColors.line)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.hub_starting_up_games),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = funkyColors.mute,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = stringResource(entry.descRes),

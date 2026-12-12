@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,12 +38,16 @@ import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.R
+import com.example.hub.HubClient
+import com.example.hub.HubState
 import com.example.stories.STORY_GRADIENT_PRESETS
 import com.example.stories.StoriesNotesRepository
+import com.example.stories.StoriesNotesRepository.OptimisticPostOutcome
 import com.example.stories.StoriesNotesRepository.PendingStoryUpload
 import com.example.stories.StoriesNotesRepository.StoryPostOutcome
 import com.example.ui.components.FunkyPlayIcon
 import com.example.ui.theme.LocalFunkyColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
@@ -58,6 +63,8 @@ fun CreateStorySheet(
     val scope = rememberCoroutineScope()
     val funkyColors = LocalFunkyColors.current
     val mediaConfigured by StoriesNotesRepository.mediaConfigured.collectAsState()
+    val hubState by HubClient.state.collectAsState()
+    val isHubStoryReady = hubState is HubState.Ready && HubClient.hasFeature("stories")
 
     var selectedTab by remember(mediaConfigured) {
         mutableStateOf(if (mediaConfigured) CreateStoryTab.PHOTO else CreateStoryTab.TEXT)
@@ -70,9 +77,12 @@ fun CreateStorySheet(
     var caption by remember { mutableStateOf("") }
 
     var isUploading by remember { mutableStateOf(false) }
+    var waitingForConnection by remember { mutableStateOf(false) }
+    var waitingIsVideo by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableFloatStateOf(0f) }
-    var uploadError by remember { mutableStateOf<String?>(null) }
+    var uploadNotice by remember { mutableStateOf<String?>(null) }
     var pendingRetryUpload by remember { mutableStateOf<PendingStoryUpload?>(null) }
+    var queuedTextNoticeVisible by remember { mutableStateOf(false) }
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -89,7 +99,8 @@ fun CreateStorySheet(
         if (saved && uri != null) {
             selectedPhotoUri = uri
             selectedTab = CreateStoryTab.PHOTO
-            uploadError = null
+            uploadNotice = null
+            waitingForConnection = false
             pendingRetryUpload = null
         }
     }
@@ -101,7 +112,8 @@ fun CreateStorySheet(
         if (saved && uri != null) {
             selectedVideoUri = uri
             selectedTab = CreateStoryTab.VIDEO
-            uploadError = null
+            uploadNotice = null
+            waitingForConnection = false
             pendingRetryUpload = null
         }
     }
@@ -112,7 +124,8 @@ fun CreateStorySheet(
         if (uri != null) {
             selectedPhotoUri = uri
             selectedTab = CreateStoryTab.PHOTO
-            uploadError = null
+            uploadNotice = null
+            waitingForConnection = false
             pendingRetryUpload = null
         }
     }
@@ -123,16 +136,25 @@ fun CreateStorySheet(
         if (uri != null) {
             selectedVideoUri = uri
             selectedTab = CreateStoryTab.VIDEO
-            uploadError = null
+            uploadNotice = null
+            waitingForConnection = false
             pendingRetryUpload = null
         }
     }
 
     fun launchMediaUpload(uri: Uri, isVideo: Boolean, retryPayload: PendingStoryUpload? = null) {
         if (isUploading) return
+        if (!isHubStoryReady) {
+            waitingIsVideo = isVideo
+            waitingForConnection = true
+            uploadNotice = null
+            HubClient.reconnectNow()
+            return
+        }
+        waitingForConnection = false
         isUploading = true
         uploadProgress = if (retryPayload != null) 0.2f else 0.05f
-        uploadError = null
+        uploadNotice = null
         scope.launch {
             val outcome = StoriesNotesRepository.postMediaStory(
                 context = context,
@@ -149,12 +171,30 @@ fun CreateStorySheet(
                     onDismiss()
                 }
                 is StoryPostOutcome.Failure -> {
-                    uploadError = outcome.message
-                    pendingRetryUpload = if (outcome.canRetry) outcome.pendingUpload else null
+                    if (outcome.message == context.getString(R.string.outbox_waiting_connection)) {
+                        waitingIsVideo = isVideo
+                        waitingForConnection = true
+                        uploadNotice = null
+                    } else {
+                        uploadNotice = outcome.message
+                        pendingRetryUpload = if (outcome.canRetry) outcome.pendingUpload else null
+                    }
                     if (!StoriesNotesRepository.mediaConfigured.value) {
                         selectedTab = CreateStoryTab.TEXT
                     }
                 }
+            }
+        }
+    }
+
+    // Automatically upload pending media draft when Hub becomes Ready with "stories" feature
+    LaunchedEffect(waitingForConnection, isHubStoryReady) {
+        if (waitingForConnection && isHubStoryReady && !isUploading) {
+            val uri = if (waitingIsVideo) selectedVideoUri else selectedPhotoUri
+            if (uri != null) {
+                launchMediaUpload(uri, isVideo = waitingIsVideo, retryPayload = pendingRetryUpload)
+            } else {
+                waitingForConnection = false
             }
         }
     }
@@ -200,6 +240,26 @@ fun CreateStorySheet(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
+                } else if (!isHubStoryReady) {
+                    Surface(
+                        shape = RoundedCornerShape(100.dp),
+                        color = funkyColors.soft,
+                        border = BorderStroke(0.6.dp, funkyColors.line)
+                    ) {
+                        Text(
+                            text = if (selectedTab == CreateStoryTab.TEXT) {
+                                stringResource(R.string.outbox_will_post_when_connected)
+                            } else {
+                                stringResource(R.string.hub_starting_up_stories)
+                            },
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = funkyColors.mute,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 
@@ -233,7 +293,8 @@ fun CreateStorySheet(
                                 onClick = {
                                     if (!isUploading) {
                                         selectedTab = tab
-                                        uploadError = null
+                                        uploadNotice = null
+                                        waitingForConnection = false
                                         pendingRetryUpload = null
                                     }
                                 },
@@ -321,9 +382,13 @@ fun CreateStorySheet(
                         onCaptionChange = { caption = it }
                     )
 
-                    if (uploadError != null) {
-                        StoryErrorRetryBanner(
-                            message = uploadError!!,
+                    if (waitingForConnection && !waitingIsVideo) {
+                        StoryWaitingConnectionBanner(
+                            onCancel = { waitingForConnection = false }
+                        )
+                    } else if (uploadNotice != null) {
+                        StoryCalmRetryBanner(
+                            message = uploadNotice!!,
                             canRetry = pendingRetryUpload != null && photoUri != null,
                             onRetry = {
                                 if (photoUri != null) {
@@ -413,9 +478,13 @@ fun CreateStorySheet(
                         onCaptionChange = { caption = it }
                     )
 
-                    if (uploadError != null) {
-                        StoryErrorRetryBanner(
-                            message = uploadError!!,
+                    if (waitingForConnection && waitingIsVideo) {
+                        StoryWaitingConnectionBanner(
+                            onCancel = { waitingForConnection = false }
+                        )
+                    } else if (uploadNotice != null) {
+                        StoryCalmRetryBanner(
+                            message = uploadNotice!!,
                             canRetry = pendingRetryUpload != null && videoUri != null,
                             onRetry = {
                                 if (videoUri != null) {
@@ -508,20 +577,58 @@ fun CreateStorySheet(
                         }
                     }
 
+                    AnimatedVisibility(visible = queuedTextNoticeVisible) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = funkyColors.mango.copy(alpha = 0.14f),
+                            border = BorderStroke(0.8.dp, funkyColors.mango.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("story_queued_result_chip")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = funkyColors.mango
+                                )
+                                Text(
+                                    text = stringResource(R.string.outbox_will_post_when_connected),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = funkyColors.ink
+                                )
+                            }
+                        }
+                    }
+
                     Button(
                         onClick = {
                             if (isUploading) return@Button
                             isUploading = true
-                            uploadError = null
+                            uploadNotice = null
                             scope.launch {
-                                val res = StoriesNotesRepository.postTextStory(storyText, bgIndex)
-                                isUploading = false
-                                if (res.isSuccess) {
-                                    onDismiss()
-                                } else {
-                                    res.exceptionOrNull()?.message?.let { msg ->
-                                        if (msg != "empty") {
-                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                when (val outcome = StoriesNotesRepository.postTextStory(storyText, bgIndex)) {
+                                    OptimisticPostOutcome.PostedNow -> {
+                                        isUploading = false
+                                        onDismiss()
+                                    }
+                                    OptimisticPostOutcome.QueuedOffline -> {
+                                        isUploading = false
+                                        queuedTextNoticeVisible = true
+                                        delay(950L)
+                                        onDismiss()
+                                    }
+                                    is OptimisticPostOutcome.Failure -> {
+                                        isUploading = false
+                                        if (outcome.message != "empty") {
+                                            Toast.makeText(context, outcome.message, Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 }
@@ -681,7 +788,55 @@ private fun StoryCaptionInput(
 }
 
 @Composable
-private fun StoryErrorRetryBanner(
+private fun StoryWaitingConnectionBanner(
+    onCancel: () -> Unit
+) {
+    val funkyColors = LocalFunkyColors.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = funkyColors.soft,
+        border = BorderStroke(0.8.dp, funkyColors.line),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("story_waiting_connection_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = funkyColors.mango
+            )
+            Text(
+                text = stringResource(R.string.outbox_waiting_connection),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = funkyColors.ink,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("story_waiting_cancel_btn")
+            ) {
+                Text(
+                    text = stringResource(R.string.hub_cancel_action),
+                    fontWeight = FontWeight.Bold,
+                    color = funkyColors.ink
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryCalmRetryBanner(
     message: String,
     canRetry: Boolean,
     onRetry: () -> Unit
@@ -690,7 +845,7 @@ private fun StoryErrorRetryBanner(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = funkyColors.soft,
-        border = BorderStroke(0.8.dp, funkyColors.danger.copy(alpha = 0.4f)),
+        border = BorderStroke(0.8.dp, funkyColors.line),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -711,7 +866,9 @@ private fun StoryErrorRetryBanner(
                 Spacer(modifier = Modifier.width(8.dp))
                 TextButton(
                     onClick = onRetry,
-                    modifier = Modifier.testTag("story_retry_upload_btn")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("story_retry_upload_btn")
                 ) {
                     Text(
                         text = stringResource(R.string.retry),

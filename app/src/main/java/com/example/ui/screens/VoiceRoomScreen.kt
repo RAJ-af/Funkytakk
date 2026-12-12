@@ -55,6 +55,7 @@ import com.example.hub.HubAvailability
 import com.example.hub.HubEmoteEvent
 import com.example.hub.HubErrorMapper
 import com.example.hub.HubParsers
+import com.example.hub.HubState
 import com.example.hub.VroomGamePlayer
 import com.example.hub.VroomGameState
 import com.example.ui.screens.voiceroom.CompactGameChatOverlay
@@ -68,6 +69,8 @@ import com.example.ui.screens.voiceroom.GiftReceiverUser
 import com.example.ui.screens.voiceroom.InRoomGameBanner
 import com.example.ui.screens.voiceroom.InRoomGameMiniBar
 import com.example.ui.screens.voiceroom.InRoomGameStage
+import com.example.ui.screens.voiceroom.InRoomGameStatusPill
+import com.example.ui.screens.voiceroom.InRoomInlinePillState
 import com.example.ui.screens.voiceroom.RoomGiftBottomSheet
 import com.example.ui.screens.voiceroom.YeetalkBottomBar
 import com.example.ui.screens.voiceroom.YeetalkCompactSpeakerStrip
@@ -782,10 +785,12 @@ fun VoiceRoomScreen(
     val hubRoomState by GameHubRepository.roomState.collectAsState()
     val hubGameStateJson by GameHubRepository.gameStateJson.collectAsState()
     val hubGameOver by GameHubRepository.gameOver.collectAsState()
+    val hubState by GameHubRepository.hubState.collectAsState()
     val hubAvailability by GameHubRepository.availability.collectAsState()
 
     var isInRoomStageExpanded by remember(activeRoomId) { mutableStateOf(false) }
     var isInRoomStageMinimized by remember(activeRoomId) { mutableStateOf(false) }
+    var inRoomGamePill by remember(activeRoomId) { mutableStateOf<InRoomInlinePillState?>(null) }
     val inRoomGamePrefs = remember(context) {
         context.getSharedPreferences("room_games_prefs", Context.MODE_PRIVATE)
     }
@@ -794,9 +799,28 @@ fun VoiceRoomScreen(
     }
     var inRoomRecentEmote by remember { mutableStateOf<HubEmoteEvent?>(null) }
 
-    val hubBoardGamesAvailable = appFlags.roomGamesEnabled &&
-        appFlags.gamesHubEnabled &&
-        hubAvailability == HubAvailability.Available
+    val hubBoardGamesEnabled = appFlags.roomGamesEnabled && appFlags.gamesHubEnabled
+    val hubBoardGamesAvailable = hubBoardGamesEnabled &&
+        hubState is HubState.Ready &&
+        GameHubRepository.hasFeature("vroom")
+
+    LaunchedEffect(inRoomGamePill) {
+        if (inRoomGamePill is InRoomInlinePillState.OnlyHost) {
+            delay(3000L)
+            if (inRoomGamePill is InRoomInlinePillState.OnlyHost) {
+                inRoomGamePill = null
+            }
+        }
+    }
+
+    LaunchedEffect(hubState) {
+        if (hubState is HubState.Ready &&
+            GameHubRepository.hasFeature("vroom") &&
+            inRoomGamePill is InRoomInlinePillState.WakingUp
+        ) {
+            inRoomGamePill = null
+        }
+    }
 
     val vroomRole = when {
         isCurrentUserHost -> "host"
@@ -870,7 +894,9 @@ fun VoiceRoomScreen(
             )
         }
     }
-    val hasInRoomBoardGame = appFlags.roomGamesEnabled && appFlags.gamesHubEnabled && activeBoardVroom != null
+    val hasInRoomBoardGame = hubBoardGamesEnabled &&
+        activeBoardVroom != null &&
+        !activeBoardVroom.status.equals("over", ignoreCase = true)
 
     val isSeatedInBoard = remember(linkedHubRoom, activeBoardVroom, currentUserId) {
         val uids = linkedHubRoom?.players?.map { it.uid }
@@ -942,21 +968,102 @@ fun VoiceRoomScreen(
     val scope = rememberCoroutineScope()
 
     val startInRoomBoardGame: (String, Int) -> Unit = { gameId, maxPlayers ->
-        if (hubBoardGamesAvailable && activeRoomId.isNotBlank()) {
-            RoomGamesManager.dismissGamesPicker()
-            scope.launch {
-                val ack = GameHubRepository.createRoom(
-                    game = gameId,
-                    max = maxPlayers,
-                    linkVoiceRoomId = activeRoomId
+        RoomGamesManager.dismissGamesPicker()
+        if (hubBoardGamesEnabled && activeRoomId.isNotBlank()) {
+            if (!isCurrentUserHost) {
+                inRoomGamePill = InRoomInlinePillState.OnlyHost
+            } else {
+                val gameTitle = RoomGameRegistry.titleForHubGame(gameId)
+                inRoomGamePill = InRoomInlinePillState.Starting(
+                    gameId = gameId,
+                    gameTitle = gameTitle,
+                    maxPlayers = maxPlayers
                 )
-                if (ack.ok) {
-                    isInRoomStageExpanded = true
-                    isInRoomStageMinimized = false
+                if (!GameHubRepository.canPlayRoomBoardGame(gameId)) {
+                    inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
+                    GameHubRepository.reconnectNow()
                 } else {
-                    HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
-                        com.example.util.ToastDeduper.showOnce(context, msg)
+                    scope.launch {
+                        val ack = GameHubRepository.createRoom(
+                            game = gameId,
+                            max = maxPlayers,
+                            linkVoiceRoomId = activeRoomId
+                        )
+                        if (ack.ok) {
+                            inRoomGamePill = null
+                            isInRoomStageExpanded = true
+                            isInRoomStageMinimized = false
+                        } else {
+                            when (ack.error) {
+                                "game_already_open", "game_in_voice_room" -> {
+                                    val existingCode = ack.data?.optString("code")
+                                        ?.takeIf { it.isNotBlank() && it != "null" }
+                                        ?: ack.data?.optJSONObject("room")?.optString("code")
+                                            ?.takeIf { it.isNotBlank() && it != "null" }
+                                        ?: activeBoardVroom?.code.orEmpty()
+                                    if (existingCode.isNotBlank()) {
+                                        val alreadySeated = linkedHubRoom?.code == existingCode && isSeatedInBoard
+                                        if (alreadySeated) {
+                                            inRoomGamePill = null
+                                            isInRoomStageExpanded = true
+                                            isInRoomStageMinimized = false
+                                        } else {
+                                            var joinAck = GameHubRepository.joinRoomInVoice(existingCode, activeRoomId)
+                                            if (!joinAck.ok && joinAck.error in setOf("room_full", "game_started", "already_started")) {
+                                                joinAck = GameHubRepository.spectateRoomInVoice(existingCode, activeRoomId)
+                                            }
+                                            inRoomGamePill = null
+                                            if (joinAck.ok) {
+                                                isInRoomStageExpanded = true
+                                                isInRoomStageMinimized = false
+                                            } else {
+                                                HubErrorMapper.mapAckError(context, joinAck.error)?.let { msg ->
+                                                    com.example.util.ToastDeduper.showOnce(context, msg)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        inRoomGamePill = null
+                                    }
+                                }
+                                "not_host" -> {
+                                    inRoomGamePill = InRoomInlinePillState.OnlyHost
+                                }
+                                "timeout", "offline", "legacy", "not_ready" -> {
+                                    inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
+                                    GameHubRepository.reconnectNow()
+                                }
+                                else -> {
+                                    if (GameHubRepository.hubState.value !is HubState.Ready) {
+                                        inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
+                                        GameHubRepository.reconnectNow()
+                                    } else {
+                                        inRoomGamePill = null
+                                        HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
+                                            com.example.util.ToastDeduper.showOnce(context, msg)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
+            }
+        }
+    }
+
+    val retryInRoomBoardGame: (String, Int) -> Unit = { gameId, maxPlayers ->
+        if (hubBoardGamesEnabled && activeRoomId.isNotBlank() && isCurrentUserHost) {
+            val gameTitle = RoomGameRegistry.titleForHubGame(gameId)
+            inRoomGamePill = InRoomInlinePillState.Starting(gameId, gameTitle, maxPlayers)
+            GameHubRepository.reconnectNow()
+            scope.launch {
+                GameHubRepository.ensureConnected(forceTokenRefresh = false)
+                delay(400L)
+                if (GameHubRepository.canPlayRoomBoardGame(gameId)) {
+                    startInRoomBoardGame(gameId, maxPlayers)
+                } else {
+                    inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
                 }
             }
         }
@@ -970,7 +1077,10 @@ fun VoiceRoomScreen(
             if (inLinkedRoom && alreadySeated) {
                 isInRoomStageExpanded = true
                 isInRoomStageMinimized = false
-            } else if (hubBoardGamesAvailable) {
+            } else if (!hubBoardGamesAvailable) {
+                inRoomGamePill = InRoomInlinePillState.WakingUp(vroom.game, vroom.max)
+                GameHubRepository.reconnectNow()
+            } else {
                 scope.launch {
                     val isWaitingAndOpen = !vroom.status.equals("playing", ignoreCase = true) &&
                         vroom.players.size < vroom.max &&
@@ -981,8 +1091,12 @@ fun VoiceRoomScreen(
                         else -> HubAck(ok = true)
                     }
                     if (ack.ok) {
+                        inRoomGamePill = null
                         isInRoomStageExpanded = true
                         isInRoomStageMinimized = false
+                    } else if (ack.error in setOf("timeout", "offline", "legacy", "not_ready")) {
+                        inRoomGamePill = InRoomInlinePillState.WakingUp(vroom.game, vroom.max)
+                        GameHubRepository.reconnectNow()
                     } else {
                         HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
                             com.example.util.ToastDeduper.showOnce(context, msg)
@@ -3551,12 +3665,25 @@ fun VoiceRoomScreen(
                     )
                 }
 
-                if (hubBoardGamesAvailable && activeBoardVroom != null && !isInRoomStageMinimized) {
+                if (hasInRoomBoardGame && activeBoardVroom != null && !isInRoomStageMinimized) {
                     InRoomGameBanner(
                         vroom = activeBoardVroom,
                         currentUserId = currentUserId,
                         isDarkMode = effectiveDarkMode,
                         onActionClick = openOrJoinInRoomBoardGame
+                    )
+                }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(visible = inRoomGamePill != null) {
+                inRoomGamePill?.let { pill ->
+                    InRoomGameStatusPill(
+                        state = pill,
+                        onRetry = {
+                            if (pill is InRoomInlinePillState.WakingUp) {
+                                retryInRoomBoardGame(pill.gameId, pill.maxPlayers)
+                            }
+                        }
                     )
                 }
             }
@@ -3764,7 +3891,7 @@ fun VoiceRoomScreen(
                             }
                         },
                         onDismiss = { showMoreFeaturesSheet = false },
-                        hubBoardGamesAvailable = hubBoardGamesAvailable,
+                        hubBoardGamesAvailable = hubBoardGamesEnabled,
                         onStartBoardGameQuick = { gid, maxP ->
                             startInRoomBoardGame(gid, maxP)
                         }
@@ -4753,7 +4880,8 @@ fun VoiceRoomScreen(
             onDismiss = {
                 RoomGamesManager.dismissGamesPicker()
             },
-            hubBoardGamesAvailable = hubBoardGamesAvailable,
+            hubBoardGamesAvailable = hubBoardGamesEnabled,
+            isHubBoardReady = hubBoardGamesAvailable,
             onStartBoardGame = { gid, maxP ->
                 startInRoomBoardGame(gid, maxP)
             }

@@ -25,7 +25,8 @@ data class AppFlags(
     val zeroPinBackupEnabled: Boolean = false,
     val chatAblyEnabled: Boolean = false,
     val chatR2MediaEnabled: Boolean = false,
-    val gamesHubEnabled: Boolean = false
+    val gamesHubEnabled: Boolean = false,
+    val gamesHubUrl: String = ""
 )
 
 /**
@@ -52,6 +53,7 @@ object AppFlagsRepository {
     private const val KEY_CHAT_ABLY = "chat_ably_enabled"
     private const val KEY_CHAT_R2_MEDIA = "chat_r2_media_enabled"
     private const val KEY_GAMES_HUB = "games_hub_enabled"
+    private const val KEY_GAMES_HUB_URL = "games_hub_url"
     private const val STALE_AFTER_MS = 10L * 60L * 1000L
     private const val RPC_TIMEOUT_MS = 3000L
 
@@ -125,7 +127,8 @@ object AppFlagsRepository {
                     zeroPinBackupEnabled = prefs.getBoolean(KEY_ZERO_PIN_BACKUP, false),
                     chatAblyEnabled = prefs.getBoolean(KEY_CHAT_ABLY, false),
                     chatR2MediaEnabled = prefs.getBoolean(KEY_CHAT_R2_MEDIA, false),
-                    gamesHubEnabled = prefs.getBoolean(KEY_GAMES_HUB, false)
+                    gamesHubEnabled = prefs.getBoolean(KEY_GAMES_HUB, false),
+                    gamesHubUrl = prefs.getString(KEY_GAMES_HUB_URL, "").orEmpty()
                 )
                 publishEffectiveFlags()
             } else {
@@ -200,6 +203,7 @@ object AppFlagsRepository {
                     .putBoolean(KEY_CHAT_ABLY, fetched.chatAblyEnabled)
                     .putBoolean(KEY_CHAT_R2_MEDIA, fetched.chatR2MediaEnabled)
                     .putBoolean(KEY_GAMES_HUB, fetched.gamesHubEnabled)
+                    .putString(KEY_GAMES_HUB_URL, fetched.gamesHubUrl)
                     .apply()
             } else {
                 // Fail closed when RPC fails, times out, or returns an unexpected payload.
@@ -259,6 +263,9 @@ object AppFlagsRepository {
                 is String -> v.equals("true", ignoreCase = true)
                 else -> false
             }
+            val gamesHubUrl = obj.optString(KEY_GAMES_HUB_URL, "").trim().let {
+                if (it == "null") "" else it
+            }
             AppFlags(
                 coinStoreEnabled = coinStore,
                 vipEnabled = vip,
@@ -270,7 +277,8 @@ object AppFlagsRepository {
                 zeroPinBackupEnabled = zeroPinBackup,
                 chatAblyEnabled = chatAbly,
                 chatR2MediaEnabled = chatR2Media,
-                gamesHubEnabled = gamesHub
+                gamesHubEnabled = gamesHub,
+                gamesHubUrl = gamesHubUrl
             )
         } catch (_: Exception) {
             null
@@ -290,7 +298,8 @@ object AppFlagsRepository {
                 zeroPinBackupEnabled = debugOverrideZeroPinBackup ?: serverFlags.zeroPinBackupEnabled,
                 chatAblyEnabled = debugOverrideChatAbly ?: serverFlags.chatAblyEnabled,
                 chatR2MediaEnabled = debugOverrideChatR2Media ?: serverFlags.chatR2MediaEnabled,
-                gamesHubEnabled = debugOverrideGamesHub ?: serverFlags.gamesHubEnabled
+                gamesHubEnabled = debugOverrideGamesHub ?: serverFlags.gamesHubEnabled,
+                gamesHubUrl = serverFlags.gamesHubUrl
             )
         } else {
             serverFlags

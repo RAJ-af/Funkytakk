@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import com.example.ModerationManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,8 @@ fun SettingsScreen(
     val isDark = LocalAppDarkTheme.current
     val themeStyle by AppThemeManager.themeStyle.collectAsState()
     var showMinimalGradientStudio by remember { mutableStateOf(false) }
+    var showHubStatusScreen by remember { mutableStateOf(false) }
+    var isStaffRole by remember { mutableStateOf(false) }
     var selectedSettingsTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     val pushDebugState by PushNotificationManager.debugState.collectAsState()
     val usageDataEnabled by TelemetryManager.isUsageDataEnabled.collectAsState()
@@ -95,15 +99,19 @@ fun SettingsScreen(
     val capturedDiagnostics by com.example.diagnostics.CrashAndErrorReporter.issues.collectAsState()
     val referralInfo by com.example.repository.AchievementsChestReferralRepository.referralInfo.collectAsState()
 
-    LaunchedEffect(context) {
+    LaunchedEffect(context, isAdmin) {
         com.example.ChatPreferencesManager.init(context)
         com.example.repository.AchievementsChestReferralRepository.refreshMyReferral(context)
+        if (!BuildConfig.DEBUG && !isAdmin) {
+            isStaffRole = runCatching { ModerationManager.checkIsStaffOrAdmin(context) }.getOrDefault(false)
+        }
     }
 
+    val canSeeDeveloperSection = BuildConfig.DEBUG || isAdmin || isStaffRole
     val rollbackBackup by AppThemeManager.rollbackBackup.collectAsState()
     val customGradient by AppThemeManager.customGradientConfig.collectAsState()
 
-    BackHandler(enabled = !showMinimalGradientStudio) { onBack() }
+    BackHandler(enabled = !showMinimalGradientStudio && !showHubStatusScreen) { onBack() }
 
     Box(
         modifier = Modifier
@@ -1287,6 +1295,33 @@ fun SettingsScreen(
                 }
 
                 // ---------------------------------------------------------
+                // 5B. DEVELOPER (Debug or Staff / Admin only)
+                // ---------------------------------------------------------
+                if (canSeeDeveloperSection) {
+                    SettingsSectionHeader(
+                        title = stringResource(R.string.hub_developer_section),
+                        accentColor = Color(0xFF0EA5E9)
+                    )
+
+                    SettingsGroupCard {
+                        SettingsRowItem(
+                            title = stringResource(R.string.hub_status_title),
+                            subtitle = stringResource(R.string.hub_status_subtitle),
+                            iconBg = Color(0xFFE0F2FE),
+                            iconContent = {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_verified),
+                                    contentDescription = null,
+                                    tint = Color(0xFF0EA5E9),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            onClick = { showHubStatusScreen = true }
+                        )
+                    }
+                }
+
+                // ---------------------------------------------------------
                 // 6. SESSION & DANGER ZONE
                 // ---------------------------------------------------------
                 SettingsSectionHeader(title = "Account Actions", accentColor = funkyColors.danger)
@@ -1331,6 +1366,12 @@ fun SettingsScreen(
         if (showMinimalGradientStudio) {
             com.example.ui.screens.store.MinimalGradientThemeStudioDialog(
                 onDismiss = { showMinimalGradientStudio = false }
+            )
+        }
+
+        if (showHubStatusScreen) {
+            HubStatusScreen(
+                onBack = { showHubStatusScreen = false }
             )
         }
     }

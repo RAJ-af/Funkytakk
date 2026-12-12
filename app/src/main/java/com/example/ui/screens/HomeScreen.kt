@@ -145,6 +145,7 @@ fun HomeScreen(
     val chatMessagesStorage = remember { mutableStateMapOf<String, List<Pair<String, Boolean>>>() } // Pair: text, isMe
 
     // Games Hub & Stories/Notes states
+    val appFlags by com.example.AppFlagsRepository.flags.collectAsState()
     val hubAvailability by com.example.hub.GameHubRepository.availability.collectAsState()
     val hubRoomState by com.example.hub.GameHubRepository.roomState.collectAsState()
     val storyAuthors by com.example.stories.StoriesNotesRepository.authors.collectAsState()
@@ -242,8 +243,13 @@ fun HomeScreen(
 
     val currentUserId = currentUserProfile.uid
 
-    LaunchedEffect(currentUserId) {
+    LaunchedEffect(currentUserId, currentUserProfile.displayName, currentUserProfile.avatar) {
         if (currentUserId.isNotBlank() && currentUserId != "guest") {
+            com.example.stories.StoriesNotesRepository.updateSelfProfileMeta(
+                uid = currentUserId,
+                name = currentUserProfile.displayName ?: currentUserProfile.username,
+                avatar = currentUserProfile.avatar
+            )
             com.example.stories.StoriesNotesRepository.updateFollowingUids(currentUserId, emptySet())
         }
     }
@@ -685,7 +691,7 @@ fun HomeScreen(
                         activeTab = activeTab,
                         unreadChatCount = totalUnreadChatsBadge,
                         profileBadgeCount = profileAlertBadgeCount,
-                        showGamesTab = (hubAvailability == com.example.hub.HubAvailability.Available),
+                        showGamesTab = appFlags.gamesHubEnabled,
                         onTabSelected = { activeTab = it }
                     )
                 }

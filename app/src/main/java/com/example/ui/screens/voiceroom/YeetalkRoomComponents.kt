@@ -1308,21 +1308,21 @@ fun YeetalkMoreBottomSheetContent(
                     }
                 )
             )
-            if (hubBoardGamesAvailable) {
-                com.example.games.RoomGameRegistry.boardGameOptions.forEach { opt ->
-                    add(
-                        MoreActionItem(
-                            label = opt.title.substringBefore(" "),
-                            badgeText = "${opt.defaultMax}P",
-                            testTagName = "more_action_board_${opt.hubId}",
-                            icon = { Text(text = opt.emoji, fontSize = 20.sp) },
-                            onClick = {
-                                onDismiss()
-                                onStartBoardGameQuick(opt.hubId, opt.defaultMax)
-                            }
-                        )
+        }
+        if (hubBoardGamesAvailable) {
+            com.example.games.RoomGameRegistry.boardGameOptions.forEach { opt ->
+                add(
+                    MoreActionItem(
+                        label = opt.title.substringBefore(" "),
+                        badgeText = "${opt.defaultMax}P",
+                        testTagName = "more_action_board_${opt.hubId}",
+                        icon = { Text(text = opt.emoji, fontSize = 20.sp) },
+                        onClick = {
+                            onDismiss()
+                            onStartBoardGameQuick(opt.hubId, opt.defaultMax)
+                        }
                     )
-                }
+                )
             }
         }
         add(

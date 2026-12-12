@@ -224,4 +224,22 @@
     <string name="room_game_select_players">Players</string>
     <string name="room_game_sound_on">Game sound on</string>
     <string name="room_game_sound_off">Game sound off</string>
+
+    <!-- Hub Reliability & Outbox -->
+    <string name="hub_starting_up_games">Games are starting up</string>
+    <string name="hub_starting_up_games_sub">Your board games will be ready in just a moment.</string>
+    <string name="hub_waking_up_games">Games are waking up</string>
+    <string name="hub_starting_up_stories">Stories will be back in a moment</string>
+    <string name="hub_only_host_start">Only the host can start games</string>
+    <string name="hub_starting_game_format">Starting %1$s…</string>
+    <string name="outbox_will_post_when_connected">Will post when connected</string>
+    <string name="outbox_waiting_connection">Waiting for connection…</string>
+    <string name="hub_retry_action">Retry</string>
+    <string name="hub_cancel_action">Cancel</string>
+    <string name="hub_developer_section">Developer</string>
+    <string name="hub_status_title">Hub status</string>
+    <string name="hub_status_subtitle">Live socket state, flags &amp; recent RPC calls</string>
+    <string name="hub_reconnect_action">Reconnect</string>
+    <string name="hub_copy_report_action">Copy report</string>
+    <string name="hub_report_copied">Hub report copied</string>
 </resources>

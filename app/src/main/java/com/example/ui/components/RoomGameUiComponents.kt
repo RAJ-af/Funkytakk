@@ -111,6 +111,7 @@ fun RoomGamesPickerSheet(
     onRetryLoad: () -> Unit,
     onDismiss: () -> Unit,
     hubBoardGamesAvailable: Boolean = false,
+    isHubBoardReady: Boolean = true,
     onStartBoardGame: (gameId: String, maxPlayers: Int) -> Unit = { _, _ -> }
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -177,13 +178,28 @@ fun RoomGamesPickerSheet(
             ) {
                 if (hubBoardGamesAvailable) {
                     item(key = "board_games_header") {
-                        Text(
-                            text = stringResource(R.string.room_board_games_header),
-                            color = secondaryText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = stringResource(R.string.room_board_games_header),
+                                color = secondaryText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (!isHubBoardReady) {
+                                Text(
+                                    text = stringResource(R.string.hub_waking_up_games),
+                                    color = secondaryText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                     }
                     items(RoomGameRegistry.boardGameOptions, key = { "board_${it.hubId}" }) { option ->
                         val chosenMax = selectedMaxByGame[option.hubId] ?: option.defaultMax

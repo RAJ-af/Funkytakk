@@ -290,6 +290,118 @@ fun InRoomGameBanner(
     }
 }
 
+sealed interface InRoomInlinePillState {
+    data class Starting(
+        val gameId: String,
+        val gameTitle: String,
+        val maxPlayers: Int
+    ) : InRoomInlinePillState
+
+    data object OnlyHost : InRoomInlinePillState
+
+    data class WakingUp(
+        val gameId: String,
+        val maxPlayers: Int
+    ) : InRoomInlinePillState
+}
+
+/**
+ * Calm inline status pill anchored above the Voice Room bottom bar so board-game taps
+ * always respond within 300ms without popups or red error text.
+ */
+@Composable
+fun InRoomGameStatusPill(
+    state: InRoomInlinePillState,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xEC0F172A),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 6.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .testTag("in_room_game_status_pill")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            when (state) {
+                is InRoomInlinePillState.Starting -> {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = Color(0xFF38BDF8),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.hub_starting_game_format, state.gameTitle),
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                is InRoomInlinePillState.OnlyHost -> {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFBBF24))
+                    )
+                    Text(
+                        text = stringResource(R.string.hub_only_host_start),
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                is InRoomInlinePillState.WakingUp -> {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = Color(0xFFFBBF24),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.hub_waking_up_games),
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onRetry,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("in_room_game_pill_retry")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.hub_retry_action),
+                            color = Color(0xFF38BDF8),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * 64dp minimized floating pill docked cleanly below the top header when stage is minimized.
  */

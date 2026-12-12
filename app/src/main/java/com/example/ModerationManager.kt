@@ -636,4 +636,25 @@ object ModerationManager {
             false
         }
     }
+
+    suspend fun checkIsStaffOrAdmin(context: Context): Boolean = withContext(Dispatchers.IO) {
+        try {
+            SupabaseSessionManager.ensureActiveSession(context)
+            val auth = SupabaseSessionManager.getAuthenticatedBearerToken(context) ?: return@withContext false
+            val response = SupabaseClient.api.getMyUserRoles(auth = auth)
+            if (response.isSuccessful) {
+                val roles = response.body() ?: emptyList()
+                return@withContext roles.any { item ->
+                    val r = item.role?.lowercase()?.trim().orEmpty()
+                    r in setOf("admin", "superadmin", "staff", "moderator")
+                }
+            }
+            false
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking staff/admin role", e)
+            false
+        }
+    }
 }
