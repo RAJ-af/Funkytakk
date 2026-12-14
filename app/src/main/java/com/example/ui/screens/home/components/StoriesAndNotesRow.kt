@@ -412,48 +412,14 @@ fun MessagesNotesStoriesStrip(
     onOpenCreateStory: () -> Unit,
     onOpenNoteEditor: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val funkyColors = LocalFunkyColors.current
-    val isHubAvailable = hubAvailability == HubAvailability.Available
-    val hasPendingOutbox by StoriesNotesRepository.hasPendingOutbox.collectAsState()
-
-    val ownAuthor = remember(authors, currentUserId) {
-        authors.firstOrNull { it.uid == currentUserId }
-    }
-    val ownNote = remember(notes, currentUserId) {
-        notes.firstOrNull { it.uid == currentUserId }
-    }
-
-    val friendItems = remember(authors, notes, currentUserId) {
-        val authorsByUid = authors.filter { it.uid != currentUserId }.associateBy { it.uid }
-        val notesByUid = notes.filter { it.uid != currentUserId }.associateBy { it.uid }
-        (authorsByUid.keys + notesByUid.keys).map { uid ->
-            val sa = authorsByUid[uid]
-            val nt = notesByUid[uid]
-            MergedFriendTrayItem(
-                uid = uid,
-                name = sa?.name ?: nt?.name ?: "Friend",
-                avatar = sa?.avatar ?: nt?.avatar,
-                friend = null,
-                storyAuthor = sa,
-                note = nt
-            )
-        }.sortedWith(
-            compareBy<MergedFriendTrayItem> { it.storyAuthor == null }
-                .thenBy { it.storyAuthor?.allSeen ?: true }
-                .thenByDescending { maxOf(it.storyAuthor?.latestMs ?: 0L, it.note?.tsMs ?: 0L) }
-        )
-    }
-
-    val storyRingBrush = remember {
-        Brush.sweepGradient(
-            listOf(
-                Color(0xFFBBEF1F),
-                Color(0xFFFF7A00),
-                Color(0xFFFFB627),
-                Color(0xFFBBEF1F)
-            )
+    val tiles = remember(currentUserId, currentUserAvatarUrl, authors, notes) {
+        com.example.stories.StoriesKitMapper.buildStoryTiles(
+            currentUid = currentUserId,
+            selfName = "You",
+            selfAvatar = currentUserAvatarUrl,
+            authors = authors,
+            notes = notes
         )
     }
 
@@ -513,106 +479,23 @@ fun MessagesNotesStoriesStrip(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            item(key = "messages_self_note_story") {
-                SelfStoryNoteTile(
-                    avatarUrl = currentUserAvatarUrl.ifBlank { ownAuthor?.avatar },
-                    ownAuthor = ownAuthor,
-                    ownNote = ownNote,
-                    isHubAvailable = isHubAvailable,
-                    hasPendingOutbox = hasPendingOutbox,
-                    storyRingBrush = storyRingBrush,
-                    onOpenOwnStory = { onOpenStoryViewer(currentUserId) },
-                    onOpenCreateStory = onOpenCreateStory,
-                    onOpenNoteEditor = onOpenNoteEditor,
-                    onDeleteNote = {
-                        scope.launch {
-                            val res = StoriesNotesRepository.clearNote()
-                            if (res.isFailure) {
-                                res.exceptionOrNull()?.message?.let { msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    }
-                )
-            }
-
-            items(friendItems, key = { it.uid }) { entry ->
-                val sa = entry.storyAuthor
-                val hasStories = sa != null && sa.items.isNotEmpty()
-                val showUnseenGradient = hasStories && isHubAvailable && !sa!!.allSeen
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.width(74.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(92.dp),
-                        contentAlignment = Alignment.BottomCenter
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .align(Alignment.BottomCenter)
-                                .clip(CircleShape)
-                                .then(
-                                    when {
-                                        showUnseenGradient -> Modifier.border(2.5.dp, storyRingBrush, CircleShape)
-                                        hasStories -> Modifier.border(1.8.dp, funkyColors.line, CircleShape)
-                                        else -> Modifier.border(1.dp, funkyColors.line.copy(alpha = 0.6f), CircleShape)
-                                    }
-                                )
-                                .padding(3.5.dp)
-                                .clip(CircleShape)
-                                .background(funkyColors.soft)
-                                .clickable(enabled = hasStories) {
-                                    if (hasStories) onOpenStoryViewer(entry.uid)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AsyncImage(
-                                model = entry.avatar,
-                                contentDescription = entry.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                            )
-                        }
-
-                        if (entry.note != null) {
-                            InstagramThoughtBubble(
-                                note = entry.note,
-                                placeholder = null,
-                                isSelf = false,
-                                enabled = false,
-                                onClick = {},
-                                modifier = Modifier.align(Alignment.TopCenter)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Text(
-                        text = entry.name,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (showUnseenGradient) FontWeight.Bold else FontWeight.Medium,
-                        color = funkyColors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
+        com.example.ui.stories.StoriesRow(
+            tiles = tiles,
+            onOpen = { tile ->
+                if (tile.hasStory) {
+                    onOpenStoryViewer(tile.uid)
+                } else if (tile.isMe) {
+                    onOpenCreateStory()
+                } else if (!tile.noteText.isNullOrBlank()) {
+                    // Friend has only a note in Messages strip; no profile callback here
                 }
-            }
-        }
+            },
+            onAddStory = onOpenCreateStory,
+            onEditNote = onOpenNoteEditor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("messages_stories_kit_row")
+        )
     }
 }
 

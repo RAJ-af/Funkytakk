@@ -9,11 +9,19 @@ import com.example.hub.RoomPassCallTelemetry
 import com.example.hub.TokenCallTelemetry
 import com.example.stories.PendingNoteOutbox
 import com.example.stories.PendingTextStoryOutbox
+import com.example.stories.StoriesKitMapper
+import com.example.stories.StoriesNotesRepository
 import com.example.stories.StoriesOutboxLogic
+import com.example.stories.StoriesParsers
+import com.example.stories.StoryAuthor
+import com.example.stories.StoryItem
+import com.example.stories.UserNote
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -185,5 +193,112 @@ class HubReliabilityUnitTest {
         assertTrue(parsedVroom.players[1].isBot)
         assertEquals("Practice Bot", parsedVroom.players[1].name)
         assertEquals(null, parsedVroom.players[1].avatar)
+    }
+
+    @Test
+    fun storiesProtocol_parsesFeedAuthorsAndUploadUrlResponse() {
+        val feedJson = JSONObject().apply {
+            put(
+                "authors",
+                JSONArray().apply {
+                    put(
+                        JSONObject().apply {
+                            put("uid", "u2")
+                            put("name", "Maya")
+                            put("allSeen", false)
+                            put(
+                                "items",
+                                JSONArray().apply {
+                                    put(
+                                        JSONObject().apply {
+                                            put("id", "st-1")
+                                            put("type", "image")
+                                            put("url", "https://cdn.example/1.jpg")
+                                            put("seen", false)
+                                            put("mine", "🔥")
+                                            put("views", 12)
+                                            put("ts", 1_750_000_000L)
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    )
+                }
+            )
+        }
+        val authors = StoriesParsers.parseFeedAuthors(feedJson)
+        assertEquals(1, authors.size)
+        assertEquals("u2", authors[0].uid)
+        assertEquals("st-1", authors[0].items[0].id)
+        assertEquals("🔥", authors[0].items[0].mine)
+        assertEquals(12, authors[0].items[0].views)
+
+        val fallbackAuthors = StoriesParsers.parseFeedAuthors(
+            JSONObject().put("stories", feedJson.getJSONArray("authors"))
+        )
+        assertEquals(1, fallbackAuthors.size)
+
+        val uploadJson = JSONObject().apply {
+            put("id", "up-123")
+            put("putUrl", "https://r2.example/put/up-123?sig=1")
+            put("publicUrl", "https://cdn.example/up-123.jpg")
+            put("headers", JSONObject().put("Content-Type", "image/jpeg").put("Authorization", "should-strip"))
+        }
+        val parsedUpload = StoriesParsers.parseUploadUrlResponse(uploadJson)
+        assertNotNull(parsedUpload)
+        assertEquals("up-123", parsedUpload!!.id)
+        assertEquals("https://r2.example/put/up-123?sig=1", parsedUpload.putUrl)
+        assertEquals("image/jpeg", parsedUpload.headers["Content-Type"])
+        assertFalse(parsedUpload.headers.containsKey("Authorization"))
+    }
+
+    @Test
+    fun storiesKitMapper_ordersTilesCorrectlyAndNeverMapsGenericFallbackError() {
+        val seenAuthor = StoryAuthor(
+            uid = "u-seen",
+            name = "SeenFriend",
+            allSeen = true,
+            latestMs = 5000L,
+            items = listOf(StoryItem(id = "s1", type = "text", text = "hi", seen = true, tsMs = 5000L))
+        )
+        val unseenAuthor = StoryAuthor(
+            uid = "u-unseen",
+            name = "UnseenFriend",
+            allSeen = false,
+            latestMs = 2000L,
+            items = listOf(StoryItem(id = "s2", type = "text", text = "yo", seen = false, tsMs = 2000L))
+        )
+        val emojiOnlyNote = UserNote(uid = "u-note-only", name = "NoteFriend", text = "", emoji = "☕", tsMs = 4000L)
+        val emptyNote = UserNote(uid = "u-empty", name = "Empty", text = "", emoji = "", tsMs = 4000L)
+
+        val tiles = StoriesKitMapper.buildStoryTiles(
+            currentUid = "me",
+            selfName = "Aarav",
+            selfAvatar = "https://cdn.example/me.jpg",
+            authors = listOf(seenAuthor, unseenAuthor),
+            notes = listOf(emojiOnlyNote, emptyNote)
+        )
+        assertEquals(4, tiles.size)
+        assertEquals("me", tiles[0].uid)
+        assertTrue(tiles[0].isMe)
+        assertEquals("u-unseen", tiles[1].uid)
+        assertEquals("u-seen", tiles[2].uid)
+        assertEquals("u-note-only", tiles[3].uid)
+        assertEquals("☕", tiles[3].noteText)
+        assertNull(tiles[3].noteEmoji)
+
+        val viewerAuthors = StoriesKitMapper.toViewerAuthors(listOf(seenAuthor, unseenAuthor), currentUid = "me")
+        assertEquals(listOf("u-unseen", "u-seen"), viewerAuthors.map { it.uid })
+
+        val errorCodes = listOf(
+            "bad_type", "unsupported_format", "too_large", "too_many",
+            "daily_limit", "media_not_configured", "put_failed", "video_too_long"
+        )
+        errorCodes.forEach { code ->
+            val msg = StoriesNotesRepository.localizedStoryErrorMessage(null, code)
+            assertTrue("Expected non-blank message for $code", msg.isNotBlank())
+            assertFalse("Must never show old generic error for $code", msg.contains("Could not upload story right now"))
+        }
     }
 }

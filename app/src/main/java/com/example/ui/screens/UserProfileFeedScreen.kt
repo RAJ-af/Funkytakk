@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -280,10 +282,16 @@ fun UserProfileFeedScreen(
         }
     }
 
+    var activeStoryAuthorUid by remember { mutableStateOf<String?>(null) }
+    val storyAuthors by com.example.stories.StoriesNotesRepository.authors.collectAsState()
+
     // -------------------------------------------------------------------------
     // 1. FETCH REAL SUPABASE DATA ON LAUNCH
     // -------------------------------------------------------------------------
     LaunchedEffect(userId) {
+        if (userId.isNotBlank()) {
+            launch { com.example.stories.StoriesNotesRepository.prefetchUserStory(userId) }
+        }
         if (!SupabaseSessionManager.isValidUuid(userId)) return@LaunchedEffect
         com.example.repository.LevelRepository.requestLevel(context, userId)
         try {
@@ -666,10 +674,10 @@ fun UserProfileFeedScreen(
     }
 
     BackHandler {
-        if (activeFullPost != null) {
-            activeFullPost = null
-        } else {
-            onBack()
+        when {
+            activeStoryAuthorUid != null -> activeStoryAuthorUid = null
+            activeFullPost != null -> activeFullPost = null
+            else -> onBack()
         }
     }
 
@@ -701,8 +709,15 @@ fun UserProfileFeedScreen(
                 val contentMargin = 16.dp
                 val avatarPhotoSize = com.example.ui.components.FramedAvatar.PROFILE_AVATAR_SIZE
                 val avatarOuterSize = com.example.ui.components.FramedAvatar.outerSize(avatarPhotoSize, targetFrameConfig)
+                val targetStoryAuthor = remember(storyAuthors, userId, isBlockedEffective) {
+                    if (isBlockedEffective) null
+                    else storyAuthors.firstOrNull { it.uid == userId && it.items.isNotEmpty() }
+                }
+                val hasActiveStory = targetStoryAuthor != null
+                val storyRingPadding = if (hasActiveStory) 5.dp else 0.dp
+                val ringBoxSize = avatarOuterSize + storyRingPadding * 2
                 val coverHeight = 185.dp
-                val headerBoxHeight = coverHeight + avatarOuterSize * 0.60f
+                val headerBoxHeight = coverHeight + ringBoxSize * 0.60f
 
                 Box(
                     modifier = Modifier
@@ -739,26 +754,61 @@ fun UserProfileFeedScreen(
                         )
                     }
 
-                    // Circular Avatar with Frame & Bottom-End Photo-Anchored Flag
+                    // Circular Avatar with Frame & Bottom-End Photo-Anchored Flag + optional outside story ring
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(start = contentMargin)
-                            .size(avatarOuterSize),
+                            .size(ringBoxSize)
+                            .then(
+                                if (hasActiveStory) {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .clickable { activeStoryAuthorUid = targetStoryAuthor?.uid }
+                                        .testTag("user_profile_avatar_story_trigger")
+                                } else Modifier
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        com.example.ui.components.PresenceAvatar(
-                            avatarUrl = currentAvatarUrl,
-                            size = avatarPhotoSize,
-                            isSpeaking = false,
-                            isOnline = isOnline,
-                            countryCode = currentCountryCode,
-                            userId = userId,
-                            frameConfig = targetFrameConfig,
-                            showFlagBadge = true,
-                            enableFrameAnimation = true,
-                            reserveOuterSpace = true
-                        )
+                        if (hasActiveStory) {
+                            val allSeen = targetStoryAuthor?.allSeen == true
+                            Canvas(modifier = Modifier.matchParentSize()) {
+                                val strokePx = 3.dp.toPx()
+                                val ringBrush: Brush = if (allSeen) {
+                                    SolidColor(com.example.ui.stories.StoryStyle.seenRing)
+                                } else {
+                                    Brush.sweepGradient(
+                                        listOf(
+                                            com.example.ui.stories.StoryStyle.lime,
+                                            com.example.ui.stories.StoryStyle.orange,
+                                            com.example.ui.stories.StoryStyle.lime
+                                        )
+                                    )
+                                }
+                                drawCircle(
+                                    brush = ringBrush,
+                                    radius = size.minDimension / 2f - strokePx / 2f,
+                                    style = Stroke(width = strokePx)
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier.padding(storyRingPadding),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            com.example.ui.components.PresenceAvatar(
+                                avatarUrl = currentAvatarUrl,
+                                size = avatarPhotoSize,
+                                isSpeaking = false,
+                                isOnline = isOnline,
+                                countryCode = currentCountryCode,
+                                userId = userId,
+                                frameConfig = targetFrameConfig,
+                                showFlagBadge = true,
+                                enableFrameAnimation = true,
+                                reserveOuterSpace = true
+                            )
+                        }
                     }
 
                     // Floating Frosted Round Buttons Row (Back, Share, Menu)
@@ -2119,6 +2169,15 @@ fun UserProfileFeedScreen(
                     showReportDialog = false
                     Toast.makeText(context, "Report submitted. Thank you for keeping FunkyTalk safe.", Toast.LENGTH_SHORT).show()
                 }
+            )
+        }
+
+        activeStoryAuthorUid?.let { uid ->
+            com.example.ui.screens.stories.StoryViewerDialogHost(
+                authors = storyAuthors,
+                initialAuthorUid = uid,
+                currentUserId = selfUserId.ifBlank { uid },
+                onDismiss = { activeStoryAuthorUid = null }
             )
         }
 

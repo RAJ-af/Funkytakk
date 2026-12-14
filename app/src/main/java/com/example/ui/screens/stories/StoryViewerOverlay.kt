@@ -773,7 +773,7 @@ private fun StoryVideoPlayer(
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StoryViewersSheet(
+fun StoryViewersSheet(
     storyId: String,
     onDismiss: () -> Unit
 ) {

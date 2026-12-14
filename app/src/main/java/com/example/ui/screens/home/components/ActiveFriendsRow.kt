@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +67,7 @@ fun ActiveFriendsRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp, horizontal = 18.dp)
+            .testTag("active_friends_row")
     ) {
         Row(
             modifier = Modifier
@@ -169,30 +171,23 @@ fun ActiveFriendsRow(
                         .width(74.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(68.dp),
+                        modifier = Modifier.size(64.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(58.dp)
+                                .size(56.dp)
                                 .scale(shimmerScale)
                                 .clip(CircleShape)
-                                .background(ringBrush)
-                                .padding(2.5.dp)
+                                .background(if (isDark || isModern || funkyColors.isMinimalGradient) funkyColors.soft else Color(0xFFFFFBEB))
+                                .border(1.2.dp, funkyColors.line, CircleShape),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .background(if (isDark || isModern || funkyColors.isMinimalGradient) funkyColors.soft else Color(0xFFFFFBEB)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                FunkySmileyIcon(
-                                    color = funkyColors.mango,
-                                    modifier = Modifier.size(26.dp),
-                                    strokeWidth = 2.0f
-                                )
-                            }
+                            FunkySmileyIcon(
+                                color = funkyColors.mango,
+                                modifier = Modifier.size(25.dp),
+                                strokeWidth = 2.0f
+                            )
                         }
 
                         Box(

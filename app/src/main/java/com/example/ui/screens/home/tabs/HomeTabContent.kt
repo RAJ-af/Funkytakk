@@ -1,41 +1,59 @@
 package com.example.ui.screens.home.tabs
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.UserProfile
+import com.example.repository.DailyMissionsState
+import com.example.repository.LanguagePassState
 import com.example.repository.MissionsAndPassParser
 import com.example.repository.MissionsAndPassRepository
+import com.example.stories.StoriesKitMapper
 import com.example.ui.components.FriendlyErrorRetryCard
 import com.example.ui.components.HomeFeedSkeleton
 import com.example.ui.screens.gamification.DailyMissionsCard
-import com.example.ui.screens.gamification.LanguagePassEntryCard
 import com.example.ui.screens.home.components.*
 import com.example.ui.screens.home.models.CustomRoom
 import com.example.ui.screens.home.models.FollowedFriend
+import com.example.ui.stories.StoriesRow
 import com.example.ui.theme.LocalFunkyColors
 import com.example.util.UiState
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeTabContent(
     currentUserProfile: UserProfile,
@@ -100,6 +118,34 @@ fun HomeTabContent(
         }
     }
 
+    var showMissionsSheet by remember { mutableStateOf(false) }
+
+    val friendOverrides = remember(activeFriendsList) {
+        activeFriendsList
+            .filter { it.id.isNotBlank() }
+            .associate { it.id to (it.name to it.avatarUrl) }
+    }
+    val storyTiles = remember(
+        currentUserProfile.uid,
+        currentUserProfile.displayName,
+        currentUserProfile.username,
+        currentUserProfile.avatar,
+        storyAuthors,
+        userNotes,
+        friendOverrides
+    ) {
+        StoriesKitMapper.buildStoryTiles(
+            currentUid = currentUserProfile.uid,
+            selfName = currentUserProfile.displayName?.takeIf { it.isNotBlank() }
+                ?: currentUserProfile.username?.takeIf { it.isNotBlank() }
+                ?: "You",
+            selfAvatar = currentUserProfile.avatar,
+            authors = storyAuthors,
+            notes = userNotes,
+            friendOverrides = friendOverrides
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 96.dp)
@@ -117,7 +163,7 @@ fun HomeTabContent(
             )
         }
 
-        // 2. MOTIVATIONAL GREETING CARD
+        // 2. GREETING + LEADERBOARD/SPIN CHIPS
         item {
             HomeGreetingCard(
                 currentUserProfile = currentUserProfile,
@@ -126,7 +172,6 @@ fun HomeTabContent(
             )
         }
 
-        // 2.2 QUICK ACCESS: LIVE LEADERBOARD & SPECIAL OFFERS SPIN (Classic separate strip)
         if (!uiExperiments.useModernHome) {
             item {
                 HomeQuickAccessStrip(
@@ -136,65 +181,59 @@ fun HomeTabContent(
             }
         }
 
-        // 2.3 DAILY MISSIONS & LANGUAGE PASS
-        item {
-            DailyMissionsCard(
-                missionsState = missionsState,
-                isLoading = missionsLoading,
-                errorMessage = missionsError,
-                claimingCodes = claimingMissionCodes,
-                onClaimMission = { mission ->
-                    scope.launch {
-                        val outcome = MissionsAndPassRepository.claimMission(context, mission.code)
-                        if (outcome.ok) {
-                            val msg = if (outcome.passXp > 0) {
-                                "+${outcome.xp} XP · +${outcome.passXp} Pass XP"
-                            } else {
-                                "+${outcome.xp} XP"
-                            }
-                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                        } else if (!outcome.errorCode.equals("not_completed", ignoreCase = true)) {
-                            android.widget.Toast.makeText(
-                                context,
-                                MissionsAndPassParser.genericClaimErrorMessage(),
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                },
-                onRetry = {
-                    scope.launch {
-                        MissionsAndPassRepository.refreshDailyMissions(context)
-                    }
-                }
-            )
-        }
-
-        if (passState?.active == true) {
+        // 3. STORIES ROW (104 dp, no header, plain circular photos + ring outside)
+        if (storyTiles.isNotEmpty()) {
             item {
-                LanguagePassEntryCard(
-                    passState = passState,
-                    onClick = onOpenLanguagePass
+                StoriesRow(
+                    tiles = storyTiles,
+                    onOpen = { tile ->
+                        if (tile.hasStory) {
+                            onOpenStoryViewer(tile.uid)
+                        } else if (!tile.isMe) {
+                            val matchedFriend = activeFriendsList.firstOrNull { it.id == tile.uid }
+                                ?: FollowedFriend(
+                                    id = tile.uid,
+                                    name = tile.name,
+                                    avatarUrl = tile.avatarUrl.orEmpty(),
+                                    flagCode = "",
+                                    isSpeaking = false,
+                                    statusText = "",
+                                    isOnline = false
+                                )
+                            onFriendClick(matchedFriend)
+                        }
+                    },
+                    onAddStory = onOpenCreateStory,
+                    onEditNote = onOpenNoteEditor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .testTag("home_stories_row")
                 )
             }
         }
 
-        // 2.4 UNIFIED FRIENDS, STORIES & NOTES STRIP
+        // 4. MERGED 64 dp TODAY'S MISSIONS + SEASON STRIP
         item {
-            StoriesAndNotesRow(
-                currentUserProfile = currentUserProfile,
+            CompactMissionsAndSeasonStrip(
+                missionsState = missionsState,
+                missionsLoading = missionsLoading,
+                missionsError = missionsError,
+                passState = passState,
+                onOpenMissions = { showMissionsSheet = true },
+                onOpenSeason = onOpenLanguagePass
+            )
+        }
+
+        // 5. FRIENDS ROW (56 dp avatars, frames & flags kept, no story rings)
+        item {
+            ActiveFriendsRow(
                 activeFriendsList = activeFriendsList,
-                authors = storyAuthors,
-                notes = userNotes,
-                hubAvailability = hubAvailability,
-                onOpenStoryViewer = onOpenStoryViewer,
-                onOpenCreateStory = onOpenCreateStory,
-                onOpenNoteEditor = onOpenNoteEditor,
                 onFriendClick = onFriendClick
             )
         }
 
-        // 3. SEARCH & FILTER ROW
+        // 6. SEARCH & FILTER ROW
         item {
             HomeSearchBar(
                 searchQuery = searchQuery,
@@ -394,6 +433,231 @@ fun HomeTabContent(
                         index = index,
                         onJoin = { onJoinRoom(room) }
                     )
+                }
+            }
+        }
+    }
+
+    if (showMissionsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showMissionsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = funkyColors.surface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 18.dp)
+            ) {
+                DailyMissionsCard(
+                    missionsState = missionsState,
+                    isLoading = missionsLoading,
+                    errorMessage = missionsError,
+                    claimingCodes = claimingMissionCodes,
+                    forceExpanded = true,
+                    onClaimMission = { mission ->
+                        scope.launch {
+                            val outcome = MissionsAndPassRepository.claimMission(context, mission.code)
+                            if (outcome.ok) {
+                                val msg = if (outcome.passXp > 0) {
+                                    "+${outcome.xp} XP · +${outcome.passXp} Pass XP"
+                                } else {
+                                    "+${outcome.xp} XP"
+                                }
+                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                            } else if (!outcome.errorCode.equals("not_completed", ignoreCase = true)) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    MissionsAndPassParser.genericClaimErrorMessage(),
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
+                    onRetry = {
+                        scope.launch {
+                            MissionsAndPassRepository.refreshDailyMissions(context)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactMissionsAndSeasonStrip(
+    missionsState: DailyMissionsState?,
+    missionsLoading: Boolean,
+    missionsError: String?,
+    passState: LanguagePassState?,
+    onOpenMissions: () -> Unit,
+    onOpenSeason: () -> Unit
+) {
+    val showMissions = missionsState != null || missionsLoading || !missionsError.isNullOrBlank()
+    val showSeason = passState?.active == true
+    if (!showMissions && !showSeason) return
+
+    val funkyColors = LocalFunkyColors.current
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (funkyColors.isMinimalGradient) funkyColors.glassSurfaceColor() else funkyColors.surface,
+        border = BorderStroke(1.dp, funkyColors.line),
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 4.dp)
+            .height(64.dp)
+            .testTag("compact_missions_season_strip")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showMissions) {
+                val total = (missionsState?.missions?.size ?: 0).coerceAtLeast(1)
+                val done = missionsState?.completedCount ?: 0
+                val claimable = missionsState?.claimableCount ?: 0
+                val progress = if (missionsState != null) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                val chipText = when {
+                    claimable > 0 -> stringResource(R.string.home_ready_chip_format, claimable)
+                    missionsState != null -> "$done/$total"
+                    !missionsError.isNullOrBlank() -> stringResource(R.string.retry)
+                    else -> "…"
+                }
+                val isReadyChip = claimable > 0
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(onClick = onOpenMissions)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .testTag("compact_missions_strip_btn"),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.daily_missions_title),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = funkyColors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(100.dp),
+                            color = if (isReadyChip) funkyColors.ok else funkyColors.soft
+                        ) {
+                            Text(
+                                text = chipText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isReadyChip) Color.White else funkyColors.ink,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(funkyColors.line.copy(alpha = 0.45f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progress)
+                                .clip(CircleShape)
+                                .background(funkyColors.accentBrush())
+                        )
+                    }
+                }
+            }
+
+            if (showMissions && showSeason) {
+                VerticalDivider(
+                    thickness = 1.dp,
+                    color = funkyColors.line.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxHeight(0.60f)
+                )
+            }
+
+            if (showSeason && passState != null) {
+                val season = passState.season
+                val seasonTitle = season?.title?.takeIf { it.isNotBlank() }
+                    ?: season?.language?.takeIf { it.isNotBlank() }?.let { "$it Season" }
+                    ?: stringResource(R.string.language_pass_title)
+                val readyCount = passState.claimableCount
+                val chipText = if (readyCount > 0) {
+                    stringResource(R.string.home_ready_chip_format, readyCount)
+                } else {
+                    "T${passState.tier}/${passState.maxTier}"
+                }
+                val isReadyChip = readyCount > 0
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(onClick = onOpenSeason)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .testTag("compact_season_strip_btn"),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = seasonTitle,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = funkyColors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(100.dp),
+                            color = if (isReadyChip) funkyColors.ok else funkyColors.soft
+                        ) {
+                            Text(
+                                text = chipText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isReadyChip) Color.White else funkyColors.ink,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(funkyColors.line.copy(alpha = 0.45f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(passState.tierProgressFraction)
+                                .clip(CircleShape)
+                                .background(funkyColors.accentBrush())
+                        )
+                    }
                 }
             }
         }

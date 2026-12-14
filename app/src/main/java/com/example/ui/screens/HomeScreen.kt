@@ -838,7 +838,8 @@ fun HomeScreen(
                             onOpenHelpSupport = onOpenHelpSupport,
                             onOpenFeedbackHub = onOpenFeedbackHub,
                             onDeleteAccountClick = onDeleteAccountClick,
-                            onOverlayVisibilityChange = { hideBottomBarForProfileOverlay = it }
+                            onOverlayVisibilityChange = { hideBottomBarForProfileOverlay = it },
+                            onOpenStoryViewer = { uid -> activeStoryAuthorUid = uid }
                         )
                     }
                     "games" -> {
@@ -869,36 +870,11 @@ fun HomeScreen(
         }
 
         activeStoryAuthorUid?.let { initialUid ->
-            com.example.ui.screens.stories.StoryViewerOverlay(
+            com.example.ui.screens.stories.StoryViewerDialogHost(
                 authors = storyAuthors,
                 initialAuthorUid = initialUid,
                 currentUserId = currentUserId,
-                onDismiss = { activeStoryAuthorUid = null },
-                onReplyToStory = { quote ->
-                    activeStoryAuthorUid = null
-                    val targetAuthor = storyAuthors.find { it.uid == quote.authorUid }
-                    val partnerProfile = supabaseProfiles.find { it.uid == quote.authorUid }
-                    val targetName = partnerProfile?.displayName ?: partnerProfile?.username ?: targetAuthor?.name ?: quote.authorName
-                    val targetAvatar = partnerProfile?.avatar ?: targetAuthor?.avatar.orEmpty()
-                    val targetFlag = partnerProfile?.countryCode.orEmpty().ifBlank { "in" }
-                    requireUnlockedVault {
-                        pendingStoryReplyQuote = quote
-                        val newChat = DirectChat(
-                            id = quote.authorUid,
-                            name = targetName,
-                            avatar = targetAvatar,
-                            lastMsg = "🔒 Secure chat started",
-                            time = "Just now",
-                            unreadCount = 0,
-                            onlineStatus = "online",
-                            isNativeLanguage = targetFlag
-                        )
-                        if (dynamicInitiatedChats.none { it.id == newChat.id }) {
-                            dynamicInitiatedChats.add(0, newChat)
-                        }
-                        activeChatWindowContact = newChat
-                    }
-                }
+                onDismiss = { activeStoryAuthorUid = null }
             )
         }
 

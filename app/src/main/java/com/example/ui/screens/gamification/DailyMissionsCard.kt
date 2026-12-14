@@ -77,7 +77,8 @@ fun DailyMissionsCard(
     claimingCodes: Set<String>,
     onClaimMission: (DailyMissionItem) -> Unit,
     onRetry: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    forceExpanded: Boolean = false
 ) {
     val funkyColors = LocalFunkyColors.current
     val isModern = LocalUiExperiments.current.useModernHome
@@ -88,7 +89,7 @@ fun DailyMissionsCard(
 
     val hasClaimable = (missionsState?.claimableCount ?: 0) > 0
     var userToggledExpanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    val isExpanded = if (!isModern) true else (userToggledExpanded ?: hasClaimable)
+    val isExpanded = if (forceExpanded || !isModern) true else (userToggledExpanded ?: hasClaimable)
 
     val cardBorderBrush = when {
         hasClaimable -> Brush.linearGradient(

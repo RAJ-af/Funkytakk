@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -103,7 +104,8 @@ fun ProfileTabContent(
     onOpenHelpSupport: () -> Unit = {},
     onOpenFeedbackHub: (initialKind: String?) -> Unit = {},
     onDeleteAccountClick: () -> Unit = {},
-    onOverlayVisibilityChange: (Boolean) -> Unit = {}
+    onOverlayVisibilityChange: (Boolean) -> Unit = {},
+    onOpenStoryViewer: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val funkyColors = LocalFunkyColors.current
@@ -135,6 +137,8 @@ fun ProfileTabContent(
     var activeFollowerUserId by remember { mutableStateOf<String?>(null) }
     var activeFollowersMode by remember { mutableStateOf(true) } // true = followers, false = following
     var activeClickedProfile by remember { mutableStateOf<com.example.DiscoverableProfile?>(null) }
+    var localStoryAuthorUid by remember { mutableStateOf<String?>(null) }
+    val storyAuthors by com.example.stories.StoriesNotesRepository.authors.collectAsState()
 
     val anyOverlayOpen = showEditProfileDialog ||
         showSettingsScreen ||
@@ -154,7 +158,8 @@ fun ProfileTabContent(
         showChatKitGalleryDebug ||
         activeFullPost != null ||
         activeFollowerUserId != null ||
-        activeClickedProfile != null
+        activeClickedProfile != null ||
+        localStoryAuthorUid != null
 
     LaunchedEffect(anyOverlayOpen) {
         onOverlayVisibilityChange(anyOverlayOpen)
@@ -594,8 +599,16 @@ fun ProfileTabContent(
                 val contentMargin = 16.dp
                 val avatarPhotoSize = com.example.ui.components.FramedAvatar.PROFILE_AVATAR_SIZE
                 val avatarOuterSize = com.example.ui.components.FramedAvatar.outerSize(avatarPhotoSize, ownFrameConfig)
+                val ownStoryAuthor = remember(storyAuthors, myUid, userId) {
+                    storyAuthors.firstOrNull {
+                        (it.uid == myUid || it.uid == userId) && it.items.isNotEmpty()
+                    }
+                }
+                val hasActiveStory = ownStoryAuthor != null
+                val storyRingPadding = if (hasActiveStory) 5.dp else 0.dp
+                val ringBoxSize = avatarOuterSize + storyRingPadding * 2
                 val coverHeight = if (isModernProfile) 152.dp else 185.dp
-                val headerBoxHeight = coverHeight + avatarOuterSize * 0.60f
+                val headerBoxHeight = coverHeight + ringBoxSize * 0.60f
 
                 Box(
                     modifier = Modifier
@@ -631,25 +644,76 @@ fun ProfileTabContent(
                         )
                     }
 
-                    // Circular Avatar with Frame & Bottom-End Photo-Anchored Country Flag
+                    // Circular Avatar with Frame & Bottom-End Photo-Anchored Country Flag + optional outside story ring
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(start = contentMargin)
-                            .size(avatarOuterSize),
+                            .size(ringBoxSize)
+                            .then(
+                                if (hasActiveStory) {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val uid = ownStoryAuthor!!.uid
+                                            if (onOpenStoryViewer != null) {
+                                                onOpenStoryViewer(uid)
+                                            } else {
+                                                localStoryAuthorUid = uid
+                                            }
+                                        }
+                                        .testTag("profile_avatar_story_trigger")
+                                } else Modifier
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        com.example.ui.components.PresenceAvatar(
-                            avatarUrl = resolveAvatarModel(profileAvatar)?.toString(),
-                            size = avatarPhotoSize,
-                            isSpeaking = false,
-                            isOnline = true,
-                            countryCode = profileCountryCode,
-                            userId = myUid,
-                            frameConfig = ownFrameConfig,
-                            showFlagBadge = true,
-                            enableFrameAnimation = true,
-                            reserveOuterSpace = true
+                        if (hasActiveStory) {
+                            val allSeen = ownStoryAuthor?.allSeen == true
+                            Canvas(modifier = Modifier.matchParentSize()) {
+                                val strokePx = 3.dp.toPx()
+                                val ringBrush: Brush = if (allSeen) {
+                                    SolidColor(com.example.ui.stories.StoryStyle.seenRing)
+                                } else {
+                                    Brush.sweepGradient(
+                                        listOf(
+                                            com.example.ui.stories.StoryStyle.lime,
+                                            com.example.ui.stories.StoryStyle.orange,
+                                            com.example.ui.stories.StoryStyle.lime
+                                        )
+                                    )
+                                }
+                                drawCircle(
+                                    brush = ringBrush,
+                                    radius = size.minDimension / 2f - strokePx / 2f,
+                                    style = Stroke(width = strokePx)
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier.padding(storyRingPadding),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            com.example.ui.components.PresenceAvatar(
+                                avatarUrl = resolveAvatarModel(profileAvatar)?.toString(),
+                                size = avatarPhotoSize,
+                                isSpeaking = false,
+                                isOnline = true,
+                                countryCode = profileCountryCode,
+                                userId = myUid,
+                                frameConfig = ownFrameConfig,
+                                showFlagBadge = true,
+                                enableFrameAnimation = true,
+                                reserveOuterSpace = true
+                            )
+                        }
+                    }
+
+                    localStoryAuthorUid?.let { uid ->
+                        com.example.ui.screens.stories.StoryViewerDialogHost(
+                            authors = storyAuthors,
+                            initialAuthorUid = uid,
+                            currentUserId = myUid,
+                            onDismiss = { localStoryAuthorUid = null }
                         )
                     }
 

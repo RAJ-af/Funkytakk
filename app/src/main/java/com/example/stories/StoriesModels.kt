@@ -18,7 +18,8 @@ data class StoryItem(
     val seen: Boolean = false,
     val reactions: Map<String, Int> = emptyMap(),
     val mine: String? = null,
-    val views: Int? = null
+    val views: Int? = null,
+    val reactionCount: Int = 0
 )
 
 data class StoryAuthor(
@@ -70,7 +71,46 @@ val STORY_GRADIENT_PRESETS: List<Pair<Color, Color>> = listOf(
     Color(0xFFE11D48) to Color(0xFFFB923C)  // 9: Rose Tangelo
 )
 
+data class ParsedStoryUploadUrl(
+    val id: String,
+    val putUrl: String,
+    val headers: Map<String, String>,
+    val publicUrl: String?
+)
+
 object StoriesParsers {
+    fun parseFeedAuthors(data: JSONObject?): List<StoryAuthor> {
+        if (data == null) return emptyList()
+        val arr = data.optJSONArray("authors") ?: data.optJSONArray("stories")
+        return parseAuthorsArray(arr)
+    }
+
+    fun parseUploadUrlResponse(data: JSONObject?): ParsedStoryUploadUrl? {
+        if (data == null) return null
+        val id = data.optString("id").ifBlank { data.optString("key") }
+        val putUrl = data.optString("putUrl").ifBlank { data.optString("url") }
+        if (id.isBlank() || putUrl.isBlank()) return null
+        val headersMap = linkedMapOf<String, String>()
+        val headersObj = data.optJSONObject("headers")
+        if (headersObj != null) {
+            val keys = headersObj.keys()
+            while (keys.hasNext()) {
+                val hName = keys.next()
+                val hVal = headersObj.optString(hName)
+                if (hName.isNotBlank() && hVal.isNotBlank() && !hName.equals("Authorization", ignoreCase = true)) {
+                    headersMap[hName] = hVal
+                }
+            }
+        }
+        val publicUrl = data.optString("publicUrl").takeIf { it.isNotBlank() && it != "null" }
+        return ParsedStoryUploadUrl(
+            id = id,
+            putUrl = putUrl,
+            headers = headersMap,
+            publicUrl = publicUrl
+        )
+    }
+
     fun parseAuthorsArray(arr: JSONArray?): List<StoryAuthor> {
         if (arr == null) return emptyList()
         val list = mutableListOf<StoryAuthor>()
@@ -134,6 +174,7 @@ object StoriesParsers {
                 if (cnt > 0) reactions[k] = cnt
             }
         }
+        val reactionsCount = if (reactions.isNotEmpty()) reactions.values.sum() else obj.optInt("reactions", 0)
         return StoryItem(
             id = id,
             type = type,
@@ -147,7 +188,8 @@ object StoriesParsers {
             seen = seen,
             reactions = reactions,
             mine = mine,
-            views = views
+            views = views,
+            reactionCount = reactionsCount
         )
     }
 
@@ -239,3 +281,130 @@ object StoriesParsers {
         put("exp", note.expMs)
     }
 }
+
+object StoriesKitMapper {
+    private data class TileWithOrder(
+        val tile: com.example.ui.stories.StoryTile,
+        val latestMs: Long
+    )
+
+    fun buildStoryTiles(
+        currentUid: String,
+        selfName: String,
+        selfAvatar: String?,
+        authors: List<StoryAuthor>,
+        notes: List<UserNote>,
+        friendOverrides: Map<String, Pair<String, String?>> = emptyMap()
+    ): List<com.example.ui.stories.StoryTile> {
+        val authorsByUid = authors.filter { it.items.isNotEmpty() }.associateBy { it.uid }
+        val notesByUid = notes.associateBy { it.uid }
+
+        fun noteFields(note: UserNote?): Pair<String?, String?> {
+            if (note == null) return null to null
+            val t = note.text.trim()
+            val e = note.emoji.trim()
+            return if (t.isNotEmpty()) {
+                t to e.takeIf { it.isNotEmpty() }
+            } else if (e.isNotEmpty()) {
+                e to null
+            } else {
+                null to null
+            }
+        }
+
+        val tiles = mutableListOf<com.example.ui.stories.StoryTile>()
+
+        if (currentUid.isNotBlank() && currentUid != "guest") {
+            val myAuthor = authorsByUid[currentUid]
+            val myNote = notesByUid[currentUid]
+            val (nText, nEmoji) = noteFields(myNote)
+            tiles.add(
+                com.example.ui.stories.StoryTile(
+                    uid = currentUid,
+                    name = selfName.ifBlank { myAuthor?.name ?: "You" },
+                    avatarUrl = selfAvatar?.takeIf { it.isNotBlank() } ?: myAuthor?.avatar ?: myNote?.avatar,
+                    hasStory = myAuthor != null && myAuthor.items.isNotEmpty(),
+                    seen = myAuthor?.allSeen ?: false,
+                    noteText = nText,
+                    noteEmoji = nEmoji,
+                    isMe = true
+                )
+            )
+        }
+
+        val otherUids = (authorsByUid.keys + notesByUid.keys).filter { it.isNotBlank() && it != currentUid }
+        val others = otherUids.mapNotNull { uid ->
+            val sa = authorsByUid[uid]
+            val nt = notesByUid[uid]
+            val hasStory = sa != null && sa.items.isNotEmpty()
+            val (nText, nEmoji) = noteFields(nt)
+            if (!hasStory && nText == null) return@mapNotNull null
+            val friendMeta = friendOverrides[uid]
+            val name = friendMeta?.first?.takeIf { it.isNotBlank() }
+                ?: sa?.name?.takeIf { it.isNotBlank() }
+                ?: nt?.name?.takeIf { it.isNotBlank() }
+                ?: "Friend"
+            val avatar = friendMeta?.second?.takeIf { it.isNotBlank() }
+                ?: sa?.avatar
+                ?: nt?.avatar
+            TileWithOrder(
+                tile = com.example.ui.stories.StoryTile(
+                    uid = uid,
+                    name = name,
+                    avatarUrl = avatar,
+                    hasStory = hasStory,
+                    seen = sa?.allSeen ?: true,
+                    noteText = nText,
+                    noteEmoji = nEmoji,
+                    isMe = false
+                ),
+                latestMs = maxOf(sa?.latestMs ?: 0L, nt?.tsMs ?: 0L)
+            )
+        }.sortedWith(
+            compareByDescending<TileWithOrder> { it.tile.hasStory && !it.tile.seen }
+                .thenByDescending { it.tile.hasStory }
+                .thenByDescending { it.latestMs }
+        ).map { it.tile }
+
+        tiles.addAll(others)
+        return tiles
+    }
+
+    fun toViewerAuthors(
+        authors: List<StoryAuthor>,
+        currentUid: String
+    ): List<com.example.ui.stories.StoryAuthor> {
+        return authors
+            .filter { it.items.isNotEmpty() }
+            .sortedWith(
+                compareBy<StoryAuthor> { it.uid != currentUid }
+                    .thenBy { it.allSeen }
+                    .thenByDescending { it.latestMs }
+            )
+            .map { author ->
+                com.example.ui.stories.StoryAuthor(
+                    uid = author.uid,
+                    name = author.name,
+                    avatarUrl = author.avatar,
+                    allSeen = author.allSeen,
+                    items = author.items.map { item ->
+                        com.example.ui.stories.StoryItem(
+                            id = item.id,
+                            type = item.type,
+                            url = item.url,
+                            text = item.text,
+                            bg = item.bg,
+                            caption = item.caption,
+                            ts = item.tsMs,
+                            exp = item.expMs,
+                            seen = item.seen,
+                            reactions = if (item.reactionCount > 0) item.reactionCount else item.reactions.values.sum(),
+                            mine = item.mine,
+                            views = item.views
+                        )
+                    }
+                )
+            }
+    }
+}
+
