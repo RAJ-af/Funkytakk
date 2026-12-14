@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.hub.HubCallLogEntry
+import com.example.hub.HubParsers
 import com.example.hub.HubProtocolLogic
 import com.example.hub.HubResult
 import com.example.hub.HubState
@@ -134,5 +135,55 @@ class HubReliabilityUnitTest {
         assertTrue(StoriesOutboxLogic.isTransientFailureCode("timeout"))
         assertTrue(StoriesOutboxLogic.isTransientFailureCode("legacy"))
         assertFalse(StoriesOutboxLogic.isTransientFailureCode("bad_request"))
+    }
+
+    @Test
+    fun parseRoomAndVroom_parsesBotPlayerAndHubV4BotsFeature() {
+        val helloV4 = JSONObject().apply {
+            put("ok", true)
+            put("version", 4)
+            put("features", JSONArray(listOf("games", "vroom", "bots", "stories", "notes", "xo", "ludo", "snakes", "carrom")))
+        }
+        val stateV4 = HubProtocolLogic.evaluateHelloResult(HubResult.Ok(helloV4))
+        assertTrue(stateV4 is HubState.Ready)
+        assertTrue(HubProtocolLogic.hasFeature(stateV4, "bots"))
+        assertTrue(HubProtocolLogic.hasRoomGameFeature(stateV4, "carrom"))
+
+        val roomJson = JSONObject().apply {
+            put("code", "ROOM42")
+            put("game", "carrom")
+            put("max", 2)
+            put("hostUid", "u1")
+            put("status", "lobby")
+            put("voiceRoomId", "vr-1")
+            put(
+                "players",
+                JSONArray().apply {
+                    put(JSONObject().put("uid", "u1").put("name", "Aarav").put("seat", 0).put("isHost", true))
+                    put(JSONObject().put("uid", "bot:0").put("name", "").put("avatar", "https://ignored").put("seat", 1).put("bot", true))
+                }
+            )
+        }
+        val parsedRoom = HubParsers.parseRoomState(roomJson)!!
+        assertEquals("waiting", parsedRoom.status)
+        assertEquals(2, parsedRoom.players.size)
+        val human = parsedRoom.players[0]
+        val bot = parsedRoom.players[1]
+        assertFalse(human.isBot)
+        assertTrue(human.isHost)
+        assertTrue(bot.isBot)
+        assertFalse(bot.isHost)
+        assertEquals("Practice Bot", bot.name)
+        assertEquals(null, bot.avatar)
+
+        val vroomJson = JSONObject(roomJson.toString()).apply {
+            put("status", "ended")
+        }
+        val parsedVroom = HubParsers.parseVroomGameState(vroomJson)!!
+        assertEquals("over", parsedVroom.status)
+        assertEquals(2, parsedVroom.players.size)
+        assertTrue(parsedVroom.players[1].isBot)
+        assertEquals("Practice Bot", parsedVroom.players[1].name)
+        assertEquals(null, parsedVroom.players[1].avatar)
     }
 }

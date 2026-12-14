@@ -93,6 +93,8 @@ object GameHubRepository {
 
     fun hasFeature(feature: String): Boolean = HubClient.hasFeature(feature)
 
+    fun canUseBots(): Boolean = HubClient.hasFeature("bots")
+
     fun canPlayRoomBoardGame(gameId: String): Boolean = HubClient.hasRoomGameFeature(gameId)
 
     fun canPlayLobbyGame(gameId: String): Boolean = HubClient.hasLobbyGameFeature(gameId)
@@ -174,7 +176,7 @@ object GameHubRepository {
             val obj = args.firstOrNull() as? JSONObject ?: return@on
             HubParsers.parseRoomState(obj)?.let { room ->
                 _roomState.value = room
-                if (room.status == "waiting") {
+                if (room.status == "waiting" || room.status == "playing") {
                     _gameOver.value = null
                 }
                 val currentVroom = _vroomState.value
@@ -190,7 +192,8 @@ object GameHubRepository {
                                 avatar = p.avatar,
                                 level = p.level,
                                 seat = p.seat,
-                                isHost = p.isHost
+                                isHost = p.isHost,
+                                isBot = p.isBot
                             )
                         }
                     )
@@ -219,6 +222,11 @@ object GameHubRepository {
             }
             _vroomState.value = parsed
             val activeRoom = _roomState.value
+            if ((parsed.status == "waiting" || parsed.status == "playing") &&
+                (activeRoom == null || activeRoom.code == parsed.code)
+            ) {
+                _gameOver.value = null
+            }
             if (activeRoom != null && activeRoom.code == parsed.code) {
                 _roomState.value = activeRoom.copy(
                     status = parsed.status,
@@ -231,7 +239,8 @@ object GameHubRepository {
                             avatar = p.avatar,
                             level = p.level,
                             seat = p.seat,
-                            isHost = p.isHost
+                            isHost = p.isHost,
+                            isBot = p.isBot
                         )
                     }
                 )
@@ -425,7 +434,8 @@ object GameHubRepository {
                                         avatar = p.avatar,
                                         level = p.level,
                                         seat = p.seat,
-                                        isHost = p.isHost
+                                        isHost = p.isHost,
+                                        isBot = p.isBot
                                     )
                                 },
                                 spectators = room.spectators
@@ -573,9 +583,19 @@ object GameHubRepository {
         return ack
     }
 
-    suspend fun startGame(): HubAck = emitAck("room:start", JSONObject())
+    suspend fun startGame(): HubAck {
+        val ack = emitAck("room:start", JSONObject())
+        if (ack.ok) {
+            _gameOver.value = null
+        }
+        return ack
+    }
 
     suspend fun emitGameStart(): HubAck = startGame()
+
+    suspend fun addBot(): HubAck = emitAck("room:add_bot", JSONObject())
+
+    suspend fun removeBot(): HubAck = emitAck("room:remove_bot", JSONObject())
 
     suspend fun emitLeaveGame(): HubAck = leaveRoom()
 

@@ -26,7 +26,8 @@ data class HubPlayer(
     val avatar: String?,
     val level: Int = 1,
     val seat: Int = 0,
-    val isHost: Boolean = false
+    val isHost: Boolean = false,
+    val isBot: Boolean = false
 )
 
 data class HubRoomState(
@@ -46,7 +47,8 @@ data class VroomGamePlayer(
     val avatar: String?,
     val level: Int = 1,
     val seat: Int = 0,
-    val isHost: Boolean = false
+    val isHost: Boolean = false,
+    val isBot: Boolean = false
 )
 
 data class VroomGameState(
@@ -222,15 +224,18 @@ object HubParsers {
             val uid = p.optString("uid").ifBlank { p.optString("id") }
             if (uid.isBlank()) continue
             val seat = if (p.has("seat")) p.optInt("seat", i) else i
-            val isHost = p.optBoolean("isHost", uid == hostUid || i == 0)
+            val isBot = p.optBoolean("bot", false)
+            val isHost = !isBot && p.optBoolean("isHost", uid == hostUid || i == 0)
+            val defaultName = if (isBot) "Practice Bot" else "Player"
             players.add(
                 HubPlayer(
                     uid = uid,
-                    name = p.optString("name").ifBlank { "Player" },
-                    avatar = p.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
+                    name = p.optString("name").ifBlank { defaultName },
+                    avatar = if (isBot) null else p.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
                     level = p.optInt("level", 1).coerceAtLeast(1),
                     seat = seat,
-                    isHost = isHost
+                    isHost = isHost,
+                    isBot = isBot
                 )
             )
         }
@@ -281,15 +286,18 @@ object HubParsers {
             val uid = p.optString("uid").ifBlank { p.optString("id") }
             if (uid.isBlank()) continue
             val seat = if (p.has("seat")) p.optInt("seat", i) else i
-            val isHost = p.optBoolean("isHost", uid == hostUid || i == 0)
+            val isBot = p.optBoolean("bot", false)
+            val isHost = !isBot && p.optBoolean("isHost", uid == hostUid || i == 0)
+            val defaultName = if (isBot) "Practice Bot" else "Player"
             players.add(
                 VroomGamePlayer(
                     uid = uid,
-                    name = p.optString("name").ifBlank { "Player" },
-                    avatar = p.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
+                    name = p.optString("name").ifBlank { defaultName },
+                    avatar = if (isBot) null else p.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
                     level = p.optInt("level", 1).coerceAtLeast(1),
                     seat = seat,
-                    isHost = isHost
+                    isHost = isHost,
+                    isBot = isBot
                 )
             )
         }

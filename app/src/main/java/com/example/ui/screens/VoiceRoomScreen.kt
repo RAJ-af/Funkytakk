@@ -55,6 +55,7 @@ import com.example.hub.HubAvailability
 import com.example.hub.HubEmoteEvent
 import com.example.hub.HubErrorMapper
 import com.example.hub.HubParsers
+import com.example.hub.HubProtocolLogic
 import com.example.hub.HubState
 import com.example.hub.VroomGamePlayer
 import com.example.hub.VroomGameState
@@ -803,6 +804,7 @@ fun VoiceRoomScreen(
     val hubBoardGamesAvailable = hubBoardGamesEnabled &&
         hubState is HubState.Ready &&
         GameHubRepository.hasFeature("vroom")
+    val hubHasBots = hubBoardGamesAvailable && HubProtocolLogic.hasFeature(hubState, "bots")
 
     LaunchedEffect(inRoomGamePill) {
         if (inRoomGamePill is InRoomInlinePillState.OnlyHost) {
@@ -887,7 +889,8 @@ fun VoiceRoomScreen(
                         avatar = p.avatar,
                         level = p.level,
                         seat = p.seat,
-                        isHost = p.isHost
+                        isHost = p.isHost,
+                        isBot = p.isBot
                     )
                 },
                 spectators = r.spectators
@@ -896,7 +899,8 @@ fun VoiceRoomScreen(
     }
     val hasInRoomBoardGame = hubBoardGamesEnabled &&
         activeBoardVroom != null &&
-        !activeBoardVroom.status.equals("over", ignoreCase = true)
+        !activeBoardVroom.status.equals("closed", ignoreCase = true) &&
+        !activeBoardVroom.status.equals("none", ignoreCase = true)
 
     val isSeatedInBoard = remember(linkedHubRoom, activeBoardVroom, currentUserId) {
         val uids = linkedHubRoom?.players?.map { it.uid }
@@ -3494,6 +3498,9 @@ fun VoiceRoomScreen(
                     }
                 )
                 Spacer(modifier = Modifier.height(6.dp))
+                val stageStatus = linkedHubRoom?.status ?: activeBoardVroom?.status ?: "waiting"
+                val isBoardStageLobby = stageStatus.equals("waiting", ignoreCase = true) ||
+                    stageStatus.equals("lobby", ignoreCase = true)
                 InRoomGameStage(
                     vroom = activeBoardVroom,
                     room = linkedHubRoom,
@@ -3503,6 +3510,7 @@ fun VoiceRoomScreen(
                     hubAvailability = hubAvailability,
                     currentUserId = currentUserId,
                     soundEnabled = inRoomBoardSoundEnabled,
+                    hubHasBots = hubHasBots,
                     onToggleSound = {
                         val next = !inRoomBoardSoundEnabled
                         inRoomBoardSoundEnabled = next
@@ -3518,6 +3526,30 @@ fun VoiceRoomScreen(
                             scope.launch {
                                 val ack = GameHubRepository.joinRoomInVoice(code, activeRoomId)
                                 if (!ack.ok) {
+                                    HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
+                                        com.example.util.ToastDeduper.showOnce(context, msg)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onAddBot = {
+                        if (isHostInBoard && hubBoardGamesAvailable) {
+                            scope.launch {
+                                val ack = GameHubRepository.addBot()
+                                if (!ack.ok && ack.error !in setOf("room_full", "not_lobby", "not_host")) {
+                                    HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
+                                        com.example.util.ToastDeduper.showOnce(context, msg)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onRemoveBot = {
+                        if (isHostInBoard && hubBoardGamesAvailable) {
+                            scope.launch {
+                                val ack = GameHubRepository.removeBot()
+                                if (!ack.ok && ack.error !in setOf("not_lobby", "not_host", "no_bot")) {
                                     HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
                                         com.example.util.ToastDeduper.showOnce(context, msg)
                                     }
@@ -3568,16 +3600,9 @@ fun VoiceRoomScreen(
                         }
                     },
                     onPlayAgain = {
-                        val currentGid = activeBoardVroom?.game
-                        val currentMax = activeBoardVroom?.max ?: 2
-                        if (!currentGid.isNullOrBlank() && isHostInBoard && hubBoardGamesAvailable) {
+                        if (isHostInBoard && hubBoardGamesAvailable) {
                             scope.launch {
-                                GameHubRepository.closeRoom()
-                                val ack = GameHubRepository.createRoom(
-                                    game = currentGid,
-                                    max = currentMax,
-                                    linkVoiceRoomId = activeRoomId
-                                )
+                                val ack = GameHubRepository.emitGameStart()
                                 if (!ack.ok) {
                                     HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
                                         com.example.util.ToastDeduper.showOnce(context, msg)
@@ -3586,10 +3611,19 @@ fun VoiceRoomScreen(
                             }
                         }
                     },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
+                    modifier = if (isBoardStageLobby) {
+                        Modifier
+                            .fillMaxWidth()
+                            .wrapContentHeight()
+                    } else {
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    }
                 )
+                if (isBoardStageLobby) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
                 CompactGameChatOverlay(recentMessages = renderedMessages)
             } else {
                 SpeakerSeatsGrid(

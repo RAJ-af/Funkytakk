@@ -224,6 +224,12 @@
     <string name="room_game_select_players">Players</string>
     <string name="room_game_sound_on">Game sound on</string>
     <string name="room_game_sound_off">Game sound off</string>
+    <string name="room_game_play_with_bot">Play with bot</string>
+    <string name="room_game_practice_bot">Practice Bot</string>
+    <string name="room_game_practice_chip">Practice</string>
+    <string name="room_game_practice_no_xp">Practice game: no XP</string>
+    <string name="cd_room_game_remove_bot">Remove bot</string>
+    <string name="room_game_close_short">Close</string>
 
     <!-- Hub Reliability & Outbox -->
     <string name="hub_starting_up_games">Games are starting up</string>
