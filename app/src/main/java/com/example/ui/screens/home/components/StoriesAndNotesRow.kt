@@ -447,31 +447,31 @@ fun MessagesNotesStoriesStrip(
                 Surface(
                     onClick = onOpenNoteEditor,
                     shape = RoundedCornerShape(100.dp),
-                    color = funkyColors.glassSurfaceColor(),
+                    color = funkyColors.glassSurfaceColor(0.88f),
                     border = BorderStroke(0.8.dp, funkyColors.line),
                     modifier = Modifier.testTag("messages_quick_post_note_chip")
                 ) {
                     Text(
                         text = stringResource(R.string.story_add_note_chip),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
                         color = funkyColors.ink,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                     )
                 }
                 Surface(
                     onClick = onOpenCreateStory,
                     shape = RoundedCornerShape(100.dp),
-                    color = funkyColors.glassSurfaceColor(),
-                    border = BorderStroke(0.8.dp, funkyColors.line),
+                    color = funkyColors.mango.copy(alpha = 0.16f),
+                    border = BorderStroke(0.8.dp, funkyColors.mango.copy(alpha = 0.42f)),
                     modifier = Modifier.testTag("messages_quick_post_story_chip")
                 ) {
                     Text(
                         text = stringResource(R.string.story_add_story_chip),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = funkyColors.inkAccent,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = funkyColors.ink,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                     )
                 }
             }

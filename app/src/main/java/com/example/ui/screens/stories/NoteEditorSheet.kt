@@ -2,11 +2,15 @@ package com.example.ui.screens.stories
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
@@ -15,13 +19,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.hub.GameHubRepository
 import com.example.hub.HubClient
@@ -127,6 +136,91 @@ fun NoteEditorSheet(
                 }
             }
 
+            // Instagram-inspired Live Thought-Bubble Preview
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = funkyColors.soft.copy(alpha = 0.45f),
+                border = BorderStroke(0.8.dp, funkyColors.line),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    val previewDisplay = buildString {
+                        if (selectedEmoji.isNotBlank()) append(selectedEmoji)
+                        if (selectedEmoji.isNotBlank() && noteText.isNotBlank()) append(" ")
+                        if (noteText.isNotBlank()) append(noteText.trim())
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = funkyColors.surface,
+                        border = BorderStroke(
+                            width = 0.9.dp,
+                            color = if (previewDisplay.isNotBlank()) funkyColors.mango.copy(alpha = 0.45f) else funkyColors.line
+                        ),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.widthIn(min = 96.dp, max = 230.dp)
+                    ) {
+                        Text(
+                            text = previewDisplay.ifBlank { stringResource(R.string.note_input_hint) },
+                            fontSize = 13.sp,
+                            fontWeight = if (previewDisplay.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (previewDisplay.isNotBlank()) funkyColors.ink else funkyColors.mute,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                    // Trailing thought-bubble dots
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 3.dp, end = 22.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(funkyColors.surface)
+                            .border(0.8.dp, funkyColors.line, CircleShape)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 2.dp, end = 10.dp)
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(funkyColors.surface)
+                            .border(0.6.dp, funkyColors.line, CircleShape)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(funkyColors.mango.copy(alpha = 0.16f))
+                            .border(1.5.dp, funkyColors.mango.copy(alpha = 0.55f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val avatarUrl = existingNote?.avatar
+                        if (!avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = avatarUrl,
+                                contentDescription = existingNote?.name ?: "You",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = (existingNote?.name?.take(1) ?: "Y").uppercase(),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Black,
+                                color = funkyColors.ink
+                            )
+                        }
+                    }
+                }
+            }
+
             // Input card with 60-char counter
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -176,27 +270,39 @@ fun NoteEditorSheet(
                             text = "${noteText.length}/60",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = funkyColors.mute
+                            color = if (noteText.length >= 55) funkyColors.mango else funkyColors.mute
                         )
                     }
                 }
             }
 
-            // Emoji chips
+            // Emoji chips with spring bounce
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 STORY_QUICK_EMOJIS.forEach { emoji ->
                     val isSelected = selectedEmoji == emoji
+                    val chipScale by animateFloatAsState(
+                        targetValue = if (isSelected) 1.07f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "noteEmojiScale_$emoji"
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 46.dp)
+                            .graphicsLayer {
+                                scaleX = chipScale
+                                scaleY = chipScale
+                            }
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (isSelected) funkyColors.mango.copy(alpha = 0.22f) else funkyColors.soft)
                             .border(
-                                width = if (isSelected) 1.2.dp else 0.6.dp,
+                                width = if (isSelected) 1.3.dp else 0.6.dp,
                                 color = if (isSelected) funkyColors.mango else funkyColors.line,
                                 shape = RoundedCornerShape(14.dp)
                             )

@@ -1,5 +1,12 @@
 package com.example.ui.screens.voiceroom
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -39,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,13 +79,14 @@ import com.example.hub.HubGameOver
 import com.example.hub.HubParsers
 import com.example.hub.HubPlayer
 import com.example.hub.HubRoomState
-import com.example.hub.VroomGamePlayer
 import com.example.hub.VroomGameState
 import com.example.ui.components.CheapResultConfettiOverlay
 import com.example.ui.screens.games.CarromGameBoard
+import com.example.ui.screens.games.GameMiniArtworkBadge
 import com.example.ui.screens.games.LudoGameBoard
 import com.example.ui.screens.games.SnakesGameBoard
 import com.example.ui.screens.games.XoGameBoard
+import com.example.ui.screens.games.gameAccentColor
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -110,7 +119,7 @@ fun InRoomGameStage(
     val view = LocalView.current
     val gameId = room?.game ?: vroom?.game ?: return
     val gameTitle = RoomGameRegistry.titleForHubGame(gameId)
-    val gameEmoji = RoomGameRegistry.emojiForHubGame(gameId)
+    val accent = gameAccentColor(gameId)
     val status = room?.status ?: vroom?.status ?: "waiting"
     val isLobby = status.equals("waiting", ignoreCase = true) || status.equals("lobby", ignoreCase = true)
     val maxPlayers = (room?.max ?: vroom?.max ?: 2).coerceAtLeast(2)
@@ -197,9 +206,10 @@ fun InRoomGameStage(
     }
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = Color(0xF00F172A),
+        shape = RoundedCornerShape(26.dp),
+        color = Color(0xDC0B1018),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+        shadowElevation = 10.dp,
         modifier = modifier
             .fillMaxWidth()
             .then(if (isLobby) Modifier.wrapContentHeight() else Modifier)
@@ -212,9 +222,9 @@ fun InRoomGameStage(
             Column(
                 modifier = (if (isLobby) Modifier.fillMaxWidth().wrapContentHeight() else Modifier.fillMaxSize())
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = if (isLobby) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween
+                verticalArrangement = if (isLobby) Arrangement.spacedBy(10.dp) else Arrangement.SpaceBetween
             ) {
-                // Stage Header
+                // Minimalist Stage Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -222,18 +232,16 @@ fun InRoomGameStage(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.08f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = gameEmoji, fontSize = 18.sp)
-                        }
+                        GameMiniArtworkBadge(
+                            gameId = gameId,
+                            accent = accent,
+                            cornerRadius = 11.dp,
+                            iconSize = 20.dp,
+                            modifier = Modifier.size(36.dp)
+                        )
                         Column(modifier = Modifier.weight(1f, fill = false)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -248,19 +256,24 @@ fun InRoomGameStage(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(100.dp),
                                     color = if (status.equals("playing", ignoreCase = true)) {
-                                        Color(0xFF22C55E).copy(alpha = 0.22f)
+                                        Color(0xFFBBEF1F).copy(alpha = 0.18f)
                                     } else {
-                                        Color(0xFF38BDF8).copy(alpha = 0.20f)
-                                    }
+                                        accent.copy(alpha = 0.18f)
+                                    },
+                                    border = BorderStroke(
+                                        0.7.dp,
+                                        if (status.equals("playing", ignoreCase = true)) Color(0xFFBBEF1F).copy(alpha = 0.45f)
+                                        else accent.copy(alpha = 0.45f)
+                                    )
                                 ) {
                                     Text(
                                         text = if (status.equals("playing", ignoreCase = true)) "LIVE" else "${displayPlayers.size}/$maxPlayers",
-                                        fontSize = 10.sp,
+                                        fontSize = 9.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (status.equals("playing", ignoreCase = true)) Color(0xFF86EFAC) else Color(0xFF7DD3FC),
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        color = if (status.equals("playing", ignoreCase = true)) Color(0xFFBBEF1F) else Color.White,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }
                             }
@@ -268,7 +281,7 @@ fun InRoomGameStage(
                                 Text(
                                     text = stringResource(R.string.room_game_spectators_format, spectators),
                                     fontSize = 10.5.sp,
-                                    color = Color.White.copy(alpha = 0.62f)
+                                    color = Color.White.copy(alpha = 0.60f)
                                 )
                             }
                         }
@@ -282,12 +295,13 @@ fun InRoomGameStage(
                             onClick = onToggleSound,
                             modifier = Modifier
                                 .size(48.dp)
+                                .semantics { contentDescription = soundDesc }
                                 .testTag("in_room_game_sound_toggle")
                         ) {
                             StageSoundIcon(
                                 enabled = soundEnabled,
-                                tint = if (soundEnabled) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.55f),
-                                modifier = Modifier.size(19.dp)
+                                tint = if (soundEnabled) Color(0xFFBBEF1F) else Color.White.copy(alpha = 0.48f),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         IconButton(
@@ -323,12 +337,12 @@ fun InRoomGameStage(
                 // Calm reconnecting notice inside an already-open stage
                 if (hubAvailability != HubAvailability.Available) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = Color(0xFFF59E0B).copy(alpha = 0.14f),
                         border = BorderStroke(0.8.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp)
+                            .padding(vertical = 2.dp)
                             .testTag("in_room_game_reconnecting_banner")
                     ) {
                         Row(
@@ -353,6 +367,7 @@ fun InRoomGameStage(
 
                 if (isLobby) {
                     InRoomWaitingLobby(
+                        gameId = gameId,
                         players = displayPlayers,
                         maxPlayers = maxPlayers,
                         currentUserId = currentUserId,
@@ -407,6 +422,7 @@ fun InRoomGameStage(
                                         turnDurationMs = turnDurationMs,
                                         statBadge = statLabel,
                                         floatingEmote = activeEmote,
+                                        accentColor = accent,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -431,7 +447,7 @@ fun InRoomGameStage(
                                             }
                                         )
                                     } else {
-                                        StageBoardLoading()
+                                        StageBoardLoading(accent)
                                     }
                                 }
                                 "snakes" -> {
@@ -446,7 +462,7 @@ fun InRoomGameStage(
                                             }
                                         )
                                     } else {
-                                        StageBoardLoading()
+                                        StageBoardLoading(accent)
                                     }
                                 }
                                 "ludo" -> {
@@ -464,7 +480,7 @@ fun InRoomGameStage(
                                             }
                                         )
                                     } else {
-                                        StageBoardLoading()
+                                        StageBoardLoading(accent)
                                     }
                                 }
                                 "carrom" -> {
@@ -487,7 +503,7 @@ fun InRoomGameStage(
                                             }
                                         )
                                     } else {
-                                        StageBoardLoading()
+                                        StageBoardLoading(accent)
                                     }
                                 }
                             }
@@ -504,7 +520,7 @@ fun InRoomGameStage(
                                 IN_ROOM_QUICK_EMOTES.forEach { emoji ->
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = Color.White.copy(alpha = 0.08f),
+                                        color = Color.White.copy(alpha = 0.07f),
                                         border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.12f)),
                                         modifier = Modifier
                                             .heightIn(min = 38.dp)
@@ -536,7 +552,7 @@ fun InRoomGameStage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp),
+                            .padding(top = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -556,8 +572,8 @@ fun InRoomGameStage(
 
                         if (!isSeated && !isHost) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.White.copy(alpha = 0.07f)
+                                shape = RoundedCornerShape(100.dp),
+                                color = Color.White.copy(alpha = 0.08f)
                             ) {
                                 Text(
                                     text = stringResource(R.string.room_game_watch),
@@ -622,6 +638,7 @@ fun InRoomGameStage(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InRoomWaitingLobby(
+    gameId: String,
     players: List<HubPlayer>,
     maxPlayers: Int,
     currentUserId: String,
@@ -637,14 +654,42 @@ private fun InRoomWaitingLobby(
 ) {
     val canAddBot = isHost && hubHasBots && players.size < maxPlayers
     val removeBotDesc = stringResource(R.string.cd_room_game_remove_bot)
+    val accent = gameAccentColor(gameId)
+    val gameTitle = RoomGameRegistry.titleForHubGame(gameId)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .wrapContentHeight(),
+            .wrapContentHeight()
+            .padding(top = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Minimalist Yeetalk-style centered game emblem
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            GameMiniArtworkBadge(
+                gameId = gameId,
+                accent = accent,
+                cornerRadius = 18.dp,
+                iconSize = 34.dp,
+                modifier = Modifier.size(60.dp)
+            )
+            Text(
+                text = "$gameTitle · ${maxPlayers}P",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White
+            )
+            Text(
+                text = if (players.size < 2) "Tap an empty seat to join" else "Ready to play",
+                fontSize = 11.5.sp,
+                color = Color.White.copy(alpha = 0.62f)
+            )
+        }
+
         // Circular player seat grid
         val slots = (0 until maxPlayers).toList()
         Row(
@@ -660,7 +705,7 @@ private fun InRoomWaitingLobby(
 
                 val slotModifier = Modifier
                     .width(74.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .let { base ->
                         when {
                             occupant == null && !isSeated -> base.clickable { onTakeSeat() }
@@ -671,7 +716,7 @@ private fun InRoomWaitingLobby(
                             else -> base
                         }
                     }
-                    .padding(vertical = 2.dp)
+                    .padding(vertical = 3.dp)
                     .testTag("in_room_lobby_seat_$seatIdx")
 
                 Column(
@@ -682,22 +727,22 @@ private fun InRoomWaitingLobby(
                     Box(contentAlignment = Alignment.TopEnd) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(52.dp)
                                 .clip(CircleShape)
                                 .background(
                                     when {
                                         isBotOccupant -> Color(0xFF0E3A4D)
                                         occupant != null -> Color.White.copy(alpha = 0.12f)
-                                        else -> Color(0xFF38BDF8).copy(alpha = 0.10f)
+                                        else -> accent.copy(alpha = 0.12f)
                                     }
                                 )
                                 .border(
-                                    width = if (isMeOccupant || isBotOccupant) 1.8.dp else 1.dp,
+                                    width = if (isMeOccupant || isBotOccupant) 2.dp else 1.2.dp,
                                     color = when {
-                                        isMeOccupant -> Color(0xFF38BDF8)
-                                        isBotOccupant -> Color(0xFF38BDF8).copy(alpha = 0.72f)
-                                        occupant != null -> Color.White.copy(alpha = 0.25f)
-                                        else -> Color(0xFF38BDF8).copy(alpha = 0.45f)
+                                        isMeOccupant -> Color(0xFFBBEF1F)
+                                        isBotOccupant -> Color(0xFF38BDF8).copy(alpha = 0.78f)
+                                        occupant != null -> Color.White.copy(alpha = 0.28f)
+                                        else -> accent.copy(alpha = 0.45f)
                                     },
                                     shape = CircleShape
                                 ),
@@ -709,7 +754,7 @@ private fun InRoomWaitingLobby(
                                         text = "+",
                                         fontSize = 20.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF7DD3FC)
+                                        color = accent
                                     )
                                 }
                                 isBotOccupant -> {
@@ -726,7 +771,7 @@ private fun InRoomWaitingLobby(
                                 else -> {
                                     Text(
                                         text = occupant.name.take(1).uppercase(),
-                                        fontSize = 17.sp,
+                                        fontSize = 18.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color.White
                                     )
@@ -756,7 +801,7 @@ private fun InRoomWaitingLobby(
                                     .size(18.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFEF4444))
-                                    .border(1.dp, Color(0xFF0F172A), CircleShape)
+                                    .border(1.dp, Color(0xFF0B1018), CircleShape)
                                     .clickable { onRemoveBot() }
                                     .semantics { contentDescription = removeBotDesc }
                                     .testTag("in_room_remove_bot_button"),
@@ -811,7 +856,7 @@ private fun InRoomWaitingLobby(
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isMeOccupant) {
-                                Color(0xFF7DD3FC)
+                                Color(0xFFBBEF1F)
                             } else {
                                 Color.White.copy(alpha = 0.50f)
                             }
@@ -826,7 +871,7 @@ private fun InRoomWaitingLobby(
             OutlinedButton(
                 onClick = onAddBot,
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.48f)),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = Color(0xFF38BDF8).copy(alpha = 0.10f),
                     contentColor = Color(0xFF7DD3FC)
@@ -853,18 +898,58 @@ private fun InRoomWaitingLobby(
             }
         }
 
-        // Action Buttons (compact row so lobby wraps cleanly around ~280dp)
+        // Action Buttons (Exit / Leave on left, Join / Start on right like Yeetalk)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (isHost) {
+                OutlinedButton(
+                    onClick = onCloseGame,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("in_room_close_game_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.room_game_close),
+                        color = Color(0xFFFCA5A5),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else if (isSeated) {
+                OutlinedButton(
+                    onClick = onLeaveSeat,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("in_room_leave_seat_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.room_game_leave_seat),
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             when {
                 !isSeated -> {
                     Button(
                         onClick = onTakeSeat,
                         enabled = players.size < maxPlayers,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF38BDF8),
                             contentColor = Color(0xFF090D16),
@@ -887,10 +972,10 @@ private fun InRoomWaitingLobby(
                     Button(
                         onClick = onStartGame,
                         enabled = players.size >= 2,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFFBBF24),
-                            contentColor = Color(0xFF090D16),
+                            containerColor = Color(0xFFBBEF1F),
+                            contentColor = Color(0xFF0D0303),
                             disabledContainerColor = Color.White.copy(alpha = 0.12f),
                             disabledContentColor = Color.White.copy(alpha = 0.45f)
                         ),
@@ -908,7 +993,7 @@ private fun InRoomWaitingLobby(
                 }
                 else -> {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = Color.White.copy(alpha = 0.08f),
                         modifier = Modifier
                             .weight(1f)
@@ -919,53 +1004,13 @@ private fun InRoomWaitingLobby(
                                 text = stringResource(R.string.room_game_waiting_for_host),
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White.copy(alpha = 0.75f),
+                                color = Color.White.copy(alpha = 0.78f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
                             )
                         }
                     }
-                }
-            }
-
-            if (isHost) {
-                OutlinedButton(
-                    onClick = onCloseGame,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("in_room_close_game_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.room_game_close),
-                        color = Color(0xFFFCA5A5),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            } else if (isSeated) {
-                OutlinedButton(
-                    onClick = onLeaveSeat,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("in_room_leave_seat_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.room_game_leave_seat),
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
@@ -981,6 +1026,7 @@ private fun StagePlayerMiniCard(
     turnDurationMs: Long,
     statBadge: String?,
     floatingEmote: String?,
+    accentColor: Color = Color(0xFFBBEF1F),
     modifier: Modifier = Modifier
 ) {
     var progress by remember(isTurn, deadlineMs) { mutableFloatStateOf(1f) }
@@ -998,13 +1044,24 @@ private fun StagePlayerMiniCard(
         }
     }
 
+    val cardBg by animateColorAsState(
+        targetValue = if (isTurn) accentColor.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
+        animationSpec = tween(220),
+        label = "stageMiniBg"
+    )
+    val cardBorder by animateColorAsState(
+        targetValue = if (isTurn) accentColor else Color.White.copy(alpha = 0.12f),
+        animationSpec = tween(220),
+        label = "stageMiniBorder"
+    )
+
     Box(modifier = modifier) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = if (isTurn) Color(0xFFFBBF24).copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f),
+            shape = RoundedCornerShape(13.dp),
+            color = cardBg,
             border = BorderStroke(
                 width = if (isTurn) 1.2.dp else 0.7.dp,
-                color = if (isTurn) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.12f)
+                color = cardBorder
             ),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1056,7 +1113,7 @@ private fun StagePlayerMiniCard(
                             text = statBadge,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF7DD3FC)
+                            color = accentColor
                         )
                     }
                 }
@@ -1074,7 +1131,7 @@ private fun StagePlayerMiniCard(
                                 .fillMaxWidth(progress)
                                 .height(2.5.dp)
                                 .clip(CircleShape)
-                                .background(if (progress < 0.25f) Color(0xFFEF4444) else Color(0xFFFBBF24))
+                                .background(if (progress < 0.25f) Color(0xFFEF4444) else accentColor)
                         )
                     }
                 }
@@ -1091,7 +1148,7 @@ private fun StagePlayerMiniCard(
 }
 
 @Composable
-private fun StageBoardLoading() {
+private fun StageBoardLoading(accent: Color = Color(0xFF38BDF8)) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1099,7 +1156,7 @@ private fun StageBoardLoading() {
         contentAlignment = Alignment.Center
     ) {
         CircularProgressIndicator(
-            color = Color(0xFF38BDF8),
+            color = accent,
             modifier = Modifier.size(30.dp)
         )
     }
@@ -1114,6 +1171,9 @@ private fun InRoomWinnerOverlay(
     onPlayAgain: () -> Unit,
     onClose: () -> Unit
 ) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+
     val winnerPlayer = winnerSeat?.let { s -> players.firstOrNull { it.seat == s } }
     val iWon = mySeat >= 0 && winnerSeat != null && mySeat == winnerSeat
     val headline = when {
@@ -1132,100 +1192,108 @@ private fun InRoomWinnerOverlay(
         if (winnerSeat != null) {
             CheapResultConfettiOverlay(modifier = Modifier.fillMaxSize())
         }
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF131D31),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .testTag("in_room_winner_overlay")
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(220)) + scaleIn(
+                initialScale = 0.90f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+            )
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xFF131A29),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .testTag("in_room_winner_overlay")
             ) {
-                if (winnerPlayer != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFFBBF24).copy(alpha = 0.18f))
-                            .border(2.dp, Color(0xFFFBBF24), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        when {
-                            winnerPlayer.isBot -> {
-                                BotRobotAvatar(modifier = Modifier.fillMaxSize())
-                            }
-                            !winnerPlayer.avatar.isNullOrBlank() -> {
-                                AsyncImage(
-                                    model = winnerPlayer.avatar,
-                                    contentDescription = winnerPlayer.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            else -> {
-                                Text(
-                                    text = winnerPlayer.name.take(1).uppercase(),
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = Color.White
-                                )
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (winnerPlayer != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFBBEF1F).copy(alpha = 0.16f))
+                                .border(2.dp, Color(0xFFBBEF1F), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                winnerPlayer.isBot -> {
+                                    BotRobotAvatar(modifier = Modifier.fillMaxSize())
+                                }
+                                !winnerPlayer.avatar.isNullOrBlank() -> {
+                                    AsyncImage(
+                                        model = winnerPlayer.avatar,
+                                        contentDescription = winnerPlayer.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        text = winnerPlayer.name.take(1).uppercase(),
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                Text(
-                    text = headline,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    textAlign = TextAlign.Center
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (isHost) {
-                        Button(
-                            onClick = onPlayAgain,
+                    Text(
+                        text = headline,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isHost) {
+                            Button(
+                                onClick = onPlayAgain,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFBBEF1F),
+                                    contentColor = Color(0xFF0D0303)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("in_room_play_again_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.games_play_again),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onClose,
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFFBBF24),
-                                contentColor = Color(0xFF090D16)
-                            ),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .testTag("in_room_play_again_button")
+                                .testTag("in_room_winner_close_button")
                         ) {
                             Text(
-                                text = stringResource(R.string.games_play_again),
-                                fontWeight = FontWeight.ExtraBold,
+                                text = if (isHost) stringResource(R.string.room_game_close_short) else stringResource(R.string.room_game_minimize),
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-                    OutlinedButton(
-                        onClick = onClose,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("in_room_winner_close_button")
-                    ) {
-                        Text(
-                            text = if (isHost) stringResource(R.string.room_game_close_short) else stringResource(R.string.room_game_minimize),
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }

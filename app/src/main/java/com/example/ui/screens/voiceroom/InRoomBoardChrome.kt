@@ -62,6 +62,11 @@ import com.example.hub.VroomGameState
 import com.example.ui.components.PresenceAvatar
 import com.example.ui.screens.ChillRoomMessage
 import com.example.ui.screens.ChillRoomSpeaker
+import com.example.ui.screens.CustomMicIcon
+import com.example.ui.screens.CustomPendingHourglassIcon
+import com.example.ui.screens.CustomRaisedHandIcon
+import com.example.ui.screens.games.GameMiniArtworkBadge
+import com.example.ui.screens.games.gameAccentColor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -104,19 +109,24 @@ object InRoomGameSfx {
 }
 
 /**
- * Compact 44dp single-row speaker strip shown above the expanded Yeetalk board game stage.
+ * Compact single-row speaker & mic-seat strip shown above the expanded Yeetalk board game stage.
+ * Keeps active speakers + mic toggle / request-seat visible right beside the game.
  */
 @Composable
 fun YeetalkCompactSpeakerStrip(
     speakers: List<ChillRoomSpeaker>,
     onSpeakerClick: (ChillRoomSpeaker) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isListener: Boolean = false,
+    isSpeakerRequestPending: Boolean = false,
+    isMicOn: Boolean = false,
+    onQuickMicAction: (() -> Unit)? = null
 ) {
-    if (speakers.isEmpty()) return
+    if (speakers.isEmpty() && onQuickMicAction == null) return
     LazyRow(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(48.dp)
             .testTag("yeetalk_compact_speaker_strip"),
         contentPadding = PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -125,21 +135,22 @@ fun YeetalkCompactSpeakerStrip(
         items(speakers, key = { it.userId.ifBlank { it.name } }) { speaker ->
             val speakingActive = speaker.isSpeaking && !speaker.isMuted && !speaker.isHostAway
             val ringColor = when {
-                speakingActive -> Color(0xFF38BDF8)
-                speaker.isHost -> Color(0xFFFBBF24).copy(alpha = 0.65f)
-                else -> Color.White.copy(alpha = 0.22f)
+                speakingActive -> Color(0xFFBBEF1F)
+                speaker.isHost -> Color(0xFFFBBF24).copy(alpha = 0.72f)
+                else -> Color.White.copy(alpha = 0.20f)
             }
             val desc = speaker.name.ifBlank { "Speaker" }
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0x660F172A))
-                    .border(1.dp, ringColor, RoundedCornerShape(20.dp))
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(19.dp))
+                    .background(Color(0x8A0B1018))
+                    .border(1.dp, ringColor, RoundedCornerShape(19.dp))
                     .clickable { onSpeakerClick(speaker) }
-                    .padding(start = 3.dp, end = 8.dp, top = 3.dp, bottom = 3.dp)
+                    .padding(start = 4.dp, end = 10.dp)
                     .semantics { contentDescription = desc },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(contentAlignment = Alignment.BottomEnd) {
                     PresenceAvatar(
@@ -155,10 +166,10 @@ fun YeetalkCompactSpeakerStrip(
                     if (speaker.isMuted || speaker.isHostAway) {
                         Box(
                             modifier = Modifier
-                                .size(11.dp)
+                                .size(12.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF0F172A))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                                .background(Color(0xFF0B1018))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
@@ -172,21 +183,80 @@ fun YeetalkCompactSpeakerStrip(
                 }
                 Text(
                     text = speaker.name,
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = Color.White.copy(alpha = 0.94f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.width(56.dp)
                 )
             }
         }
+
+        if (onQuickMicAction != null) {
+            item(key = "quick_mic_seat_chip") {
+                val chipBg = when {
+                    isListener && isSpeakerRequestPending -> Color(0xFFF59E0B).copy(alpha = 0.22f)
+                    isListener -> Color(0x8A0B1018)
+                    isMicOn -> Color(0xFF10B981).copy(alpha = 0.22f)
+                    else -> Color(0xFFEF4444).copy(alpha = 0.18f)
+                }
+                val chipBorder = when {
+                    isListener && isSpeakerRequestPending -> Color(0xFFFBBF24).copy(alpha = 0.65f)
+                    isListener -> Color.White.copy(alpha = 0.22f)
+                    isMicOn -> Color(0xFF34D399).copy(alpha = 0.65f)
+                    else -> Color(0xFFF87171).copy(alpha = 0.55f)
+                }
+                val chipTint = when {
+                    isListener && isSpeakerRequestPending -> Color(0xFFFBBF24)
+                    isListener -> Color.White.copy(alpha = 0.90f)
+                    isMicOn -> Color(0xFF34D399)
+                    else -> Color(0xFFFCA5A5)
+                }
+                val chipLabel = when {
+                    isListener && isSpeakerRequestPending -> stringResource(R.string.room_requested_seat)
+                    isListener -> stringResource(R.string.room_apply_seat)
+                    isMicOn -> "Mic On"
+                    else -> "Muted"
+                }
+                Row(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(chipBg)
+                        .border(1.dp, chipBorder, RoundedCornerShape(19.dp))
+                        .clickable { onQuickMicAction() }
+                        .padding(horizontal = 10.dp)
+                        .testTag("yeetalk_compact_mic_chip"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    when {
+                        isListener && isSpeakerRequestPending -> {
+                            CustomPendingHourglassIcon(tint = chipTint, modifier = Modifier.size(13.dp))
+                        }
+                        isListener -> {
+                            CustomRaisedHandIcon(tint = chipTint, modifier = Modifier.size(13.dp))
+                        }
+                        else -> {
+                            CustomMicIcon(tint = chipTint, isMuted = !isMicOn, modifier = Modifier.size(13.dp))
+                        }
+                    }
+                    Text(
+                        text = chipLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = chipTint,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
 }
 
 /**
- * Floating translucent Yeetalk banner shown above the bottom bar when a room board game is active
- * while the stage is closed.
+ * Floating translucent Yeetalk banner shown when a room board game is active while the stage is closed.
  */
 @Composable
 fun InRoomGameBanner(
@@ -197,7 +267,7 @@ fun InRoomGameBanner(
     modifier: Modifier = Modifier
 ) {
     val gameTitle = RoomGameRegistry.titleForHubGame(vroom.game)
-    val gameEmoji = RoomGameRegistry.emojiForHubGame(vroom.game)
+    val accent = gameAccentColor(vroom.game)
     val isSeated = vroom.players.any { it.uid.equals(currentUserId, ignoreCase = true) }
     val isPlaying = vroom.status.equals("playing", ignoreCase = true)
     val isFull = vroom.players.size >= vroom.max
@@ -217,17 +287,18 @@ fun InRoomGameBanner(
         !isPlaying && !isFull -> stringResource(R.string.room_game_join)
         else -> stringResource(R.string.room_game_watch)
     }
-    val accent = when {
+    val ctaAccent = when {
         isSeated -> Color(0xFF38BDF8)
-        !isPlaying && !isFull -> Color(0xFF22C55E)
+        !isPlaying && !isFull -> Color(0xFFBBEF1F)
         else -> Color(0xFFFBBF24)
     }
 
-    val containerBg = if (isDarkMode) Color(0xDC0F172A) else Color(0xE8141E30)
+    val containerBg = if (isDarkMode) Color(0xDE0B1018) else Color(0xEC141C2B)
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = containerBg,
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 6.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -241,16 +312,13 @@ fun InRoomGameBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.18f))
-                    .border(1.dp, accent.copy(alpha = 0.45f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = gameEmoji, fontSize = 18.sp)
-            }
+            GameMiniArtworkBadge(
+                gameId = vroom.game,
+                accent = accent,
+                cornerRadius = 13.dp,
+                iconSize = 22.dp,
+                modifier = Modifier.size(40.dp)
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = headline,
@@ -272,7 +340,7 @@ fun InRoomGameBanner(
                 onClick = onActionClick,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = accent,
+                    containerColor = ctaAccent,
                     contentColor = Color(0xFF090D16)
                 ),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -317,7 +385,7 @@ fun InRoomGameStatusPill(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xEC0F172A),
+        color = Color(0xEB0B1018),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         shadowElevation = 6.dp,
         modifier = modifier
@@ -336,7 +404,7 @@ fun InRoomGameStatusPill(
             when (state) {
                 is InRoomInlinePillState.Starting -> {
                     androidx.compose.material3.CircularProgressIndicator(
-                        color = Color(0xFF38BDF8),
+                        color = Color(0xFFBBEF1F),
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(16.dp)
                     )
@@ -391,7 +459,7 @@ fun InRoomGameStatusPill(
                     ) {
                         Text(
                             text = stringResource(R.string.hub_retry_action),
-                            color = Color(0xFF38BDF8),
+                            color = Color(0xFFBBEF1F),
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -416,7 +484,7 @@ fun InRoomGameMiniBar(
     modifier: Modifier = Modifier
 ) {
     val gameTitle = RoomGameRegistry.titleForHubGame(vroom.game)
-    val gameEmoji = RoomGameRegistry.emojiForHubGame(vroom.game)
+    val accent = gameAccentColor(vroom.game)
     val statusText = when {
         isMyTurn -> stringResource(R.string.games_your_turn)
         vroom.status.equals("playing", ignoreCase = true) ->
@@ -426,11 +494,12 @@ fun InRoomGameMiniBar(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xE00F172A),
+        color = Color(0xE00B1018),
         border = BorderStroke(
             width = 1.dp,
-            color = if (isMyTurn) Color(0xFFFBBF24).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.14f)
+            color = if (isMyTurn) Color(0xFFBBEF1F).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.14f)
         ),
+        shadowElevation = 6.dp,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp, max = 64.dp)
@@ -443,9 +512,15 @@ fun InRoomGameMiniBar(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(text = gameEmoji, fontSize = 19.sp)
+            GameMiniArtworkBadge(
+                gameId = vroom.game,
+                accent = accent,
+                cornerRadius = 11.dp,
+                iconSize = 19.dp,
+                modifier = Modifier.size(34.dp)
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = gameTitle,
@@ -459,14 +534,14 @@ fun InRoomGameMiniBar(
                     text = statusText,
                     fontSize = 11.sp,
                     fontWeight = if (isMyTurn) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isMyTurn) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.68f),
+                    color = if (isMyTurn) Color(0xFFBBEF1F) else Color.White.copy(alpha = 0.68f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0xFF38BDF8),
+                color = if (isMyTurn) Color(0xFFBBEF1F) else Color(0xFF38BDF8),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
@@ -526,9 +601,9 @@ fun CompactGameChatOverlay(
     ) {
         lines.forEach { msg ->
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0x78090F1C),
-                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0x8C0B1018),
+                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.09f))
             ) {
                 Text(
                     text = buildAnnotatedString {
@@ -548,7 +623,7 @@ fun CompactGameChatOverlay(
                     fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
         }

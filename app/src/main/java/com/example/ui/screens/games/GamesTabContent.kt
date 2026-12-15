@@ -70,7 +70,8 @@ private data class GameCatalogEntry(
     val descRes: Int,
     val accent: Color,
     val supportsCustomSize: Boolean,
-    val defaultMax: Int
+    val defaultMax: Int,
+    val playerBadge: String
 )
 
 private val GAME_CATALOG = listOf(
@@ -78,33 +79,37 @@ private val GAME_CATALOG = listOf(
         id = "carrom",
         titleRes = R.string.game_carrom_title,
         descRes = R.string.game_carrom_desc,
-        accent = Color(0xFFD97706),
+        accent = gameAccentColor("carrom"),
         supportsCustomSize = false,
-        defaultMax = 2
+        defaultMax = 2,
+        playerBadge = "2P"
     ),
     GameCatalogEntry(
         id = "ludo",
         titleRes = R.string.game_ludo_title,
         descRes = R.string.game_ludo_desc,
-        accent = Color(0xFF3B82F6),
+        accent = gameAccentColor("ludo"),
         supportsCustomSize = true,
-        defaultMax = 4
+        defaultMax = 4,
+        playerBadge = "2–4P"
     ),
     GameCatalogEntry(
         id = "snakes",
         titleRes = R.string.game_snakes_title,
         descRes = R.string.game_snakes_desc,
-        accent = Color(0xFF10B981),
+        accent = gameAccentColor("snakes"),
         supportsCustomSize = true,
-        defaultMax = 2
+        defaultMax = 2,
+        playerBadge = "2–4P"
     ),
     GameCatalogEntry(
         id = "xo",
         titleRes = R.string.game_xo_title,
         descRes = R.string.game_xo_desc,
-        accent = Color(0xFFEC4899),
+        accent = gameAccentColor("xo"),
         supportsCustomSize = false,
-        defaultMax = 2
+        defaultMax = 2,
+        playerBadge = "2P"
     )
 )
 
@@ -407,19 +412,52 @@ private fun GamesLobbyView(
     ) {
         // Minimalist Yeetalk-style Header
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stringResource(R.string.games_hub_title),
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = funkyColors.ink,
-                    letterSpacing = (-0.4).sp
-                )
-                Text(
-                    text = stringResource(R.string.games_hub_subtitle),
-                    fontSize = 13.sp,
-                    color = funkyColors.mute
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.games_hub_title),
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = funkyColors.ink,
+                        letterSpacing = (-0.4).sp
+                    )
+                    Text(
+                        text = stringResource(R.string.games_hub_subtitle),
+                        fontSize = 13.sp,
+                        color = funkyColors.mute
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(100.dp),
+                    color = funkyColors.mango.copy(alpha = 0.14f),
+                    border = BorderStroke(0.8.dp, funkyColors.mango.copy(alpha = 0.40f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(funkyColors.mango)
+                        )
+                        Text(
+                            text = "${GAME_CATALOG.size} Games",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = funkyColors.ink
+                        )
+                    }
+                }
             }
         }
 
@@ -483,17 +521,31 @@ private fun GamesLobbyView(
         item {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = funkyColors.glassSurfaceColor(0.90f),
+                color = funkyColors.glassSurfaceColor(0.92f),
                 border = BorderStroke(0.8.dp, funkyColors.line),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(funkyColors.soft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "#",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black,
+                            color = funkyColors.mango
+                        )
+                    }
                     BasicTextField(
                         value = codeInput,
                         onValueChange = { raw ->
@@ -563,7 +615,7 @@ private fun GamesLobbyView(
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = funkyColors.glassSurfaceColor(0.92f),
-                border = BorderStroke(0.8.dp, funkyColors.line),
+                border = BorderStroke(0.8.dp, entry.accent.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("game_card_${entry.id}")
@@ -581,7 +633,9 @@ private fun GamesLobbyView(
                         GameMiniArtworkBadge(
                             gameId = entry.id,
                             accent = entry.accent,
-                            modifier = Modifier.size(54.dp)
+                            modifier = Modifier.size(54.dp),
+                            cornerRadius = 16.dp,
+                            iconSize = 30.dp
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
@@ -596,6 +650,19 @@ private fun GamesLobbyView(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(100.dp),
+                                    color = entry.accent.copy(alpha = 0.14f),
+                                    border = BorderStroke(0.6.dp, entry.accent.copy(alpha = 0.35f))
+                                ) {
+                                    Text(
+                                        text = entry.playerBadge,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = entry.accent,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                                 if (!gameFeatureReady) {
                                     Surface(
                                         shape = RoundedCornerShape(100.dp),
@@ -612,7 +679,7 @@ private fun GamesLobbyView(
                                     }
                                 }
                             }
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = stringResource(entry.descRes),
                                 fontSize = 12.5.sp,
@@ -728,61 +795,6 @@ private fun GamesLobbyView(
 }
 
 @Composable
-private fun GameMiniArtworkBadge(
-    gameId: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(accent.copy(alpha = 0.22f), accent.copy(alpha = 0.08f))
-                )
-            )
-            .border(0.8.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(16.dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.size(30.dp)) {
-            val w = size.width
-            val h = size.height
-            when (gameId) {
-                "carrom" -> {
-                    drawRoundRect(
-                        color = Color(0xFF92400E),
-                        topLeft = Offset(w * 0.08f, h * 0.08f),
-                        size = Size(w * 0.84f, h * 0.84f),
-                        cornerRadius = CornerRadius(4.dp.toPx()),
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                    drawCircle(color = Color(0xFFE11D48), radius = w * 0.14f, center = Offset(w * 0.5f, h * 0.5f))
-                    drawCircle(color = Color(0xFFFDF8EE), radius = w * 0.10f, center = Offset(w * 0.30f, h * 0.34f))
-                    drawCircle(color = Color(0xFF1F2937), radius = w * 0.10f, center = Offset(w * 0.70f, h * 0.66f))
-                }
-                "ludo" -> {
-                    val half = w * 0.42f
-                    drawRoundRect(Color(0xFFEF4444), Offset(w * 0.06f, h * 0.06f), Size(half, half), CornerRadius(3.dp.toPx()))
-                    drawRoundRect(Color(0xFF22C55E), Offset(w * 0.52f, h * 0.06f), Size(half, half), CornerRadius(3.dp.toPx()))
-                    drawRoundRect(Color(0xFF3B82F6), Offset(w * 0.06f, h * 0.52f), Size(half, half), CornerRadius(3.dp.toPx()))
-                    drawRoundRect(Color(0xFFFACC15), Offset(w * 0.52f, h * 0.52f), Size(half, half), CornerRadius(3.dp.toPx()))
-                }
-                "snakes" -> {
-                    drawLine(accent, Offset(w * 0.22f, h * 0.82f), Offset(w * 0.78f, h * 0.18f), strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(accent, Offset(w * 0.36f, h * 0.82f), Offset(w * 0.90f, h * 0.18f), strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round)
-                    drawCircle(Color(0xFFF59E0B), radius = w * 0.12f, center = Offset(w * 0.24f, h * 0.28f))
-                }
-                else -> {
-                    drawLine(accent, Offset(w * 0.18f, h * 0.18f), Offset(w * 0.44f, h * 0.44f), strokeWidth = 2.6.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(accent, Offset(w * 0.44f, h * 0.18f), Offset(w * 0.18f, h * 0.44f), strokeWidth = 2.6.dp.toPx(), cap = StrokeCap.Round)
-                    drawCircle(Color(0xFF38BDF8), radius = w * 0.14f, center = Offset(w * 0.70f, h * 0.70f), style = Stroke(width = 2.6.dp.toPx()))
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun GameWaitingRoomView(
     room: HubRoomState,
     currentUserId: String,
@@ -819,7 +831,7 @@ private fun GameWaitingRoomView(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(funkyColors.glassSurfaceColor(0.88f))
                             .border(0.8.dp, funkyColors.line, CircleShape)
@@ -829,6 +841,13 @@ private fun GameWaitingRoomView(
                     ) {
                         FunkyBackArrowIcon(color = funkyColors.ink, modifier = Modifier.size(18.dp))
                     }
+                    GameMiniArtworkBadge(
+                        gameId = room.game,
+                        accent = gameAccentColor(room.game),
+                        modifier = Modifier.size(42.dp),
+                        cornerRadius = 12.dp,
+                        iconSize = 24.dp
+                    )
                     Column {
                         Text(
                             text = gameTitle,
@@ -878,7 +897,7 @@ private fun GameWaitingRoomView(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(funkyColors.soft)
                                 .clickable {
@@ -892,7 +911,7 @@ private fun GameWaitingRoomView(
                         }
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(funkyColors.mango.copy(alpha = 0.18f))
                                 .clickable {

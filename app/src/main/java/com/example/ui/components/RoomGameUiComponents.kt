@@ -407,6 +407,7 @@ private fun BoardGamePickerRow(
     onSelectMax: (Int) -> Unit,
     onStart: () -> Unit
 ) {
+    val accent = com.example.ui.screens.games.gameAccentColor(option.hubId)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -421,15 +422,13 @@ private fun BoardGamePickerRow(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF38BDF8).copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = option.emoji, fontSize = 22.sp)
-            }
+            com.example.ui.screens.games.GameMiniArtworkBadge(
+                gameId = option.hubId,
+                accent = accent,
+                cornerRadius = 14.dp,
+                iconSize = 25.dp,
+                modifier = Modifier.size(48.dp)
+            )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -453,10 +452,10 @@ private fun BoardGamePickerRow(
                         val selected = chosenMax == count
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (selected) Color(0xFF38BDF8).copy(alpha = 0.22f) else Color.Transparent,
+                            color = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (selected) Color(0xFF38BDF8) else cardBorder
+                                color = if (selected) accent else cardBorder
                             ),
                             modifier = Modifier
                                 .clickable(enabled = option.playerCounts.size > 1) { onSelectMax(count) }
@@ -466,7 +465,7 @@ private fun BoardGamePickerRow(
                                 text = "${count}P",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (selected) Color(0xFF38BDF8) else secondaryText,
+                                color = if (selected) accent else secondaryText,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -478,7 +477,7 @@ private fun BoardGamePickerRow(
                 onClick = onStart,
                 enabled = !isStarting,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF38BDF8),
+                    containerColor = accent,
                     contentColor = Color(0xFF090D16)
                 ),
                 shape = RoundedCornerShape(14.dp),

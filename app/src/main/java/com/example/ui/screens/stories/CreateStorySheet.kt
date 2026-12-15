@@ -1,12 +1,20 @@
 package com.example.ui.screens.stories
 
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,9 +29,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -44,11 +58,14 @@ import com.example.stories.StoriesNotesRepository
 import com.example.stories.StoriesNotesRepository.OptimisticPostOutcome
 import com.example.stories.StoriesNotesRepository.PendingStoryUpload
 import com.example.stories.StoriesNotesRepository.StoryPostOutcome
+import com.example.ui.components.FunkyCloseIcon
 import com.example.ui.components.FunkyPlayIcon
 import com.example.ui.stories.StoryStyle
 import com.example.ui.theme.LocalFunkyColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -320,50 +337,36 @@ fun CreateStorySheet(
                 CreateStoryTab.PHOTO -> {
                     val photoUri = selectedPhotoUri
                     if (photoUri == null) {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = funkyColors.bg,
-                            border = BorderStroke(1.dp, funkyColors.line),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(200.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(text = "📷", fontSize = 32.sp)
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    StorySourcePill(
-                                        label = stringResource(R.string.story_pick_photo_camera),
-                                        onClick = {
-                                            val uri = createTempMediaUri("jpg")
-                                            pendingCameraUri = uri
-                                            takePhotoLauncher.launch(uri)
-                                        },
-                                        modifier = Modifier.testTag("story_photo_camera_btn")
-                                    )
-                                    StorySourcePill(
-                                        label = stringResource(R.string.story_pick_photo_gallery),
-                                        onClick = {
-                                            pickPhotoLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("story_photo_gallery_btn")
-                                    )
-                                }
+                        StoryEmptyMediaPickerCard(
+                            isVideo = false,
+                            subtitle = stringResource(R.string.story_option_gallery),
+                            primaryLabel = stringResource(R.string.story_pick_photo_camera),
+                            secondaryLabel = stringResource(R.string.story_pick_photo_gallery),
+                            primaryTag = "story_photo_camera_btn",
+                            secondaryTag = "story_photo_gallery_btn",
+                            onPrimaryClick = {
+                                val uri = createTempMediaUri("jpg")
+                                pendingCameraUri = uri
+                                takePhotoLauncher.launch(uri)
+                            },
+                            onSecondaryClick = {
+                                pickPhotoLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
                             }
-                        }
+                        )
                     } else {
                         MediaPreviewCard(
                             uri = photoUri,
                             isVideo = false,
                             enabled = !isUploading,
+                            onClearClick = {
+                                selectedPhotoUri = null
+                                uploadNotice = null
+                                canRetryUpload = false
+                                waitingForConnection = false
+                                pendingRetryUpload = null
+                            },
                             onChangeClick = {
                                 pickPhotoLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -410,56 +413,37 @@ fun CreateStorySheet(
                 CreateStoryTab.VIDEO -> {
                     val videoUri = selectedVideoUri
                     if (videoUri == null) {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = funkyColors.bg,
-                            border = BorderStroke(1.dp, funkyColors.line),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(200.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(text = "🎥", fontSize = 32.sp)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = stringResource(R.string.story_video_too_long),
-                                    fontSize = 11.5.sp,
-                                    color = funkyColors.mute
+                        StoryEmptyMediaPickerCard(
+                            isVideo = true,
+                            subtitle = stringResource(R.string.story_video_too_long),
+                            primaryLabel = stringResource(R.string.story_pick_video_camera),
+                            secondaryLabel = stringResource(R.string.story_pick_video_gallery),
+                            primaryTag = "story_video_camera_btn",
+                            secondaryTag = "story_video_gallery_btn",
+                            onPrimaryClick = {
+                                val uri = createTempMediaUri("mp4")
+                                pendingCameraUri = uri
+                                recordVideoLauncher.launch(uri)
+                            },
+                            onSecondaryClick = {
+                                pickVideoLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                 )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    StorySourcePill(
-                                        label = stringResource(R.string.story_pick_video_camera),
-                                        onClick = {
-                                            val uri = createTempMediaUri("mp4")
-                                            pendingCameraUri = uri
-                                            recordVideoLauncher.launch(uri)
-                                        },
-                                        modifier = Modifier.testTag("story_video_camera_btn")
-                                    )
-                                    StorySourcePill(
-                                        label = stringResource(R.string.story_pick_video_gallery),
-                                        onClick = {
-                                            pickVideoLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("story_video_gallery_btn")
-                                    )
-                                }
                             }
-                        }
+                        )
                     } else {
                         MediaPreviewCard(
                             uri = videoUri,
                             isVideo = true,
                             enabled = !isUploading,
+                            onClearClick = {
+                                selectedVideoUri = null
+                                isVideoTooLong = false
+                                uploadNotice = null
+                                canRetryUpload = false
+                                waitingForConnection = false
+                                pendingRetryUpload = null
+                            },
                             onChangeClick = {
                                 pickVideoLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
@@ -553,18 +537,32 @@ fun CreateStorySheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         StoryStyle.gradients.forEachIndexed { idx, palette ->
                             val selected = idx == bgIndex
+                            val swatchScale by animateFloatAsState(
+                                targetValue = if (selected) 1.16f else 1f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
+                                label = "storySwatchScale_$idx"
+                            )
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(36.dp)
+                                    .graphicsLayer {
+                                        scaleX = swatchScale
+                                        scaleY = swatchScale
+                                    }
                                     .clip(CircleShape)
                                     .background(Brush.verticalGradient(palette))
                                     .border(
-                                        width = if (selected) 2.5.dp else 1.dp,
+                                        width = if (selected) 2.6.dp else 1.dp,
                                         color = if (selected) funkyColors.ink else Color.White.copy(alpha = 0.55f),
                                         shape = CircleShape
                                     )
@@ -693,8 +691,124 @@ fun CreateStorySheet(
 }
 
 @Composable
+private fun StoryEmptyMediaPickerCard(
+    isVideo: Boolean,
+    subtitle: String,
+    primaryLabel: String,
+    secondaryLabel: String,
+    primaryTag: String,
+    secondaryTag: String,
+    onPrimaryClick: () -> Unit,
+    onSecondaryClick: () -> Unit
+) {
+    val funkyColors = LocalFunkyColors.current
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = funkyColors.soft.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, funkyColors.line),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(210.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(funkyColors.mango.copy(alpha = 0.14f))
+                    .border(1.dp, funkyColors.mango.copy(alpha = 0.35f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.size(26.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val strokeW = 2.dp.toPx()
+                    if (isVideo) {
+                        drawRoundRect(
+                            color = funkyColors.ink,
+                            topLeft = Offset(w * 0.08f, h * 0.22f),
+                            size = Size(w * 0.58f, h * 0.56f),
+                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                            style = Stroke(width = strokeW)
+                        )
+                        drawLine(
+                            color = funkyColors.ink,
+                            start = Offset(w * 0.68f, h * 0.40f),
+                            end = Offset(w * 0.92f, h * 0.28f),
+                            strokeWidth = strokeW
+                        )
+                        drawLine(
+                            color = funkyColors.ink,
+                            start = Offset(w * 0.92f, h * 0.28f),
+                            end = Offset(w * 0.92f, h * 0.72f),
+                            strokeWidth = strokeW
+                        )
+                        drawLine(
+                            color = funkyColors.ink,
+                            start = Offset(w * 0.92f, h * 0.72f),
+                            end = Offset(w * 0.68f, h * 0.60f),
+                            strokeWidth = strokeW
+                        )
+                    } else {
+                        drawRoundRect(
+                            color = funkyColors.ink,
+                            topLeft = Offset(w * 0.08f, h * 0.22f),
+                            size = Size(w * 0.84f, h * 0.64f),
+                            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                            style = Stroke(width = strokeW)
+                        )
+                        drawCircle(
+                            color = funkyColors.mango,
+                            radius = w * 0.14f,
+                            center = Offset(w * 0.50f, h * 0.54f),
+                            style = Stroke(width = strokeW)
+                        )
+                        drawRoundRect(
+                            color = funkyColors.ink,
+                            topLeft = Offset(w * 0.34f, h * 0.12f),
+                            size = Size(w * 0.32f, h * 0.10f),
+                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = subtitle,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = funkyColors.mute,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StorySourcePill(
+                    label = primaryLabel,
+                    emphasized = false,
+                    onClick = onPrimaryClick,
+                    modifier = Modifier.testTag(primaryTag)
+                )
+                StorySourcePill(
+                    label = secondaryLabel,
+                    emphasized = true,
+                    onClick = onSecondaryClick,
+                    modifier = Modifier.testTag(secondaryTag)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun StorySourcePill(
     label: String,
+    emphasized: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -702,19 +816,22 @@ private fun StorySourcePill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = funkyColors.surface,
-        border = BorderStroke(1.dp, funkyColors.line),
+        color = if (emphasized) funkyColors.mango else funkyColors.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (emphasized) funkyColors.mango else funkyColors.line
+        ),
         modifier = modifier.heightIn(min = 48.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
         ) {
             Text(
                 text = label,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = funkyColors.ink
+                fontWeight = FontWeight.ExtraBold,
+                color = if (emphasized) funkyColors.onMango else funkyColors.ink
             )
         }
     }
@@ -725,39 +842,161 @@ private fun MediaPreviewCard(
     uri: Uri,
     isVideo: Boolean,
     enabled: Boolean,
+    onClearClick: () -> Unit,
     onChangeClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val funkyColors = LocalFunkyColors.current
+    var videoThumb by remember(uri, isVideo) { mutableStateOf<Bitmap?>(null) }
+    var videoDurationLabel by remember(uri, isVideo) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uri, isVideo) {
+        if (!isVideo) {
+            videoThumb = null
+            videoDurationLabel = null
+            return@LaunchedEffect
+        }
+        val (bmp, durText) = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+                val sec = ((durMs + 500L) / 1000L).coerceAtLeast(0L)
+                val formatted = if (sec > 0L) String.format("0:%02d", sec.coerceAtMost(59L)) else null
+                frame to formatted
+            } catch (_: Throwable) {
+                null to null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+        videoThumb = bmp
+        videoDurationLabel = durText
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(230.dp)
+            .height(236.dp)
             .clip(RoundedCornerShape(22.dp))
-            .background(Color.Black),
+            .background(funkyColors.soft)
+            .border(0.9.dp, funkyColors.line, RoundedCornerShape(22.dp)),
         contentAlignment = Alignment.Center
     ) {
-        AsyncImage(
-            model = uri,
-            contentDescription = "Story preview",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
+        if (isVideo) {
+            val thumb = videoThumb
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb.asImageBitmap(),
+                    contentDescription = "Video story preview",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF151C28), Color(0xFF232C3F))
+                            )
+                        )
+                )
+            }
+        } else {
+            AsyncImage(
+                model = uri,
+                contentDescription = "Story preview",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Top & bottom subtle gradient scrims so overlay controls are always legible
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent)
+                    )
+                )
         )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(72.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                    )
+                )
+        )
+
+        // Top-left media badge
+        Surface(
+            shape = RoundedCornerShape(100.dp),
+            color = Color(0xCC0D1119),
+            border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.24f)),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(10.dp)
+        ) {
+            Text(
+                text = when {
+                    isVideo && !videoDurationLabel.isNullOrBlank() -> "VIDEO · $videoDurationLabel"
+                    isVideo -> "VIDEO"
+                    else -> "PHOTO"
+                },
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
+                letterSpacing = 0.5.sp,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            )
+        }
+
+        // Top-right clear selection button
+        if (enabled) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xCC0D1119))
+                    .border(0.7.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                    .clickable { onClearClick() },
+                contentAlignment = Alignment.Center
+            ) {
+                FunkyCloseIcon(color = Color.White, modifier = Modifier.size(14.dp))
+            }
+        }
+
         if (isVideo) {
             Box(
                 modifier = Modifier
-                    .size(52.dp)
+                    .size(54.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f)),
+                    .background(Color(0xBB0D1119))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 FunkyPlayIcon(color = Color.White, modifier = Modifier.size(22.dp))
             }
         }
+
         Surface(
             onClick = onChangeClick,
             enabled = enabled,
             shape = RoundedCornerShape(100.dp),
-            color = Color.Black.copy(alpha = 0.72f),
+            color = Color(0xD90E131D),
+            contentColor = Color.White,
             border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.35f)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -767,10 +1006,10 @@ private fun MediaPreviewCard(
                 text = stringResource(
                     if (isVideo) R.string.story_pick_video_gallery else R.string.story_pick_photo_gallery
                 ),
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
             )
         }
     }
@@ -877,10 +1116,11 @@ private fun StoryCalmRetryBanner(
     onRetry: () -> Unit
 ) {
     val funkyColors = LocalFunkyColors.current
+    val errorColor = Color(0xFFEF4444)
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = funkyColors.soft,
-        border = BorderStroke(0.8.dp, funkyColors.line),
+        color = errorColor.copy(alpha = 0.11f),
+        border = BorderStroke(0.8.dp, errorColor.copy(alpha = 0.36f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -888,28 +1128,41 @@ private fun StoryCalmRetryBanner(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(errorColor)
+            )
             Text(
                 text = message,
                 fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 color = funkyColors.ink,
                 modifier = Modifier.weight(1f)
             )
             if (canRetry) {
-                Spacer(modifier = Modifier.width(8.dp))
-                TextButton(
+                Surface(
                     onClick = onRetry,
+                    shape = RoundedCornerShape(100.dp),
+                    color = errorColor.copy(alpha = 0.18f),
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 36.dp)
                         .testTag("story_retry_upload_btn")
                 ) {
-                    Text(
-                        text = stringResource(R.string.retry),
-                        fontWeight = FontWeight.Bold,
-                        color = funkyColors.mango
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.retry),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = funkyColors.ink
+                        )
+                    }
                 }
             }
         }
@@ -926,6 +1179,11 @@ private fun StoryShareButton(
 ) {
     val funkyColors = LocalFunkyColors.current
     val pct = (uploadProgress.coerceIn(0f, 1f) * 100f).roundToInt()
+    val animatedFill by animateFloatAsState(
+        targetValue = uploadProgress.coerceIn(0.05f, 1f),
+        animationSpec = tween(180),
+        label = "storyUploadFill"
+    )
     if (isUploading) {
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -940,7 +1198,7 @@ private fun StoryShareButton(
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .fillMaxWidth(uploadProgress.coerceIn(0.05f, 1f))
+                        .fillMaxWidth(animatedFill)
                         .background(funkyColors.mango)
                 )
                 Box(
@@ -950,7 +1208,7 @@ private fun StoryShareButton(
                     Text(
                         text = stringResource(R.string.story_uploading_percent_format, pct),
                         fontWeight = FontWeight.ExtraBold,
-                        color = funkyColors.ink
+                        color = if (animatedFill > 0.52f) funkyColors.onMango else funkyColors.ink
                     )
                 }
             }

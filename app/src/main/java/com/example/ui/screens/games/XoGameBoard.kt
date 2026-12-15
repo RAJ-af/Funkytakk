@@ -1,6 +1,10 @@
 package com.example.ui.screens.games
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -18,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -41,6 +46,11 @@ fun XoGameBoard(
     val isMyTurn = mySeat >= 0 && !state.over && state.turn == mySeat
     val xColor = funkyColors.mango
     val oColor = if (funkyColors.isNeonLuxe) funkyColors.secondaryAccent else Color(0xFF38BDF8)
+    val boardBorderColor by animateColorAsState(
+        targetValue = if (isMyTurn) gameAccentColor("xo").copy(alpha = 0.55f) else funkyColors.line,
+        animationSpec = tween(220),
+        label = "xoBoardBorder"
+    )
 
     val lineProgress = remember { Animatable(0f) }
     LaunchedEffect(state.line) {
@@ -65,7 +75,7 @@ fun XoGameBoard(
                 .aspectRatio(1f),
             shape = RoundedCornerShape(if (compactMode) 20.dp else 28.dp),
             color = funkyColors.glassSurfaceColor(0.88f),
-            border = BorderStroke(1.dp, funkyColors.line)
+            border = BorderStroke(if (isMyTurn) 1.3.dp else 1.dp, boardBorderColor)
         ) {
             Box(
                 modifier = Modifier
@@ -87,6 +97,14 @@ fun XoGameBoard(
                                 val cellIdx = row * 3 + col
                                 val cellVal = state.board.getOrNull(cellIdx)
                                 val isWinningCell = state.line.contains(cellIdx)
+                                val markScale by animateFloatAsState(
+                                    targetValue = if (cellVal != null) 1f else 0.5f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    ),
+                                    label = "xoMarkScale_$cellIdx"
+                                )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
@@ -120,15 +138,23 @@ fun XoGameBoard(
                                     when (cellVal) {
                                         0 -> Text(
                                             text = "X",
-                                            fontSize = 36.sp,
+                                            fontSize = if (compactMode) 32.sp else 38.sp,
                                             fontWeight = FontWeight.Black,
-                                            color = xColor
+                                            color = xColor,
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = markScale
+                                                scaleY = markScale
+                                            }
                                         )
                                         1 -> Text(
                                             text = "O",
-                                            fontSize = 36.sp,
+                                            fontSize = if (compactMode) 32.sp else 38.sp,
                                             fontWeight = FontWeight.Black,
-                                            color = oColor
+                                            color = oColor,
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = markScale
+                                                scaleY = markScale
+                                            }
                                         )
                                     }
                                 }

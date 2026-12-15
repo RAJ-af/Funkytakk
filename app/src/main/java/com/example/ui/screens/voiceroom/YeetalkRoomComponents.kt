@@ -1311,12 +1311,25 @@ fun YeetalkMoreBottomSheetContent(
         }
         if (hubBoardGamesAvailable) {
             com.example.games.RoomGameRegistry.boardGameOptions.forEach { opt ->
+                val shortLabel = when (opt.hubId) {
+                    "snakes" -> "Snakes"
+                    "xo" -> "XO"
+                    else -> opt.title.substringBefore(" ")
+                }
                 add(
                     MoreActionItem(
-                        label = opt.title.substringBefore(" "),
+                        label = shortLabel,
                         badgeText = "${opt.defaultMax}P",
                         testTagName = "more_action_board_${opt.hubId}",
-                        icon = { Text(text = opt.emoji, fontSize = 20.sp) },
+                        icon = {
+                            com.example.ui.screens.games.GameMiniArtworkBadge(
+                                gameId = opt.hubId,
+                                accent = com.example.ui.screens.games.gameAccentColor(opt.hubId),
+                                cornerRadius = 14.dp,
+                                iconSize = 24.dp,
+                                modifier = Modifier.size(48.dp)
+                            )
+                        },
                         onClick = {
                             onDismiss()
                             onStartBoardGameQuick(opt.hubId, opt.defaultMax)
@@ -1325,17 +1338,6 @@ fun YeetalkMoreBottomSheetContent(
                 )
             }
         }
-        add(
-            MoreActionItem(
-                label = "Bubble",
-                testTagName = "more_action_bubble",
-                icon = { Soft3DFloatingBubble(modifier = Modifier.size(26.dp)) },
-                onClick = {
-                    onDismiss()
-                    onBubbleClick()
-                }
-            )
-        )
     }
 
     val toolActions = buildList {
@@ -1378,6 +1380,17 @@ fun YeetalkMoreBottomSheetContent(
                 onClick = {
                     onDismiss()
                     onMessagesClick()
+                }
+            )
+        )
+        add(
+            MoreActionItem(
+                label = "Bubble",
+                testTagName = "more_action_bubble",
+                icon = { Soft3DFloatingBubble(modifier = Modifier.size(26.dp)) },
+                onClick = {
+                    onDismiss()
+                    onBubbleClick()
                 }
             )
         )

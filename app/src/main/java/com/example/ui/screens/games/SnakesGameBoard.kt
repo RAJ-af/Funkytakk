@@ -212,21 +212,11 @@ fun SnakesGameBoard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     state.dice?.let { d ->
-                        Box(
-                            modifier = Modifier
-                                .size(if (compactMode) 40.dp else 44.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(funkyColors.soft)
-                                .border(1.dp, funkyColors.line, RoundedCornerShape(14.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "$d",
-                                fontSize = if (compactMode) 16.sp else 18.sp,
-                                fontWeight = FontWeight.Black,
-                                color = funkyColors.ink
-                            )
-                        }
+                        GameDieFace(
+                            value = d,
+                            accent = gameAccentColor("snakes"),
+                            size = if (compactMode) 40.dp else 46.dp
+                        )
                     }
                     if (!viaText.isNullOrBlank()) {
                         Text(

@@ -800,13 +800,35 @@ fun StoryViewersSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 22.dp)
         ) {
-            Text(
-                text = stringResource(R.string.story_viewers_title),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = funkyColors.ink,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.story_viewers_title),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = funkyColors.ink
+                )
+                if (!isLoading) {
+                    Surface(
+                        shape = RoundedCornerShape(100.dp),
+                        color = funkyColors.soft,
+                        border = BorderStroke(0.6.dp, funkyColors.line)
+                    ) {
+                        Text(
+                            text = "${viewers.size}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = funkyColors.ink,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
             when {
                 isLoading -> {
                     Box(
@@ -819,17 +841,25 @@ fun StoryViewersSheet(
                     }
                 }
                 viewers.isEmpty() -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(110.dp),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = funkyColors.soft.copy(alpha = 0.55f),
+                        border = BorderStroke(0.8.dp, funkyColors.line),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = stringResource(R.string.story_no_viewers_yet),
-                            color = funkyColors.mute,
-                            fontSize = 14.sp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(104.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.story_no_viewers_yet),
+                                color = funkyColors.mute,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
                 else -> {
@@ -857,7 +887,7 @@ fun StoryViewersSheet(
                                         contentDescription = viewer.name,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .size(40.dp)
+                                            .size(42.dp)
                                             .clip(CircleShape)
                                             .background(funkyColors.soft)
                                     )
@@ -880,7 +910,17 @@ fun StoryViewersSheet(
                                     }
                                 }
                                 if (!viewer.reaction.isNullOrBlank()) {
-                                    Text(text = viewer.reaction, fontSize = 20.sp)
+                                    Surface(
+                                        shape = RoundedCornerShape(100.dp),
+                                        color = funkyColors.soft,
+                                        border = BorderStroke(0.6.dp, funkyColors.line)
+                                    ) {
+                                        Text(
+                                            text = viewer.reaction,
+                                            fontSize = 17.sp,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

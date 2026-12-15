@@ -3,6 +3,8 @@ package com.example.ui.screens.games
 import android.media.AudioManager
 import android.view.SoundEffectConstants
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -297,62 +299,71 @@ fun CarromGameBoard(
         verticalArrangement = Arrangement.spacedBy(if (compactMode) 6.dp else 8.dp)
     ) {
         // Queen status + pocketed count chips
-        Row(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = boardMaxWidth),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            shape = RoundedCornerShape(16.dp),
+            color = funkyColors.glassSurfaceColor(0.84f),
+            border = BorderStroke(0.8.dp, funkyColors.line)
         ) {
-            PocketDiscsRow(
-                label = players.firstOrNull { it.seat == oppViewSeat }?.name ?: "Opponent",
-                count = topDoneCount,
-                discColor = if (oppViewSeat == 0) Color(0xFFF8FAFC) else Color(0xFF1E293B),
-                borderColor = funkyColors.line
-            )
-
-            // Queen Status Chip
-            val queenLabel = when (state.queen.st) {
-                "pending" -> stringResource(R.string.carrom_queen_pending)
-                "pocketed" -> stringResource(R.string.carrom_queen_pocketed)
-                else -> stringResource(R.string.carrom_queen_board)
-            }
-            val queenChipColor = when (state.queen.st) {
-                "pending" -> Color(0xFFF59E0B)
-                "pocketed" -> Color(0xFFEF4444)
-                else -> funkyColors.mute
-            }
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = queenChipColor.copy(alpha = 0.16f),
-                border = BorderStroke(0.8.dp, queenChipColor.copy(alpha = 0.55f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFEF4444))
-                    )
-                    Text(
-                        text = queenLabel,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = funkyColors.ink
-                    )
-                }
-            }
+                PocketDiscsRow(
+                    label = players.firstOrNull { it.seat == oppViewSeat }?.name ?: "Opponent",
+                    count = topDoneCount,
+                    discColor = if (oppViewSeat == 0) Color(0xFFF8FAFC) else Color(0xFF1E293B),
+                    borderColor = funkyColors.line
+                )
 
-            PocketDiscsRow(
-                label = bottomLabel,
-                count = bottomDoneCount,
-                discColor = if (effectiveViewSeat == 0) Color(0xFFF8FAFC) else Color(0xFF1E293B),
-                borderColor = funkyColors.line
-            )
+                // Queen Status Chip
+                val queenLabel = when (state.queen.st) {
+                    "pending" -> stringResource(R.string.carrom_queen_pending)
+                    "pocketed" -> stringResource(R.string.carrom_queen_pocketed)
+                    else -> stringResource(R.string.carrom_queen_board)
+                }
+                val queenChipColor = when (state.queen.st) {
+                    "pending" -> Color(0xFFF59E0B)
+                    "pocketed" -> Color(0xFFEF4444)
+                    else -> funkyColors.mute
+                }
+                Surface(
+                    shape = RoundedCornerShape(100.dp),
+                    color = queenChipColor.copy(alpha = 0.15f),
+                    border = BorderStroke(0.8.dp, queenChipColor.copy(alpha = 0.50f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFEF4444))
+                        )
+                        Text(
+                            text = queenLabel,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = funkyColors.ink
+                        )
+                    }
+                }
+
+                PocketDiscsRow(
+                    label = bottomLabel,
+                    count = bottomDoneCount,
+                    discColor = if (effectiveViewSeat == 0) Color(0xFFF8FAFC) else Color(0xFF1E293B),
+                    borderColor = funkyColors.line
+                )
+            }
         }
 
         // Main Square 1000x1000 Carrom Board Canvas
@@ -661,9 +672,14 @@ fun CarromGameBoard(
                             color = if (aimPower >= 0.05f) funkyColors.inkAccent else funkyColors.mute
                         )
                         if (aimPower >= 0.05f) {
+                            val animatedPower by animateFloatAsState(
+                                targetValue = aimPower.coerceIn(0f, 1f),
+                                animationSpec = tween(75),
+                                label = "carromPowerFill"
+                            )
                             Box(
                                 modifier = Modifier
-                                    .width(84.dp)
+                                    .width(92.dp)
                                     .height(7.dp)
                                     .clip(CircleShape)
                                     .background(funkyColors.soft)
@@ -671,7 +687,7 @@ fun CarromGameBoard(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxHeight()
-                                        .fillMaxWidth(aimPower)
+                                        .fillMaxWidth(animatedPower)
                                         .clip(CircleShape)
                                         .background(
                                             when {

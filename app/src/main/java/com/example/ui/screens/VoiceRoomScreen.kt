@@ -3481,6 +3481,8 @@ fun VoiceRoomScreen(
             val currentParticipant = participantsData.find { it.user_id == currentUserId }
             val isCurrentUserSpeakerOrHost = (currentUserId == roomHostId || currentParticipant?.role == "speaker" || speakerSeats.any { it.userId == currentUserId })
             val isHostOrModerator = (currentUserId == roomHostId || currentParticipant?.role == "host" || currentParticipant?.role == "moderator")
+            val myRoleInRoom = myParticipant?.role ?: if (isCurrentUserHost) "speaker" else "listener"
+            val isListenerInRoom = !isCurrentUserHost && (myRoleInRoom == "listener")
 
             if (isInRoomStageExpanded && hasInRoomBoardGame) {
                 YeetalkCompactSpeakerStrip(
@@ -3494,6 +3496,18 @@ fun VoiceRoomScreen(
                                 flagCode = sp.flagCode,
                                 role = if (sp.isHost) "host" else "speaker"
                             )
+                        }
+                    },
+                    isListener = isListenerInRoom,
+                    isSpeakerRequestPending = isSpeakerRequestPending || mySpeakerRequestStatus == "pending",
+                    isMicOn = isMicOn,
+                    onQuickMicAction = {
+                        if (isListenerInRoom) {
+                            handleRequestSpeakerSeat()
+                        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            com.example.realtime.RoomMicController.toggleMic(context)
                         }
                     }
                 )
@@ -3666,6 +3680,15 @@ fun VoiceRoomScreen(
                     compactForKeyboard = isWatchingScreenShare
                 )
 
+                if (hasInRoomBoardGame && activeBoardVroom != null && !isInRoomStageMinimized) {
+                    InRoomGameBanner(
+                        vroom = activeBoardVroom,
+                        currentUserId = currentUserId,
+                        isDarkMode = effectiveDarkMode,
+                        onActionClick = openOrJoinInRoomBoardGame
+                    )
+                }
+
                 // 3. MINIMAL COMPACT CHAT LOG ROW (flexes cleanly above keyboard without shrinking PFPs)
                 val speakerIdsSet = remember(speakers) {
                     speakers.map { it.userId }.filter { it.isNotBlank() }.toSet()
@@ -3696,15 +3719,6 @@ fun VoiceRoomScreen(
                         isCurrentUserHost = (currentUserId == roomHostId && currentUserId.isNotBlank()),
                         speakerUserIds = speakerIdsSet,
                         onInviteUserToMic = handleInviteToMic
-                    )
-                }
-
-                if (hasInRoomBoardGame && activeBoardVroom != null && !isInRoomStageMinimized) {
-                    InRoomGameBanner(
-                        vroom = activeBoardVroom,
-                        currentUserId = currentUserId,
-                        isDarkMode = effectiveDarkMode,
-                        onActionClick = openOrJoinInRoomBoardGame
                     )
                 }
             }
@@ -3835,8 +3849,6 @@ fun VoiceRoomScreen(
                 else -> "Say something..."
             }
             val unreadDmCount = remember(privateChats) { privateChats.sumOf { it.unreadCount } }
-            val myRoleInRoom = myParticipant?.role ?: if (isCurrentUserHost) "speaker" else "listener"
-            val isListenerInRoom = !isCurrentUserHost && (myRoleInRoom == "listener")
 
             YeetalkBottomBar(
                 chatInputValue = chatInputValue,
