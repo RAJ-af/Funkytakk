@@ -3,19 +3,20 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -61,8 +62,8 @@ object YeetalkStageSizing {
         @Suppress("UNUSED_PARAMETER") isImeVisible: Boolean = false
     ): Int = when {
         isWatchingScreenShare -> 54
-        speakerCount <= 1 -> 100
-        speakerCount <= 4 -> 74
+        speakerCount <= 1 -> 104
+        speakerCount <= 4 -> 76
         else -> 64
     }
 }
@@ -173,9 +174,6 @@ fun SpeakerSeatsGrid(
         }
     }
 
-    // Dynamic YeeTalk stage:
-    // - 1 user -> ONLY 1 centered speaker (no empty placeholder circles!)
-    // - 2..8 speakers -> dynamic rows of 4, plus at most 1 compact "Apply" mic circle when listener can apply
     val stageSlots = remember(allSpeakers, isCurrentUserSpeakerOrHost) {
         buildList {
             allSpeakers.forEachIndexed { idx, speaker ->
@@ -188,7 +186,6 @@ fun SpeakerSeatsGrid(
     }
 
     val isSoloStage = allSpeakers.size == 1 && stageSlots.size == 1
-    // Only compact when watching live screen share; NEVER shrink speaker PFPs when keyboard/chat opens
     val avatarSize = YeetalkStageSizing.computeAvatarSizeDp(
         speakerCount = allSpeakers.size,
         isWatchingScreenShare = compactForKeyboard,
@@ -199,7 +196,7 @@ fun SpeakerSeatsGrid(
         modifier = Modifier
             .fillMaxWidth()
             .padding(
-                vertical = if (compactForKeyboard) 4.dp else if (isSoloStage) 20.dp else 10.dp,
+                vertical = if (compactForKeyboard) 4.dp else if (isSoloStage) 18.dp else 10.dp,
                 horizontal = 12.dp
             )
             .testTag("room_speaker_stage"),
@@ -215,6 +212,7 @@ fun SpeakerSeatsGrid(
                 reactions = speakerReactions[solo.name] ?: emptyList(),
                 theme = currentTheme,
                 isDarkMode = isRoomDarkMode,
+                isSoloSpotlight = true,
                 onReactionComplete = { rid ->
                     speakerReactions[solo.name] = (speakerReactions[solo.name] ?: emptyList()).filter { it.id != rid }
                 },
@@ -242,7 +240,7 @@ fun SpeakerSeatsGrid(
                                     reactions = speakerReactions[sp.name] ?: emptyList(),
                                     theme = currentTheme,
                                     isDarkMode = isRoomDarkMode,
-                                    modifier = Modifier.widthIn(min = 72.dp, max = 86.dp),
+                                    modifier = Modifier.widthIn(min = 74.dp, max = 88.dp),
                                     onReactionComplete = { rid ->
                                         speakerReactions[sp.name] = (speakerReactions[sp.name] ?: emptyList()).filter { it.id != rid }
                                     },
@@ -258,7 +256,7 @@ fun SpeakerSeatsGrid(
                                     theme = currentTheme,
                                     isDarkMode = isRoomDarkMode,
                                     isSpeakerRequestPending = isSpeakerRequestPending,
-                                    modifier = Modifier.widthIn(min = 72.dp, max = 86.dp),
+                                    modifier = Modifier.widthIn(min = 74.dp, max = 88.dp),
                                     onClick = {
                                         if (isSpeakerRequestPending) {
                                             Toast.makeText(
@@ -290,19 +288,19 @@ private fun YeetalkApplySeatItem(
     onClick: () -> Unit
 ) {
     val circleBg = when {
-        isSpeakerRequestPending -> Color(0xFFF59E0B).copy(alpha = if (isDarkMode) 0.24f else 0.18f)
-        isDarkMode -> Color.White.copy(alpha = 0.14f)
-        else -> Color.Black.copy(alpha = 0.08f)
+        isSpeakerRequestPending -> Color(0xFFF59E0B).copy(alpha = if (isDarkMode) 0.24f else 0.16f)
+        isDarkMode -> Color(0x990A101E)
+        else -> Color.White.copy(alpha = 0.72f)
     }
     val circleBorder = when {
-        isSpeakerRequestPending -> Color(0xFFFBBF24).copy(alpha = 0.65f)
-        isDarkMode -> Color.White.copy(alpha = 0.18f)
-        else -> Color.Black.copy(alpha = 0.10f)
+        isSpeakerRequestPending -> Color(0xFFFBBF24).copy(alpha = 0.70f)
+        isDarkMode -> Color.White.copy(alpha = 0.20f)
+        else -> Color(0xFFCBD5E1)
     }
     val iconTint = when {
         isSpeakerRequestPending -> Color(0xFFFBBF24)
         isDarkMode -> Color.White.copy(alpha = 0.90f)
-        else -> theme.primaryTextColor.copy(alpha = 0.78f)
+        else -> theme.primaryTextColor.copy(alpha = 0.80f)
     }
     val labelText = stringResource(
         if (isSpeakerRequestPending) R.string.room_requested_seat else R.string.room_apply_seat
@@ -337,15 +335,22 @@ private fun YeetalkApplySeatItem(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = labelText,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (isSpeakerRequestPending) Color(0xFFFBBF24) else theme.secondaryTextColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Spacer(modifier = Modifier.height(7.dp))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (isDarkMode) Color(0x9E090E18) else Color.White.copy(alpha = 0.86f),
+            border = BorderStroke(0.6.dp, circleBorder)
+        ) {
+            Text(
+                text = labelText,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isSpeakerRequestPending) Color(0xFFFBBF24) else theme.secondaryTextColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
     }
 }
 
@@ -356,7 +361,8 @@ fun VoiceSpeakerItem(
     theme: RoomTheme? = null,
     isDarkMode: Boolean = false,
     seatNumber: Int = 1,
-    avatarSize: Dp = if (speaker.isCenter) 74.dp else 60.dp,
+    avatarSize: Dp = if (speaker.isCenter) 76.dp else 62.dp,
+    isSoloSpotlight: Boolean = false,
     modifier: Modifier = Modifier,
     onReactionComplete: (Long) -> Unit = {},
     onClick: () -> Unit = {}
@@ -367,31 +373,40 @@ fun VoiceSpeakerItem(
 
     val infiniteTransition = rememberInfiniteTransition(label = "speakerWave")
     val speakPulse by infiniteTransition.animateFloat(
-        initialValue = 0.97f,
-        targetValue = 1.12f,
+        initialValue = 0.98f,
+        targetValue = 1.15f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 860, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "speakPulse"
     )
     val haloAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.10f,
+        initialValue = 0.48f,
+        targetValue = 0.08f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 860, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "haloAlpha"
     )
 
+    val isSpeakingLive = speaker.isSpeaking && !speaker.isMuted && !speaker.isHostAway
+    val pillBg = if (effectiveDark) Color(0xB3090E1A) else Color.White.copy(alpha = 0.90f)
+    val pillBorder = when {
+        isSpeakingLive -> Color(0xFF34D399).copy(alpha = 0.72f)
+        effectiveDark -> Color.White.copy(alpha = 0.14f)
+        else -> Color(0xFFE2E8F0)
+    }
+
     val seatBadgeBg = when {
-        speaker.isSpeaking && !speaker.isMuted -> Color(0xFFFACC15)
-        effectiveDark -> Color.White.copy(alpha = 0.22f)
-        else -> Color(0xFF0F172A).copy(alpha = 0.16f)
+        isSpeakingLive -> Color(0xFFBBEF1F)
+        speaker.isHost -> ChillGoldIcon
+        effectiveDark -> Color.White.copy(alpha = 0.18f)
+        else -> Color(0xFF0F172A).copy(alpha = 0.10f)
     }
     val seatBadgeText = when {
-        speaker.isSpeaking && !speaker.isMuted -> Color(0xFF1E1B18)
+        isSpeakingLive || speaker.isHost -> Color(0xFF1E1B18)
         effectiveDark -> Color.White
         else -> Color(0xFF0F172A)
     }
@@ -402,7 +417,7 @@ fun VoiceSpeakerItem(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .onGloballyPositioned { coords ->
                 if (speaker.userId.isNotBlank()) {
                     SeatPositionRegistry.updatePosition(speaker.userId, coords)
@@ -416,17 +431,33 @@ fun VoiceSpeakerItem(
             .testTag("room_speaker_seat_${seatNumber}")
     ) {
         Box(contentAlignment = Alignment.Center) {
-            if (speaker.isSpeaking && !speaker.isMuted && !speaker.isHostAway) {
+            if (isSoloSpotlight) {
                 Box(
                     modifier = Modifier
-                        .size(avatarSize + 12.dp)
+                        .size(avatarSize + 36.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    micIconTint.copy(alpha = if (effectiveDark) 0.18f else 0.12f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+            }
+
+            if (isSpeakingLive) {
+                Box(
+                    modifier = Modifier
+                        .size(avatarSize + 14.dp)
                         .scale(speakPulse)
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    Color(0xFF5EEAD4).copy(alpha = haloAlpha),
-                                    micIconTint.copy(alpha = haloAlpha * 0.6f),
+                                    Color(0xFF34D399).copy(alpha = haloAlpha),
+                                    micIconTint.copy(alpha = haloAlpha * 0.5f),
                                     Color.Transparent
                                 )
                             )
@@ -437,7 +468,7 @@ fun VoiceSpeakerItem(
             com.example.ui.components.PresenceAvatar(
                 avatarUrl = speaker.imageUrl,
                 size = avatarSize,
-                isSpeaking = speaker.isSpeaking && !speaker.isMuted && !speaker.isHostAway,
+                isSpeaking = isSpeakingLive,
                 isOnline = !speaker.isHostAway,
                 countryCode = speaker.flagCode.ifBlank { null },
                 userId = speaker.userId,
@@ -453,18 +484,17 @@ fun VoiceSpeakerItem(
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFFF59E0B))
                         .border(0.8.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
                 ) {
                     Text(
                         text = "AWAY",
                         color = Color(0xFF1E1B18),
-                        fontSize = 7.5.sp,
+                        fontSize = 8.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
             }
 
-            // Speaker reactions pop right at the center of the avatar (Yeetalk style)
             reactions.forEach { reaction ->
                 key(reaction.id) {
                     FloatingSpeakerEmoji(url = reaction.url, onComplete = { onReactionComplete(reaction.id) })
@@ -474,51 +504,51 @@ fun VoiceSpeakerItem(
 
         Spacer(modifier = Modifier.height(7.dp))
 
-        // YeeTalk-style single minimalist line: [Level / #] Name [tiny muted mic]
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.widthIn(max = 132.dp)
+        // Clean frosted nameplate pill: [Level] Name [muted mic]
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = pillBg,
+            border = BorderStroke(0.75.dp, pillBorder)
         ) {
-            Box(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 17.dp, minHeight = 16.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(seatBadgeBg)
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center
+                    .widthIn(max = if (isSoloSpotlight) 168.dp else 118.dp)
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
-                Text(
-                    text = "${speakerLevel ?: seatNumber}",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = seatBadgeText,
-                    lineHeight = 10.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(5.dp))
-            Box(modifier = Modifier.weight(1f, fill = false)) {
-                com.example.store.DecoratedUserName(
-                    userId = speaker.userId,
-                    name = speaker.name,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    defaultColor = primaryTextColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (speaker.isMuted || speaker.isHostAway) {
-                Spacer(modifier = Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (effectiveDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.08f))
-                        .padding(3.dp),
+                        .defaultMinSize(minWidth = 16.dp, minHeight = 15.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(seatBadgeBg)
+                        .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    Text(
+                        text = "${speakerLevel ?: seatNumber}",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = seatBadgeText,
+                        lineHeight = 10.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(5.dp))
+                Box(modifier = Modifier.weight(1f, fill = false)) {
+                    com.example.store.DecoratedUserName(
+                        userId = speaker.userId,
+                        name = speaker.name,
+                        fontSize = if (isSoloSpotlight) 12.5.sp else 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        defaultColor = primaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (speaker.isMuted || speaker.isHostAway) {
+                    Spacer(modifier = Modifier.width(4.dp))
                     CustomMicIcon(
-                        tint = if (effectiveDark) Color.White.copy(alpha = 0.78f) else Color(0xFF64748B),
+                        tint = Color(0xFFF87171),
                         isMuted = true,
                         modifier = Modifier.size(10.dp)
                     )

@@ -2990,33 +2990,25 @@ fun VoiceRoomScreen(
                 }
             }
 
-            // Subtle atmospheric bottom scrim to preserve wallpaper depth while keeping chat legible
-            val darkScrimBase = if (rawTheme.isNeonLuxe) Color(0xFF0D0303) else Color.Black
+            // Subtle atmospheric top vignette + bottom depth scrim to preserve wallpaper depth while keeping stage & chat legible
+            val darkScrimBase = if (rawTheme.isNeonLuxe) Color(0xFF0D0303) else Color(0xFF060912)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         if (rawTheme.isDark) {
                             Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    darkScrimBase.copy(alpha = 0.22f),
-                                    darkScrimBase.copy(alpha = 0.48f),
-                                    darkScrimBase.copy(alpha = 0.68f)
-                                ),
-                                startY = 300f,
-                                endY = 2200f
+                                0.0f to darkScrimBase.copy(alpha = 0.42f),
+                                0.20f to darkScrimBase.copy(alpha = 0.14f),
+                                0.55f to darkScrimBase.copy(alpha = 0.24f),
+                                1.0f to darkScrimBase.copy(alpha = 0.72f)
                             )
                         } else {
                             Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.White.copy(alpha = 0.35f),
-                                    Color.White.copy(alpha = 0.72f),
-                                    Color.White.copy(alpha = 0.88f)
-                                ),
-                                startY = 300f,
-                                endY = 2200f
+                                0.0f to Color.White.copy(alpha = 0.28f),
+                                0.22f to Color.Transparent,
+                                0.62f to Color.White.copy(alpha = 0.48f),
+                                1.0f to Color.White.copy(alpha = 0.88f)
                             )
                         }
                     )
@@ -3120,52 +3112,53 @@ fun VoiceRoomScreen(
             Spacer(modifier = Modifier.height(if (isImeVisible) 4.dp else 10.dp))
 
             if (hostAwaySecondsLeft != null && hostAwaySecondsLeft!! > 0) {
-                Card(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7)),
-                    border = BorderStroke(1.dp, Color(0xFFFDE68A))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (effectiveDarkMode) Color(0xD9291E0B) else Color(0xFFFEF3C7),
+                    border = BorderStroke(0.9.dp, Color(0xFFF59E0B).copy(alpha = 0.55f))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SoftHourglassIcon(size = 18.dp, color = Color(0xFFB45309))
+                        SoftHourglassIcon(
+                            size = 16.dp,
+                            color = if (effectiveDarkMode) Color(0xFFFBBF24) else Color(0xFFB45309)
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
                         val mins = hostAwaySecondsLeft!! / 60
                         val secs = hostAwaySecondsLeft!! % 60
                         Text(
-                            text = "Host is away - room closes in ${String.format("%d:%02d", mins, secs)}",
-                            fontSize = 13.sp,
+                            text = "Host is away · closes in ${String.format("%d:%02d", mins, secs)}",
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFB45309)
+                            color = if (effectiveDarkMode) Color(0xFFFDE68A) else Color(0xFFB45309)
                         )
                     }
                 }
             }
 
             if (isPrivateRoomState) {
-                Card(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (effectiveDarkMode) Color(0xFF1E293B) else Color(0xFFFFFBEB)
-                    ),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (effectiveDarkMode) Color(0xCC0D1424) else Color.White.copy(alpha = 0.90f),
                     border = BorderStroke(
-                        width = 1.dp,
-                        color = if (effectiveDarkMode) Color(0xFF334155) else Color(0xFFFEF3C7)
+                        width = 0.9.dp,
+                        color = if (effectiveDarkMode) Color(0xFFFBBF24).copy(alpha = 0.35f) else Color(0xFFFDE68A)
                     )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -3173,44 +3166,52 @@ fun VoiceRoomScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            FunkyLockIcon(
-                                color = if (effectiveDarkMode) Color(0xFFFBBF24) else Color(0xFFB45309),
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF59E0B).copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                FunkyLockIcon(
+                                    color = if (effectiveDarkMode) Color(0xFFFBBF24) else Color(0xFFB45309),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
                                     text = "Private Room Code",
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (effectiveDarkMode) Color.LightGray else Color.Gray
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (effectiveDarkMode) Color.White.copy(alpha = 0.65f) else Color(0xFF64748B)
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = joinCodeState.ifEmpty { "------" },
-                                    fontSize = 18.sp,
+                                    fontSize = 16.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (effectiveDarkMode) Color.White else Color.Black,
+                                    color = if (effectiveDarkMode) Color.White else Color(0xFF0F172A),
                                     letterSpacing = 2.sp
                                 )
                             }
                         }
 
-                        // Copy / Share button
-                        androidx.compose.material3.IconButton(
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                val clip = android.content.ClipData.newPlainText("Join Code", joinCodeState)
-                                clipboard.setPrimaryClip(clip)
-                                Toast.makeText(context, "Join code copied! Share with your friends.", Toast.LENGTH_SHORT).show()
-                            },
+                        Box(
                             modifier = Modifier
-                                .size(36.dp)
-                                .background(if (effectiveDarkMode) Color.White.copy(alpha = 0.1f) else Color.White, CircleShape)
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(if (effectiveDarkMode) Color.White.copy(alpha = 0.12f) else Color(0xFFF1F5F9))
+                                .clickable {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    val clip = android.content.ClipData.newPlainText("Join Code", joinCodeState)
+                                    clipboard.setPrimaryClip(clip)
+                                    Toast.makeText(context, "Join code copied! Share with your friends.", Toast.LENGTH_SHORT).show()
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             SoftShareIcon(
                                 size = 16.dp,
-                                color = if (effectiveDarkMode) Color.White else Color.Black
+                                color = if (effectiveDarkMode) Color.White else Color(0xFF0F172A)
                             )
                         }
                     }
@@ -3222,15 +3223,15 @@ fun VoiceRoomScreen(
                 is com.example.voice.VoiceConnectionState.Connecting -> {
                     VoiceConnectionBanner(
                         text = "Connecting voice...",
-                        backgroundColor = Color(0xFF1E293B).copy(alpha = 0.9f),
-                        textColor = Color(0xFF94A3B8),
+                        backgroundColor = Color(0xCC0D1424),
+                        textColor = Color(0xFFCBD5E1),
                         isLoading = true
                     )
                 }
                 is com.example.voice.VoiceConnectionState.Reconnecting -> {
                     VoiceConnectionBanner(
                         text = "Reconnecting voice...",
-                        backgroundColor = Color(0xFF78350F).copy(alpha = 0.9f),
+                        backgroundColor = Color(0xD9451A03),
                         textColor = Color(0xFFFDE68A),
                         isLoading = true
                     )
@@ -3238,7 +3239,7 @@ fun VoiceRoomScreen(
                 is com.example.voice.VoiceConnectionState.Failed -> {
                     VoiceConnectionBanner(
                         text = vState.reason.ifBlank { "Voice connection failed, tap to retry" },
-                        backgroundColor = Color(0xFF7F1D1D).copy(alpha = 0.95f),
+                        backgroundColor = Color(0xE07F1D1D),
                         textColor = Color(0xFFFECACA),
                         showRetry = true,
                         onRetry = { voiceSession?.retry() }
@@ -3250,23 +3251,21 @@ fun VoiceRoomScreen(
             // Host In-Room Pending Requests Banner
             if (currentUserId == roomHostId && pendingSpeakerRequests.isNotEmpty()) {
                 val firstReq = pendingSpeakerRequests.first()
-                Card(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (effectiveDarkMode) Color(0xFF261E10) else Color(0xFFFFFBEB)
-                    ),
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (effectiveDarkMode) Color(0xDB1C160C) else Color(0xFFFFFBEB),
                     border = BorderStroke(
-                        width = 1.dp,
-                        color = ChillGoldIcon.copy(alpha = 0.8f)
+                        width = 0.9.dp,
+                        color = ChillGoldIcon.copy(alpha = 0.72f)
                     )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -3312,7 +3311,7 @@ fun VoiceRoomScreen(
                                 Text(
                                     text = "Requested to speak",
                                     fontSize = 11.sp,
-                                    color = if (effectiveDarkMode) Color.White.copy(alpha = 0.6f) else Color(0xFF92400E)
+                                    color = if (effectiveDarkMode) Color.White.copy(alpha = 0.68f) else Color(0xFF92400E)
                                 )
                             }
                         }
@@ -3321,55 +3320,51 @@ fun VoiceRoomScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Decline button
                             Box(
                                 modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(
-                                        if (effectiveDarkMode) Color.White.copy(alpha = 0.1f) else Color(0xFFF1F5F9),
-                                        RoundedCornerShape(8.dp)
+                                        if (effectiveDarkMode) Color.White.copy(alpha = 0.12f) else Color(0xFFF1F5F9)
                                     )
                                     .clickable {
                                         viewModel?.respondToSpeakerRequest(firstReq.id, false, context)
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
                             ) {
                                 Text(
                                     text = "Decline",
-                                    fontSize = 11.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (effectiveDarkMode) Color.White.copy(alpha = 0.75f) else Color(0xFF475569)
+                                    color = if (effectiveDarkMode) Color.White.copy(alpha = 0.80f) else Color(0xFF475569)
                                 )
                             }
 
-                            // Accept button
                             Box(
                                 modifier = Modifier
-                                    .background(
-                                        ChillGoldIcon,
-                                        RoundedCornerShape(8.dp)
-                                    )
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ChillGoldIcon)
                                     .clickable {
                                         viewModel?.respondToSpeakerRequest(firstReq.id, true, context)
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
                             ) {
                                 Text(
                                     text = "Accept",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.Black
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF1E1B18)
                                 )
                             }
 
                             if (pendingSpeakerRequests.size > 1) {
                                 Text(
-                                    text = "View all",
-                                    fontSize = 11.sp,
+                                    text = "All",
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = ChillGoldIcon,
                                     modifier = Modifier
                                         .clickable { showPeopleSheet = true }
-                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                        .padding(horizontal = 4.dp, vertical = 6.dp)
                                 )
                             }
                         }
@@ -4718,65 +4713,101 @@ fun VoiceRoomScreen(
         }
     }
 
-    // 5) Voice Room Person Action Sheet (from clicking speakers or participants)
+    // 5) Voice Room Person Action Sheet (Modern profile card bottom sheet)
     selectedPersonTarget?.let { target ->
         val currentTheme = roomThemes[selectedThemeIndex]
         val isTargetBlocked = blockedUserIds.contains(target.userId)
+        val sheetBg = if (currentTheme.isDark) Color(0xFF0E1320) else Color.White
+        val sheetCardBg = if (currentTheme.isDark) Color.White.copy(alpha = 0.07f) else Color(0xFFF8FAFC)
+        val sheetBorder = if (currentTheme.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
+        val sheetText = if (currentTheme.isDark) Color.White else Color(0xFF0F172A)
+        val sheetMuted = if (currentTheme.isDark) Color.White.copy(alpha = 0.64f) else Color(0xFF64748B)
+
         ModalBottomSheet(
             onDismissRequest = { selectedPersonTarget = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = currentTheme.startColor,
+            containerColor = sheetBg,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                    .padding(horizontal = 22.dp, vertical = 12.dp)
+                    .padding(bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                com.example.ui.components.PresenceAvatar(
-                    avatarUrl = target.imageUrl,
-                    size = 76.dp,
-                    isOnline = true,
-                    countryCode = target.flagCode,
-                    userId = target.userId,
-                    showFlagBadge = true,
-                    enableFrameAnimation = true
-                )
-                Spacer(modifier = Modifier.height(12.dp))
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        currentTheme.accentColor.copy(alpha = 0.24f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                    com.example.ui.components.PresenceAvatar(
+                        avatarUrl = target.imageUrl,
+                        size = 76.dp,
+                        isOnline = true,
+                        countryCode = target.flagCode,
+                        userId = target.userId,
+                        showFlagBadge = true,
+                        enableFrameAnimation = true
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 com.example.store.DecoratedUserName(
                     userId = target.userId,
                     name = target.name,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    defaultColor = if (currentTheme.isDark) Color.White else Color.Black
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    defaultColor = sheetText
                 )
+                Spacer(modifier = Modifier.height(6.dp))
                 val targetLevelInfo = com.example.ui.components.rememberUserLevelInfo(target.userId)
-                if (targetLevelInfo != null) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Lv ${targetLevelInfo.level} · ${targetLevelInfo.title}",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (currentTheme.isDark) Color.White.copy(alpha = 0.65f) else Color(0xFF64748B)
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(100.dp),
+                        color = sheetCardBg,
+                        border = BorderStroke(0.75.dp, sheetBorder)
+                    ) {
+                        Text(
+                            text = target.role.replaceFirstChar { it.uppercase() },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = sheetMuted,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (targetLevelInfo != null) {
+                        Surface(
+                            shape = RoundedCornerShape(100.dp),
+                            color = currentTheme.accentColor.copy(alpha = 0.14f),
+                            border = BorderStroke(0.75.dp, currentTheme.accentColor.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = "Lv ${targetLevelInfo.level} · ${targetLevelInfo.title}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (currentTheme.isDark) currentTheme.accentColor else Color(0xFF0F172A),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = target.role.replaceFirstChar { it.uppercase() },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (currentTheme.isDark) Color.White.copy(alpha = 0.65f) else Color.Gray
-                )
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 if (!isTargetBlocked) {
-                    ModerationActionButton(
-                        label = "Send Message",
-                        iconText = "💬",
-                        containerColor = if (currentTheme.isDark) Color(0xFF2A2B3D) else Color(0xFFF3F4F6),
-                        textColor = if (currentTheme.isDark) Color.White else Color.Black,
+                    Surface(
                         onClick = {
                             oneToOneChatUser = PrivateChatItem(
                                 target.userId,
@@ -4791,30 +4822,62 @@ fun VoiceRoomScreen(
                             )
                             selectedPersonTarget = null
                             showOneToOneChatSheet = true
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = sheetCardBg,
+                        border = BorderStroke(0.8.dp, sheetBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CustomChatBubbleIcon(tint = sheetText, modifier = Modifier.size(19.dp))
+                            Text(
+                                text = "Send Message",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = sheetText
+                            )
                         }
-                    )
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    ModerationActionButton(
-                        label = "Send Gift",
-                        iconText = "🎁",
-                        containerColor = if (currentTheme.isDark) Color(0xFF332A1E) else Color(0xFFFEF3C7),
-                        textColor = Color(0xFFD97706),
+                    Surface(
                         onClick = {
                             giftTargetUserId = target.userId
                             selectedPersonTarget = null
                             showGiftSheet = true
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFF59E0B).copy(alpha = if (currentTheme.isDark) 0.14f else 0.12f),
+                        border = BorderStroke(0.8.dp, Color(0xFFF59E0B).copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CustomGiftBoxIcon(tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
+                            Text(
+                                text = "Send Gift",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (currentTheme.isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+                            )
                         }
-                    )
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 if (isTargetBlocked) {
-                    ModerationActionButton(
-                        label = "Unblock",
-                        iconText = "🔓",
-                        containerColor = if (currentTheme.isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9),
-                        textColor = if (currentTheme.isDark) Color.White else Color(0xFF0F172A),
+                    Surface(
                         onClick = {
                             scope.launch {
                                 com.example.repository.BlockRepository.unblockUser(context, target.userId)
@@ -4826,20 +4889,53 @@ fun VoiceRoomScreen(
                                         Toast.makeText(context, it.message ?: "Failed to unblock user.", Toast.LENGTH_SHORT).show()
                                     }
                             }
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = sheetCardBg,
+                        border = BorderStroke(0.8.dp, sheetBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            FunkyLockIcon(color = sheetText, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Unblock",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = sheetText
+                            )
                         }
-                    )
+                    }
                 } else {
-                    ModerationActionButton(
-                        label = "Block user",
-                        iconText = "⛔",
-                        containerColor = if (currentTheme.isDark) Color(0xFF451A1A) else Color(0xFFFEE2E2),
-                        textColor = Color(0xFFDC2626),
-                        onClick = {
-                            pendingBlockTarget = target.userId to target.name
+                    Surface(
+                        onClick = { pendingBlockTarget = target.userId to target.name },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFEF4444).copy(alpha = if (currentTheme.isDark) 0.14f else 0.09f),
+                        border = BorderStroke(0.8.dp, Color(0xFFEF4444).copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            com.example.ui.components.SoftCloseIcon(size = 16.dp, color = Color(0xFFEF4444))
+                            Text(
+                                text = "Block user",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFEF4444)
+                            )
                         }
-                    )
+                    }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
@@ -7861,24 +7957,27 @@ fun VoiceConnectionBanner(
     showRetry: Boolean = false,
     onRetry: () -> Unit = {}
 ) {
-    Box(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(backgroundColor)
-            .clickable(enabled = showRetry) { onRetry() }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = showRetry) { onRetry() },
+        shape = RoundedCornerShape(16.dp),
+        color = backgroundColor,
+        border = BorderStroke(0.8.dp, textColor.copy(alpha = 0.22f))
     ) {
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp),
-                    strokeWidth = 1.5.dp,
+                    modifier = Modifier.size(13.dp),
+                    strokeWidth = 1.8.dp,
                     color = textColor
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -7887,16 +7986,15 @@ fun VoiceConnectionBanner(
                 text = text,
                 color = textColor,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.SemiBold
             )
             if (showRetry) {
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Tap to retry",
+                    text = "· Tap to retry",
                     color = textColor,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
+                    fontWeight = FontWeight.ExtraBold
                 )
             }
         }

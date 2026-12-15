@@ -110,7 +110,6 @@ object InRoomGameSfx {
 
 /**
  * Compact single-row speaker & mic-seat strip shown above the expanded Yeetalk board game stage.
- * Keeps active speakers + mic toggle / request-seat visible right beside the game.
  */
 @Composable
 fun YeetalkCompactSpeakerStrip(
@@ -137,17 +136,17 @@ fun YeetalkCompactSpeakerStrip(
             val ringColor = when {
                 speakingActive -> Color(0xFFBBEF1F)
                 speaker.isHost -> Color(0xFFFBBF24).copy(alpha = 0.72f)
-                else -> Color.White.copy(alpha = 0.20f)
+                else -> Color.White.copy(alpha = 0.18f)
             }
             val desc = speaker.name.ifBlank { "Speaker" }
             Row(
                 modifier = Modifier
                     .height(38.dp)
                     .clip(RoundedCornerShape(19.dp))
-                    .background(Color(0x8A0B1018))
-                    .border(1.dp, ringColor, RoundedCornerShape(19.dp))
+                    .background(Color(0xB8090E18))
+                    .border(0.9.dp, ringColor, RoundedCornerShape(19.dp))
                     .clickable { onSpeakerClick(speaker) }
-                    .padding(start = 4.dp, end = 10.dp)
+                    .padding(start = 5.dp, end = 10.dp)
                     .semantics { contentDescription = desc },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -166,9 +165,9 @@ fun YeetalkCompactSpeakerStrip(
                     if (speaker.isMuted || speaker.isHostAway) {
                         Box(
                             modifier = Modifier
-                                .size(12.dp)
+                                .size(11.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF0B1018))
+                                .background(Color(0xFF090E18))
                                 .border(0.8.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -197,13 +196,13 @@ fun YeetalkCompactSpeakerStrip(
             item(key = "quick_mic_seat_chip") {
                 val chipBg = when {
                     isListener && isSpeakerRequestPending -> Color(0xFFF59E0B).copy(alpha = 0.22f)
-                    isListener -> Color(0x8A0B1018)
+                    isListener -> Color(0xB8090E18)
                     isMicOn -> Color(0xFF10B981).copy(alpha = 0.22f)
                     else -> Color(0xFFEF4444).copy(alpha = 0.18f)
                 }
                 val chipBorder = when {
                     isListener && isSpeakerRequestPending -> Color(0xFFFBBF24).copy(alpha = 0.65f)
-                    isListener -> Color.White.copy(alpha = 0.22f)
+                    isListener -> Color.White.copy(alpha = 0.20f)
                     isMicOn -> Color(0xFF34D399).copy(alpha = 0.65f)
                     else -> Color(0xFFF87171).copy(alpha = 0.55f)
                 }
@@ -224,9 +223,9 @@ fun YeetalkCompactSpeakerStrip(
                         .height(38.dp)
                         .clip(RoundedCornerShape(19.dp))
                         .background(chipBg)
-                        .border(1.dp, chipBorder, RoundedCornerShape(19.dp))
+                        .border(0.9.dp, chipBorder, RoundedCornerShape(19.dp))
                         .clickable { onQuickMicAction() }
-                        .padding(horizontal = 10.dp)
+                        .padding(horizontal = 11.dp)
                         .testTag("yeetalk_compact_mic_chip"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -256,7 +255,7 @@ fun YeetalkCompactSpeakerStrip(
 }
 
 /**
- * Floating translucent Yeetalk banner shown when a room board game is active while the stage is closed.
+ * Floating translucent banner shown when a room board game is active while the stage is closed.
  */
 @Composable
 fun InRoomGameBanner(
@@ -293,12 +292,12 @@ fun InRoomGameBanner(
         else -> Color(0xFFFBBF24)
     }
 
-    val containerBg = if (isDarkMode) Color(0xDE0B1018) else Color(0xEC141C2B)
+    val containerBg = if (isDarkMode) Color(0xCC090E18) else Color(0xEC111827)
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = containerBg,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-        shadowElevation = 6.dp,
+        border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 4.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -331,7 +330,7 @@ fun InRoomGameBanner(
                 Text(
                     text = subText,
                     fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.68f),
+                    color = Color.White.copy(alpha = 0.70f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -374,8 +373,7 @@ sealed interface InRoomInlinePillState {
 }
 
 /**
- * Calm inline status pill anchored above the Voice Room bottom bar so board-game taps
- * always respond within 300ms without popups or red error text.
+ * Calm inline status pill anchored above the Voice Room bottom bar.
  */
 @Composable
 fun InRoomGameStatusPill(
@@ -385,9 +383,9 @@ fun InRoomGameStatusPill(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xEB0B1018),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-        shadowElevation = 6.dp,
+        color = Color(0xE0090E18),
+        border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 4.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -494,12 +492,12 @@ fun InRoomGameMiniBar(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xE00B1018),
+        color = Color(0xCC090E18),
         border = BorderStroke(
-            width = 1.dp,
+            width = 0.9.dp,
             color = if (isMyTurn) Color(0xFFBBEF1F).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.14f)
         ),
-        shadowElevation = 6.dp,
+        shadowElevation = 4.dp,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp, max = 64.dp)
@@ -602,8 +600,8 @@ fun CompactGameChatOverlay(
         lines.forEach { msg ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0x8C0B1018),
-                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.09f))
+                color = Color(0x9E090E18),
+                border = BorderStroke(0.65.dp, Color.White.copy(alpha = 0.11f))
             ) {
                 Text(
                     text = buildAnnotatedString {

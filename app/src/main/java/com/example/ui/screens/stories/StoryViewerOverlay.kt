@@ -5,6 +5,14 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,21 +28,33 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +68,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.hub.GameHubRepository
@@ -64,6 +85,7 @@ import com.example.ui.components.BlockUserConfirmDialog
 import com.example.ui.components.FunkyCloseIcon
 import com.example.ui.components.FunkyDeleteIcon
 import com.example.ui.components.FunkyReportIcon
+import com.example.ui.components.FunkySendIcon
 import com.example.ui.components.FunkyVerticalMoreIcon
 import com.example.ui.components.SoftEyeIcon
 import com.example.ui.theme.LocalFunkyColors
@@ -77,11 +99,14 @@ fun StoryViewerOverlay(
     initialAuthorUid: String,
     currentUserId: String,
     onDismiss: () -> Unit,
-    onReplyToStory: (StoryReplyQuote) -> Unit
+    onReplyToStory: (StoryReplyQuote) -> Unit,
+    onInlineReply: ((StoryAuthor, StoryItem, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val funkyColors = LocalFunkyColors.current
+    val focusManager = LocalFocusManager.current
 
     if (authors.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -95,6 +120,8 @@ fun StoryViewerOverlay(
 
     val itemIndexByAuthor = remember { mutableStateMapOf<String, Int>() }
     var isHoldingPause by remember { mutableStateOf(false) }
+    var isTypingReply by remember { mutableStateOf(false) }
+    var isVideoMuted by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showViewersSheet by remember { mutableStateOf(false) }
     var reportTarget by remember { mutableStateOf<Pair<StoryAuthor, StoryItem>?>(null) }
@@ -103,7 +130,7 @@ fun StoryViewerOverlay(
     var isDeleting by remember { mutableStateOf(false) }
 
     val modalPaused = showOverflowMenu || showViewersSheet || reportTarget != null || blockTarget != null || isDeleting
-    val isPaused = isHoldingPause || modalPaused
+    val isPaused = isHoldingPause || isTypingReply || modalPaused
 
     BackHandler(enabled = true) {
         when {
@@ -111,17 +138,27 @@ fun StoryViewerOverlay(
             reportTarget != null -> reportTarget = null
             blockTarget != null -> blockTarget = null
             showOverflowMenu -> showOverflowMenu = false
+            isTypingReply -> {
+                focusManager.clearFocus()
+                isTypingReply = false
+            }
             else -> onDismiss()
         }
     }
 
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
-    val dismissThresholdPx = with(density) { 110.dp.toPx() }
+    val dismissThresholdPx = with(density) { 120.dp.toPx() }
+    val animatedDragOffset by animateFloatAsState(
+        targetValue = dragOffsetPx,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "storyDragOffset"
+    )
+    val dragScale = (1f - (animatedDragOffset / 2400f)).coerceIn(0.88f, 1f)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Color(0xFF050608))
             .pointerInput(authors.size) {
                 detectVerticalDragGestures(
                     onDragEnd = {
@@ -141,7 +178,13 @@ fun StoryViewerOverlay(
     ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = animatedDragOffset * 0.72f
+                    scaleX = dragScale
+                    scaleY = dragScale
+                },
             key = { index -> authors.getOrNull(index)?.uid ?: "author_$index" }
         ) { pageIdx ->
             val author = authors.getOrNull(pageIdx) ?: return@HorizontalPager
@@ -159,6 +202,7 @@ fun StoryViewerOverlay(
             val isOwnStory = author.uid == currentUserId
 
             fun goNext() {
+                focusManager.clearFocus()
                 if (currentItemIdx < items.lastIndex) {
                     itemIndexByAuthor[author.uid] = currentItemIdx + 1
                 } else if (pageIdx < authors.lastIndex) {
@@ -169,6 +213,7 @@ fun StoryViewerOverlay(
             }
 
             fun goPrev() {
+                focusManager.clearFocus()
                 if (currentItemIdx > 0) {
                     itemIndexByAuthor[author.uid] = currentItemIdx - 1
                 } else if (pageIdx > 0) {
@@ -214,13 +259,28 @@ fun StoryViewerOverlay(
             }
 
             var containerWidthPx by remember { mutableFloatStateOf(1f) }
+            val hudAlpha by animateFloatAsState(
+                targetValue = if (isHoldingPause) 0.16f else 1f,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "storyHudAlpha"
+            )
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF0C0E14))
+                    .border(
+                        width = 0.7.dp,
+                        color = Color.White.copy(alpha = 0.10f),
+                        shape = RoundedCornerShape(24.dp)
+                    )
                     .onSizeChanged { containerWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             ) {
-                // Main media / text body
+                // Main media / text stage
                 when (currentItem.type) {
                     "text" -> {
                         val grad = STORY_GRADIENT_PRESETS.getOrElse(currentItem.bg) {
@@ -230,13 +290,21 @@ fun StoryViewerOverlay(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(Brush.linearGradient(listOf(grad.first, grad.second)))
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.14f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
                                 .padding(horizontal = 32.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = currentItem.text.orEmpty(),
-                                fontSize = 24.sp,
-                                lineHeight = 32.sp,
+                                fontSize = 26.sp,
+                                lineHeight = 35.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                                 textAlign = TextAlign.Center
@@ -249,8 +317,9 @@ fun StoryViewerOverlay(
                             url = currentItem.url.orEmpty(),
                             isActivePage = isCurrentAuthorPage,
                             isPaused = isPaused,
+                            isMuted = isVideoMuted,
                             onProgress = { progress -> itemProgress = progress },
-                            onEnded = { if (isCurrentAuthorPage && !modalPaused) goNext() }
+                            onEnded = { if (isCurrentAuthorPage && !modalPaused && !isTypingReply) goNext() }
                         )
                     }
 
@@ -258,39 +327,51 @@ fun StoryViewerOverlay(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black),
+                                .background(Color(0xFF0A0C10)),
                             contentAlignment = Alignment.Center
                         ) {
-                            AsyncImage(
+                            SubcomposeAsyncImage(
                                 model = currentItem.url,
                                 contentDescription = author.name,
                                 contentScale = ContentScale.Fit,
+                                loading = {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = funkyColors.mango,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
                     }
                 }
 
-                // Subtle top & bottom gradient scrims for readability
+                // Subtle top & bottom gradient scrims for crisp readability
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(140.dp)
+                        .height(144.dp)
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
+                                listOf(Color.Black.copy(alpha = 0.68f), Color.Transparent)
                             )
                         )
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(180.dp)
+                        .height(210.dp)
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
                             )
                         )
                 )
@@ -299,7 +380,7 @@ fun StoryViewerOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 96.dp, bottom = 96.dp)
+                        .padding(top = 92.dp, bottom = 104.dp)
                         .pointerInput(author.uid, currentItem.id, containerWidthPx) {
                             detectTapGestures(
                                 onPress = {
@@ -312,11 +393,13 @@ fun StoryViewerOverlay(
                                     }
                                     val heldMs = System.currentTimeMillis() - pressedAt
                                     if (heldMs > 220L) {
-                                        // Hold release stays on current story without skipping
+                                        // Hold release stays on current story without advancing
                                     }
                                 },
                                 onTap = { offset ->
-                                    if (offset.x < containerWidthPx * 0.30f) {
+                                    if (isTypingReply) {
+                                        focusManager.clearFocus()
+                                    } else if (offset.x < containerWidthPx * 0.30f) {
                                         goPrev()
                                     } else {
                                         goNext()
@@ -326,13 +409,37 @@ fun StoryViewerOverlay(
                         }
                 )
 
-                // Top progress segments + header bar
+                // Subtle centered "Paused" pill when user holds down on story
+                AnimatedVisibility(
+                    visible = isHoldingPause,
+                    enter = fadeIn() + scaleIn(initialScale = 0.92f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 64.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = Color.Black.copy(alpha = 0.60f),
+                        border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.22f))
+                    ) {
+                        Text(
+                            text = "Paused",
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                // Top progress segments + modern glass header
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                         .align(Alignment.TopCenter)
+                        .graphicsLayer { alpha = hudAlpha }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -349,7 +456,7 @@ fun StoryViewerOverlay(
                                     .weight(1f)
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(99.dp))
-                                    .background(Color.White.copy(alpha = 0.32f))
+                                    .background(Color.White.copy(alpha = 0.28f))
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -374,19 +481,41 @@ fun StoryViewerOverlay(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            AsyncImage(
-                                model = author.avatar,
-                                contentDescription = author.name,
-                                contentScale = ContentScale.Crop,
+                            Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.2f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
-                            )
+                                    .border(
+                                        width = 1.6.dp,
+                                        color = if (!currentItem.seen && !isOwnStory) funkyColors.mango else Color.White.copy(alpha = 0.55f),
+                                        shape = CircleShape
+                                    )
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!author.avatar.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = author.avatar,
+                                        contentDescription = author.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                    )
+                                } else {
+                                    Text(
+                                        text = author.name.take(1).uppercase(),
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                             Column(modifier = Modifier.weight(1f, fill = false)) {
                                 Text(
-                                    text = author.name,
+                                    text = if (isOwnStory) "Your story" else author.name,
                                     color = Color.White,
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold,
@@ -401,7 +530,33 @@ fun StoryViewerOverlay(
                             }
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (currentItem.type == "video") {
+                                IconButton(
+                                    onClick = { isVideoMuted = !isVideoMuted },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.36f))
+                                            .border(0.7.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isVideoMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                            contentDescription = if (isVideoMuted) "Unmute video" else "Mute video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             Box {
                                 IconButton(
                                     onClick = { showOverflowMenu = true },
@@ -409,10 +564,19 @@ fun StoryViewerOverlay(
                                         .size(48.dp)
                                         .testTag("story_more_button")
                                 ) {
-                                    FunkyVerticalMoreIcon(
-                                        color = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.36f))
+                                            .border(0.7.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        FunkyVerticalMoreIcon(
+                                            color = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                                 DropdownMenu(
                                     expanded = showOverflowMenu && isCurrentAuthorPage,
@@ -497,48 +661,68 @@ fun StoryViewerOverlay(
                                     .size(48.dp)
                                     .testTag("story_close_button")
                             ) {
-                                FunkyCloseIcon(
-                                    color = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.36f))
+                                        .border(0.7.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    FunkyCloseIcon(
+                                        color = Color.White,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // Bottom caption + footer controls
+                // Bottom caption + footer controls (react strip, views pill, or inline E2EE reply bar)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
+                        .imePadding()
                         .align(Alignment.BottomCenter)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                        .graphicsLayer { alpha = hudAlpha },
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (!currentItem.caption.isNullOrBlank() && currentItem.type != "text") {
-                        Text(
-                            text = currentItem.caption,
-                            color = Color.White,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp)
-                        )
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.Black.copy(alpha = 0.44f),
+                                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f))
+                            ) {
+                                Text(
+                                    text = currentItem.caption,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
                     }
 
                     if (isOwnStory) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Start,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
                                 onClick = { showViewersSheet = true },
                                 shape = RoundedCornerShape(99.dp),
-                                color = Color.White.copy(alpha = 0.16f),
-                                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.25f)),
+                                color = Color.Black.copy(alpha = 0.46f),
+                                border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.24f)),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("story_views_button")
@@ -548,7 +732,7 @@ fun StoryViewerOverlay(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    SoftEyeIcon(visible = true, size = 18.dp, tint = Color.White)
+                                    SoftEyeIcon(visible = true, size = 18.dp, tint = funkyColors.mango)
                                     Text(
                                         text = stringResource(
                                             R.string.story_views_format,
@@ -560,90 +744,223 @@ fun StoryViewerOverlay(
                                     )
                                 }
                             }
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            // Quick reaction strip
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                STORY_QUICK_EMOJIS.forEach { emoji ->
-                                    val selected = currentItem.mine == emoji
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (selected) Color.White.copy(alpha = 0.34f)
-                                                else Color.Black.copy(alpha = 0.42f)
-                                            )
-                                            .border(
-                                                width = if (selected) 1.5.dp else 0.8.dp,
-                                                color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
-                                                shape = CircleShape
-                                            )
-                                            .clickable {
-                                                scope.launch {
-                                                    val res = StoriesNotesRepository.reactToStory(
-                                                        author.uid,
-                                                        currentItem.id,
-                                                        emoji
-                                                    )
-                                                    if (res.isFailure) {
-                                                        res.exceptionOrNull()?.message?.let { msg ->
-                                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            .testTag("story_react_$emoji"),
-                                        contentAlignment = Alignment.Center
+
+                            val totalReacts = if (currentItem.reactionCount > 0) {
+                                currentItem.reactionCount
+                            } else {
+                                currentItem.reactions.values.sum()
+                            }
+                            if (totalReacts > 0) {
+                                Surface(
+                                    onClick = { showViewersSheet = true },
+                                    shape = RoundedCornerShape(99.dp),
+                                    color = funkyColors.mango.copy(alpha = 0.16f),
+                                    border = BorderStroke(0.8.dp, funkyColors.mango.copy(alpha = 0.42f)),
+                                    modifier = Modifier.heightIn(min = 44.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Text(text = emoji, fontSize = 19.sp)
+                                        Text(text = "✨", fontSize = 13.sp)
+                                        Text(
+                                            text = "$totalReacts",
+                                            color = funkyColors.mango,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
                                     }
                                 }
                             }
-
-                            // "Send message..." DM reply bar
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // Frosted reaction strip
                             Surface(
-                                onClick = {
-                                    val preview = when (currentItem.type) {
-                                        "text" -> currentItem.text.orEmpty()
-                                        "video" -> currentItem.caption ?: "Video story"
-                                        else -> currentItem.caption ?: "Photo story"
-                                    }
-                                    onReplyToStory(
-                                        StoryReplyQuote(
-                                            authorUid = author.uid,
-                                            authorName = author.name,
-                                            storyId = currentItem.id,
-                                            preview = preview
-                                        )
-                                    )
-                                },
                                 shape = RoundedCornerShape(99.dp),
-                                color = Color.White.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("story_reply_dm_button")
+                                color = Color.Black.copy(alpha = 0.36f),
+                                border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.16f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.story_send_message_hint),
-                                        color = Color.White.copy(alpha = 0.88f),
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
+                                    STORY_QUICK_EMOJIS.forEach { emoji ->
+                                        val selected = currentItem.mine == emoji
+                                        val pillScale by animateFloatAsState(
+                                            targetValue = if (selected) 1.12f else 1f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMedium
+                                            ),
+                                            label = "emojiScale_$emoji"
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .graphicsLayer {
+                                                    scaleX = pillScale
+                                                    scaleY = pillScale
+                                                }
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (selected) funkyColors.mango.copy(alpha = 0.28f)
+                                                    else Color.Transparent
+                                                )
+                                                .border(
+                                                    width = if (selected) 1.4.dp else 0.dp,
+                                                    color = if (selected) funkyColors.mango else Color.Transparent,
+                                                    shape = CircleShape
+                                                )
+                                                .clickable {
+                                                    scope.launch {
+                                                        val res = StoriesNotesRepository.reactToStory(
+                                                            author.uid,
+                                                            currentItem.id,
+                                                            emoji
+                                                        )
+                                                        if (res.isFailure) {
+                                                            res.exceptionOrNull()?.message?.let { msg ->
+                                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                .testTag("story_react_$emoji"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(text = emoji, fontSize = 20.sp)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Inline E2EE reply composer OR tap-to-open-DM bar
+                            if (onInlineReply != null) {
+                                var replyDraft by remember(author.uid, currentItem.id) { mutableStateOf("") }
+                                fun submitReply() {
+                                    val clean = replyDraft.trim()
+                                    if (clean.isNotEmpty()) {
+                                        onInlineReply(author, currentItem, clean)
+                                        replyDraft = ""
+                                        focusManager.clearFocus()
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(99.dp),
+                                    color = Color.Black.copy(alpha = 0.44f),
+                                    border = BorderStroke(
+                                        width = if (isTypingReply) 1.4.dp else 1.dp,
+                                        color = if (isTypingReply) funkyColors.mango.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.30f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("story_reply_dm_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 18.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.weight(1f),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (replyDraft.isEmpty()) {
+                                                Text(
+                                                    text = stringResource(R.string.story_send_message_hint),
+                                                    color = Color.White.copy(alpha = 0.72f),
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = replyDraft,
+                                                onValueChange = { if (it.length <= 300) replyDraft = it },
+                                                singleLine = true,
+                                                textStyle = TextStyle(
+                                                    color = Color.White,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                ),
+                                                cursorBrush = SolidColor(funkyColors.mango),
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                                keyboardActions = KeyboardActions(onSend = { submitReply() }),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .onFocusChanged { isTypingReply = it.isFocused }
+                                            )
+                                        }
+
+                                        AnimatedVisibility(
+                                            visible = replyDraft.isNotBlank(),
+                                            enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                                            exit = fadeOut() + scaleOut(targetScale = 0.8f)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(funkyColors.mango)
+                                                    .clickable(onClick = ::submitReply),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                FunkySendIcon(
+                                                    color = Color(0xFF0E1305),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    onClick = {
+                                        val preview = when (currentItem.type) {
+                                            "text" -> currentItem.text.orEmpty()
+                                            "video" -> currentItem.caption ?: "Video story"
+                                            else -> currentItem.caption ?: "Photo story"
+                                        }
+                                        onReplyToStory(
+                                            StoryReplyQuote(
+                                                authorUid = author.uid,
+                                                authorName = author.name,
+                                                storyId = currentItem.id,
+                                                preview = preview
+                                            )
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(99.dp),
+                                    color = Color.Black.copy(alpha = 0.44f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("story_reply_dm_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.story_send_message_hint),
+                                            color = Color.White.copy(alpha = 0.86f),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -709,10 +1026,13 @@ private fun StoryVideoPlayer(
     url: String,
     isActivePage: Boolean,
     isPaused: Boolean,
+    isMuted: Boolean,
     onProgress: (Float) -> Unit,
     onEnded: () -> Unit
 ) {
     val context = LocalContext.current
+    val funkyColors = LocalFunkyColors.current
+    var isBuffering by remember(url) { mutableStateOf(true) }
     val player = remember(url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(url))
@@ -723,6 +1043,7 @@ private fun StoryVideoPlayer(
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
                 if (playbackState == Player.STATE_ENDED) {
                     onEnded()
                 }
@@ -733,6 +1054,10 @@ private fun StoryVideoPlayer(
             player.removeListener(listener)
             player.release()
         }
+    }
+
+    LaunchedEffect(player, isMuted) {
+        player.volume = if (isMuted) 0f else 1f
     }
 
     LaunchedEffect(player, isActivePage, isPaused) {
@@ -752,23 +1077,44 @@ private fun StoryVideoPlayer(
         }
     }
 
-    AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                this.player = player
-                useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    this.player = player
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { view ->
+                if (view.player !== player) view.player = player
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (isActivePage && isBuffering) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.56f),
+                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        color = funkyColors.mango,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
-        },
-        update = { view ->
-            if (view.player !== player) view.player = player
-        },
-        modifier = Modifier.fillMaxSize()
-    )
+        }
+    }
 }
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
@@ -791,44 +1137,72 @@ fun StoryViewersSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = funkyColors.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .width(40.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(funkyColors.line)
+            )
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 22.dp)
+                .padding(top = 6.dp, bottom = 24.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
+                    .padding(bottom = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = stringResource(R.string.story_viewers_title),
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = funkyColors.ink
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = funkyColors.mango.copy(alpha = 0.14f),
+                        border = BorderStroke(0.7.dp, funkyColors.mango.copy(alpha = 0.36f))
+                    ) {
+                        Box(
+                            modifier = Modifier.size(36.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            SoftEyeIcon(visible = true, size = 18.dp, tint = funkyColors.mango)
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.story_viewers_title),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = funkyColors.ink
+                    )
+                }
                 if (!isLoading) {
                     Surface(
                         shape = RoundedCornerShape(100.dp),
-                        color = funkyColors.soft,
-                        border = BorderStroke(0.6.dp, funkyColors.line)
+                        color = funkyColors.mango.copy(alpha = 0.14f),
+                        border = BorderStroke(0.8.dp, funkyColors.mango.copy(alpha = 0.38f))
                     ) {
                         Text(
                             text = "${viewers.size}",
-                            fontSize = 12.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = funkyColors.ink,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            color = funkyColors.mango,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
                     }
                 }
             }
+
             when {
                 isLoading -> {
                     Box(
@@ -842,22 +1216,30 @@ fun StoryViewersSheet(
                 }
                 viewers.isEmpty() -> {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = funkyColors.soft.copy(alpha = 0.55f),
                         border = BorderStroke(0.8.dp, funkyColors.line),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(104.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(vertical = 28.dp, horizontal = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            SoftEyeIcon(visible = false, size = 24.dp, tint = funkyColors.mute)
                             Text(
                                 text = stringResource(R.string.story_no_viewers_yet),
+                                color = funkyColors.ink,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "When friends view or react to your story, they’ll show up here.",
                                 color = funkyColors.mute,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -866,60 +1248,84 @@ fun StoryViewersSheet(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .heightIn(max = 340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(viewers, key = { it.uid }) { viewer ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = funkyColors.soft.copy(alpha = 0.62f),
+                                border = BorderStroke(0.7.dp, funkyColors.line),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    AsyncImage(
-                                        model = viewer.avatar,
-                                        contentDescription = viewer.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(CircleShape)
-                                            .background(funkyColors.soft)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = viewer.name,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = funkyColors.ink,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (viewer.tsMs > 0L) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(funkyColors.surface)
+                                                .border(0.8.dp, funkyColors.line, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (!viewer.avatar.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = viewer.avatar,
+                                                    contentDescription = viewer.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .clip(CircleShape)
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = viewer.name.take(1).uppercase(),
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = funkyColors.ink
+                                                )
+                                            }
+                                        }
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
-                                                text = formatRelativeTime(viewer.tsMs),
-                                                fontSize = 11.5.sp,
-                                                color = funkyColors.mute
+                                                text = viewer.name,
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = funkyColors.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                            if (viewer.tsMs > 0L) {
+                                                Text(
+                                                    text = formatRelativeTime(viewer.tsMs),
+                                                    fontSize = 11.5.sp,
+                                                    color = funkyColors.mute
+                                                )
+                                            }
                                         }
                                     }
-                                }
-                                if (!viewer.reaction.isNullOrBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(100.dp),
-                                        color = funkyColors.soft,
-                                        border = BorderStroke(0.6.dp, funkyColors.line)
-                                    ) {
-                                        Text(
-                                            text = viewer.reaction,
-                                            fontSize = 17.sp,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                        )
+                                    if (!viewer.reaction.isNullOrBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(100.dp),
+                                            color = funkyColors.mango.copy(alpha = 0.14f),
+                                            border = BorderStroke(0.7.dp, funkyColors.mango.copy(alpha = 0.36f))
+                                        ) {
+                                            Text(
+                                                text = viewer.reaction,
+                                                fontSize = 17.sp,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -19,12 +19,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -132,20 +137,23 @@ fun RoomChatPanel(
         }
     }
 
+    val isDarkSurface = isOverLiveVideo || currentTheme.isDark
     val bubbleBg = when {
-        isOverLiveVideo -> Color(0xFF090D16).copy(alpha = 0.60f)
-        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xFF0A0F1D).copy(alpha = 0.44f)
-        currentTheme.isDark -> Color(0xFF090D16).copy(alpha = 0.36f)
-        else -> Color.White.copy(alpha = 0.80f)
+        isOverLiveVideo -> Color(0xAA090E18)
+        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0x9E0A0E1A)
+        currentTheme.isDark -> Color(0x94090E1A)
+        else -> Color.White.copy(alpha = 0.86f)
     }
     val bubbleBorder = when {
         isOverLiveVideo -> Color.White.copy(alpha = 0.16f)
-        currentTheme.isNeonLuxe && currentTheme.isDark -> Color.White.copy(alpha = 0.12f)
+        currentTheme.isNeonLuxe && currentTheme.isDark -> Color.White.copy(alpha = 0.13f)
         currentTheme.isDark -> Color.White.copy(alpha = 0.11f)
-        else -> Color.White.copy(alpha = 0.92f)
+        else -> Color(0xFFE2E8F0)
     }
-    val primaryText = if (isOverLiveVideo || currentTheme.isDark) Color.White else currentTheme.primaryTextColor
-    val secondaryText = if (isOverLiveVideo || currentTheme.isDark) Color.White.copy(alpha = 0.72f) else currentTheme.secondaryTextColor
+    val giftBg = if (isDarkSurface) Color(0xA6231628) else Color(0xFFFFF1F2).copy(alpha = 0.92f)
+    val giftBorder = if (isDarkSurface) Color(0xFFF472B6).copy(alpha = 0.28f) else Color(0xFFFBCFE8)
+    val primaryText = if (isDarkSurface) Color.White else currentTheme.primaryTextColor
+    val secondaryText = if (isDarkSurface) Color.White.copy(alpha = 0.72f) else currentTheme.secondaryTextColor
 
     val requestMicAction: () -> Unit = {
         if (isSpeakerRequestPending) {
@@ -221,14 +229,30 @@ fun RoomChatPanel(
         modifier = modifier
             .fillMaxSize()
             .heightIn(min = 96.dp)
-            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val fadeHeightPx = 28.dp.toPx().coerceAtMost(size.height * 0.25f)
+                if (fadeHeightPx > 1f) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            1f to Color.Black,
+                            startY = 0f,
+                            endY = fadeHeightPx
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+            }
             .testTag("room_chat_panel")
     ) {
         LazyColumn(
             state = chatListState,
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(top = 18.dp, bottom = 6.dp),
             reverseLayout = true
         ) {
             items(
@@ -245,7 +269,6 @@ fun RoomChatPanel(
 
                 when {
                     isGift -> {
-                        // YeeTalk-style compact gift row: sender avatar + name, frosted pill "to Recipient [icon] x1"
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Top
@@ -266,9 +289,9 @@ fun RoomChatPanel(
                                     com.example.store.DecoratedUserName(
                                         userId = msg.userId,
                                         name = msg.senderName.ifBlank { msg.senderNameBold ?: "Member" },
-                                        fontSize = 12.sp,
+                                        fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        defaultColor = Color(0xFFFDE047),
+                                        defaultColor = if (isDarkSurface) Color(0xFFFDE047) else Color(0xFFB45309),
                                         animate = !chatListState.isScrollInProgress
                                     )
                                     if (msg.badge != null) {
@@ -279,22 +302,21 @@ fun RoomChatPanel(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(bubbleBg)
-                                        .border(0.7.dp, bubbleBorder, RoundedCornerShape(14.dp))
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        .background(giftBg)
+                                        .border(0.75.dp, giftBorder, RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    val boldColor = if (currentTheme.isDark || isOverLiveVideo) Color(0xFF7DD3FC) else Color(0xFF0284C7)
+                                    val boldColor = if (isDarkSurface) Color(0xFF7DD3FC) else Color(0xFF0284C7)
                                     val recipient = msg.recipientNameBold
                                     val annotatedGift = buildAnnotatedString {
                                         val full = msg.text
                                         if (!recipient.isNullOrBlank() && full.contains(recipient)) {
-                                            val rIdx = full.indexOf(recipient)
                                             withStyle(SpanStyle(color = primaryText, fontSize = 12.5.sp)) {
-                                                append("to ")
+                                                append("sent a gift to ")
                                             }
-                                            withStyle(SpanStyle(color = boldColor, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)) {
+                                            withStyle(SpanStyle(color = boldColor, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)) {
                                                 append(recipient)
                                             }
                                         } else {
@@ -324,96 +346,84 @@ fun RoomChatPanel(
                     }
 
                     isUserJoinToast -> {
-                        // YeeTalk join toast: avatar + name + frosted pill + quick mic-plus button
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            com.example.ui.components.PresenceAvatar(
-                                avatarUrl = msg.senderImageUrl,
-                                size = 30.dp,
-                                userId = msg.userId,
-                                showFlagBadge = false,
-                                enableFrameAnimation = false
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f, fill = false)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(bubbleBg)
+                                    .border(0.75.dp, bubbleBorder, RoundedCornerShape(16.dp))
+                                    .padding(start = 5.dp, end = 11.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                com.example.ui.components.PresenceAvatar(
+                                    avatarUrl = msg.senderImageUrl,
+                                    size = 24.dp,
+                                    userId = msg.userId,
+                                    showFlagBadge = false,
+                                    enableFrameAnimation = false
+                                )
+                                com.example.store.DecoratedUserName(
+                                    userId = msg.userId,
+                                    name = msg.senderName.ifBlank { "Member" },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    defaultColor = if (isDarkSurface) Color(0xFF7DD3FC) else currentTheme.accentColor,
+                                    animate = !chatListState.isScrollInProgress
+                                )
+                                Text(
+                                    text = msg.text,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = primaryText.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            val canHostInviteThisSender = isCurrentUserHost &&
+                                !msg.userId.isNullOrBlank() &&
+                                msg.userId != currentUserId &&
+                                !speakerUserIds.contains(msg.userId)
+                            if (canHostInviteThisSender) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                YeetalkChatMicPlusButton(
+                                    bgColor = bubbleBg,
+                                    borderColor = bubbleBorder,
+                                    tint = primaryText,
+                                    onClick = {
+                                        onInviteUserToMic(
+                                            msg.userId.orEmpty(),
+                                            msg.senderName.ifBlank { "Member" }
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("room_chat_invite_mic_join")
+                                )
+                            } else if (msg.userId == currentUserId && !isCurrentUserSpeakerOrHost) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSpeakerRequestPending) Color(0xFF3F3F46).copy(alpha = 0.85f) else bubbleBg)
+                                        .border(0.75.dp, bubbleBorder, CircleShape)
+                                        .clickable(enabled = !isSpeakerRequestSubmitting) { requestMicAction() }
+                                        .testTag("room_join_quick_mic_button"),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    com.example.store.DecoratedUserName(
-                                        userId = msg.userId,
-                                        name = msg.senderName.ifBlank { "Member" },
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        defaultColor = primaryText,
-                                        animate = !chatListState.isScrollInProgress
-                                    )
-                                    if (msg.badge != null) {
-                                        YeetalkChatBadgePill(text = msg.badge, color = msg.badgeColor)
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(bubbleBg)
-                                            .border(0.7.dp, bubbleBorder, RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 11.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = msg.text,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Normal,
+                                    if (isSpeakerRequestPending) {
+                                        CustomPendingHourglassIcon(
+                                            tint = Color(0xFFFBBF24),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    } else {
+                                        SoftPlusIcon(
+                                            size = 15.dp,
                                             color = primaryText
                                         )
-                                    }
-
-                                    val canHostInviteThisSender = isCurrentUserHost &&
-                                        !msg.userId.isNullOrBlank() &&
-                                        msg.userId != currentUserId &&
-                                        !speakerUserIds.contains(msg.userId)
-                                    if (canHostInviteThisSender) {
-                                        YeetalkChatMicPlusButton(
-                                            bgColor = bubbleBg,
-                                            borderColor = bubbleBorder,
-                                            tint = primaryText,
-                                            onClick = {
-                                                onInviteUserToMic(
-                                                    msg.userId.orEmpty(),
-                                                    msg.senderName.ifBlank { "Member" }
-                                                )
-                                            },
-                                            modifier = Modifier.testTag("room_chat_invite_mic_join")
-                                        )
-                                    } else if (msg.userId == currentUserId && !isCurrentUserSpeakerOrHost) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isSpeakerRequestPending) Color(0xFF3F3F46).copy(alpha = 0.85f) else bubbleBg)
-                                                .border(0.7.dp, bubbleBorder, CircleShape)
-                                                .clickable(enabled = !isSpeakerRequestSubmitting) { requestMicAction() }
-                                                .testTag("room_join_quick_mic_button"),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (isSpeakerRequestPending) {
-                                                CustomPendingHourglassIcon(
-                                                    tint = Color(0xFFFBBF24),
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            } else {
-                                                SoftPlusIcon(
-                                                    size = 15.dp,
-                                                    color = primaryText
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -421,54 +431,40 @@ fun RoomChatPanel(
                     }
 
                     isSystem -> {
-                        // YeeTalk System Notification: yellow circular bell + "System Notification" + dark translucent bubble
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(bubbleBg)
+                                .border(0.75.dp, bubbleBorder, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(22.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFFACC15)),
+                                    .background(Color(0xFFFACC15).copy(alpha = 0.22f))
+                                    .border(0.6.dp, Color(0xFFFACC15).copy(alpha = 0.65f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 SoftBellIcon(
-                                    size = 15.dp,
-                                    color = Color.White
+                                    size = 12.dp,
+                                    color = if (isDarkSurface) Color(0xFFFDE047) else Color(0xFFB45309)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f, fill = false)) {
-                                Text(
-                                    text = stringResource(R.string.room_system_notification),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = primaryText
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .widthIn(max = 270.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(bubbleBg)
-                                        .border(0.7.dp, bubbleBorder, RoundedCornerShape(14.dp))
-                                        .padding(horizontal = 11.dp, vertical = 7.dp)
-                                ) {
-                                    Text(
-                                        text = msg.text,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        color = primaryText.copy(alpha = 0.92f),
-                                        lineHeight = 17.sp
-                                    )
-                                }
-                            }
+                            Text(
+                                text = msg.text,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = primaryText.copy(alpha = 0.90f),
+                                lineHeight = 16.sp,
+                                modifier = Modifier.widthIn(max = 264.dp)
+                            )
                         }
                     }
 
                     else -> {
-                        // YeeTalk Chat Message with inline A<->文 translate button
                         val msgKey = msg.id?.takeIf { it.isNotBlank() } ?: "${msg.userId}_${msg.text}_${msg.createdAt}"
                         val tState = translationStates[msgKey]
                         val canTranslate = msg.text.trim().length > 1
@@ -493,9 +489,9 @@ fun RoomChatPanel(
                                     com.example.store.DecoratedUserName(
                                         userId = msg.userId,
                                         name = msg.senderName,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        defaultColor = primaryText.copy(alpha = 0.88f),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        defaultColor = primaryText.copy(alpha = 0.85f),
                                         animate = !chatListState.isScrollInProgress
                                     )
                                     if (msg.badge != null) {
@@ -508,7 +504,7 @@ fun RoomChatPanel(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     val chatBubbleShape = RoundedCornerShape(
-                                        topStart = 6.dp,
+                                        topStart = 5.dp,
                                         topEnd = 16.dp,
                                         bottomStart = 16.dp,
                                         bottomEnd = 16.dp
@@ -518,7 +514,7 @@ fun RoomChatPanel(
                                             .widthIn(max = 264.dp)
                                             .clip(chatBubbleShape)
                                             .background(bubbleBg)
-                                            .border(0.8.dp, bubbleBorder, chatBubbleShape)
+                                            .border(0.75.dp, bubbleBorder, chatBubbleShape)
                                             .padding(horizontal = 12.dp, vertical = 7.dp)
                                     ) {
                                         Text(
@@ -538,7 +534,7 @@ fun RoomChatPanel(
                                             Text(
                                                 text = tState.translatedText,
                                                 fontSize = 12.5.sp,
-                                                color = if (currentTheme.isDark || isOverLiveVideo) Color(0xFF93C5FD) else currentTheme.accentColor,
+                                                color = if (isDarkSurface) Color(0xFF93C5FD) else currentTheme.accentColor,
                                                 lineHeight = 17.sp
                                             )
                                         }
@@ -553,7 +549,7 @@ fun RoomChatPanel(
                                                     if (tState?.showTranslated == true) currentTheme.accentColor.copy(alpha = 0.28f)
                                                     else bubbleBg
                                                 )
-                                                .border(0.7.dp, bubbleBorder, CircleShape)
+                                                .border(0.75.dp, bubbleBorder, CircleShape)
                                                 .clickable(enabled = tState?.isLoading != true) {
                                                     val existing = translationStates[msgKey]
                                                     if (existing?.translatedText != null) {
@@ -595,7 +591,7 @@ fun RoomChatPanel(
                                             } else {
                                                 YeetalkTranslateGlyph(
                                                     tint = if (tState?.showTranslated == true) currentTheme.accentColor else primaryText.copy(alpha = 0.88f),
-                                                    modifier = Modifier.size(15.dp)
+                                                    modifier = Modifier.size(14.dp)
                                                 )
                                             }
                                         }
@@ -672,15 +668,14 @@ private fun YeetalkChatMicPlusButton(
             .size(30.dp)
             .clip(CircleShape)
             .background(bgColor)
-            .border(0.7.dp, borderColor, CircleShape)
+            .border(0.75.dp, borderColor, CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(16.dp)) {
+        Canvas(modifier = Modifier.size(15.dp)) {
             val w = size.width
             val h = size.height
             val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            // Mic capsule slightly shifted left to leave clean room for '+'
             drawRoundRect(
                 color = tint,
                 topLeft = Offset(w * 0.24f, h * 0.12f),
@@ -688,7 +683,6 @@ private fun YeetalkChatMicPlusButton(
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.14f, w * 0.14f),
                 style = stroke
             )
-            // Mic arc & stem
             val arcPath = Path().apply {
                 moveTo(w * 0.16f, h * 0.44f)
                 cubicTo(w * 0.16f, h * 0.72f, w * 0.60f, h * 0.72f, w * 0.60f, h * 0.44f)
@@ -696,7 +690,6 @@ private fun YeetalkChatMicPlusButton(
             drawPath(path = arcPath, color = tint, style = stroke)
             drawLine(tint, Offset(w * 0.38f, h * 0.66f), Offset(w * 0.38f, h * 0.86f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
             drawLine(tint, Offset(w * 0.24f, h * 0.86f), Offset(w * 0.52f, h * 0.86f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
-            // '+' badge on top-right
             drawLine(tint, Offset(w * 0.64f, h * 0.28f), Offset(w * 0.90f, h * 0.28f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
             drawLine(tint, Offset(w * 0.77f, h * 0.15f), Offset(w * 0.77f, h * 0.41f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
         }
@@ -710,9 +703,9 @@ private fun YeetalkChatBadgePill(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(7.dp))
             .background(color.copy(alpha = 0.22f))
-            .border(0.6.dp, color.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .border(0.6.dp, color.copy(alpha = 0.55f), RoundedCornerShape(7.dp))
             .padding(horizontal = 5.dp, vertical = 1.dp)
     ) {
         Text(
@@ -734,7 +727,6 @@ private fun YeetalkTranslateGlyph(
         val w = size.width
         val h = size.height
         val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        // Left stylized 'A'
         val aPath = Path().apply {
             moveTo(w * 0.10f, h * 0.62f)
             lineTo(w * 0.26f, h * 0.16f)
@@ -744,7 +736,6 @@ private fun YeetalkTranslateGlyph(
         }
         drawPath(path = aPath, color = tint, style = stroke)
 
-        // Right stylized '文'
         drawLine(tint, Offset(w * 0.58f, h * 0.34f), Offset(w * 0.90f, h * 0.34f), strokeWidth = w * 0.10f, cap = StrokeCap.Round)
         drawLine(tint, Offset(w * 0.74f, h * 0.22f), Offset(w * 0.74f, h * 0.34f), strokeWidth = w * 0.10f, cap = StrokeCap.Round)
         val wenCross = Path().apply {

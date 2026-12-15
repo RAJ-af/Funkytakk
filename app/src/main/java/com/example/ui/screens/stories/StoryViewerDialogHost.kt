@@ -5,28 +5,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
-import com.example.moderation.ReportUserDialog
 import com.example.repository.BlockRepository
 import com.example.repository.EncryptedChatRepository
 import com.example.repository.USER_BLOCKED_ERROR_MESSAGE
 import com.example.repository.UserBlockedException
-import com.example.stories.StoriesKitMapper
-import com.example.stories.StoriesNotesRepository
 import com.example.stories.StoryAuthor
-import com.example.ui.stories.StoryAuthor as KitStoryAuthor
-import com.example.ui.stories.StoryItem as KitStoryItem
-import com.example.ui.stories.StoryViewer
 import kotlinx.coroutines.launch
 
 @Composable
@@ -42,7 +33,13 @@ fun StoryViewerDialogHost(
     // Lock author page order on open so marking an item seen doesn't re-sort pages mid-view,
     // while still picking up live updates (mine, reactions, views, deletions).
     val initialOrderedUids = remember(initialAuthorUid) {
-        val sorted = StoriesKitMapper.toViewerAuthors(authors, currentUserId)
+        val sorted = authors
+            .filter { it.items.isNotEmpty() }
+            .sortedWith(
+                compareBy<StoryAuthor> { it.uid != currentUserId }
+                    .thenBy { it.allSeen }
+                    .thenByDescending { it.latestMs }
+            )
         val uids = sorted.map { it.uid }
         if (uids.contains(initialAuthorUid)) {
             uids
@@ -53,7 +50,7 @@ fun StoryViewerDialogHost(
     }
 
     val viewerAuthors = remember(authors, initialOrderedUids) {
-        val byUid = StoriesKitMapper.toViewerAuthors(authors, currentUserId).associateBy { it.uid }
+        val byUid = authors.filter { it.items.isNotEmpty() }.associateBy { it.uid }
         val ordered = initialOrderedUids.mapNotNull { byUid[it] }
         if (ordered.isNotEmpty()) ordered else byUid.values.toList()
     }
@@ -62,13 +59,6 @@ fun StoryViewerDialogHost(
         LaunchedEffect(Unit) { onDismiss() }
         return
     }
-
-    val startAuthor = remember(initialAuthorUid, initialOrderedUids) {
-        viewerAuthors.indexOfFirst { it.uid == initialAuthorUid }.coerceAtLeast(0)
-    }
-
-    var viewersStoryId by remember { mutableStateOf<String?>(null) }
-    var reportTarget by remember { mutableStateOf<Pair<KitStoryAuthor, KitStoryItem>?>(null) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -82,27 +72,13 @@ fun StoryViewerDialogHost(
                 .fillMaxSize()
                 .testTag("story_viewer_dialog")
         ) {
-            StoryViewer(
+            StoryViewerOverlay(
                 authors = viewerAuthors,
-                startAuthor = startAuthor,
-                myUid = currentUserId,
-                onClose = onDismiss,
-                onSeen = { uid, itemId ->
-                    scope.launch {
-                        StoriesNotesRepository.markViewed(uid, itemId)
-                    }
-                },
-                onReact = { author, item, emoji ->
-                    scope.launch {
-                        val res = StoriesNotesRepository.reactToStory(author.uid, item.id, emoji)
-                        if (res.isFailure) {
-                            res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }?.let { msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                },
-                onReply = { author, item, text ->
+                initialAuthorUid = initialAuthorUid,
+                currentUserId = currentUserId,
+                onDismiss = onDismiss,
+                onReplyToStory = {},
+                onInlineReply = { author, item, text ->
                     scope.launch {
                         val cleanText = text.trim()
                         if (cleanText.isEmpty()) return@launch
@@ -122,7 +98,7 @@ fun StoryViewerDialogHost(
                             context = context,
                             recipientUserId = author.uid,
                             recipientName = author.name,
-                            recipientAvatar = author.avatarUrl,
+                            recipientAvatar = author.avatar,
                             text = formattedText,
                             replyToText = preview.ifBlank { null },
                             replyToSender = "${author.name}'s Story"
@@ -146,45 +122,8 @@ fun StoryViewerDialogHost(
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                     }
-                },
-                onDelete = { item ->
-                    scope.launch {
-                        val res = StoriesNotesRepository.deleteStory(item.id)
-                        if (res.isFailure) {
-                            Toast.makeText(
-                                context,
-                                res.exceptionOrNull()?.message
-                                    ?: context.getString(R.string.story_upload_failed),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                },
-                onShowViewers = { item ->
-                    viewersStoryId = item.id
-                },
-                onReport = { author, item ->
-                    reportTarget = author to item
                 }
             )
-
-            viewersStoryId?.let { sId ->
-                StoryViewersSheet(
-                    storyId = sId,
-                    onDismiss = { viewersStoryId = null }
-                )
-            }
-
-            reportTarget?.let { (author, item) ->
-                ReportUserDialog(
-                    reportedUserId = author.uid,
-                    reportedUserName = author.name,
-                    contextType = "story",
-                    contextId = item.id,
-                    onDismiss = { reportTarget = null },
-                    onReportSubmitted = { reportTarget = null }
-                )
-            }
         }
     }
 }
