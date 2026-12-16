@@ -43,12 +43,6 @@ fun ActiveFriendsRow(
     val context = LocalContext.current
     val funkyColors = LocalFunkyColors.current
     val isDark = LocalAppDarkTheme.current
-    var showJokeDialog by remember { mutableStateOf(false) }
-
-    if (showJokeDialog) {
-        FunJokeDialog(onDismiss = { showJokeDialog = false })
-    }
-
     val onlineCount = activeFriendsList.count { it.isOnline }
 
     LaunchedEffect(activeFriendsList) {
@@ -109,19 +103,6 @@ fun ActiveFriendsRow(
                         )
                     }
                 }
-            } else if (activeFriendsList.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .background(funkyColors.soft, RoundedCornerShape(100.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "All offline",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = funkyColors.mute
-                    )
-                }
             }
         }
 
@@ -130,105 +111,7 @@ fun ActiveFriendsRow(
             contentPadding = PaddingValues(horizontal = 2.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // 1. Fun Jokes circle
-            item {
-                val isModern = com.example.ui.theme.LocalUiExperiments.current.useModernHome
-                val infiniteTransition = rememberInfiniteTransition(label = "joke_shimmer")
-                val shimmerScale by infiniteTransition.animateFloat(
-                    initialValue = 1.0f,
-                    targetValue = 1.06f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(1200, easing = FastOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "jokePulse"
-                )
-
-                val ringBrush = if (isModern || funkyColors.isMinimalGradient) {
-                    Brush.sweepGradient(
-                        listOf(
-                            funkyColors.mango,
-                            funkyColors.secondaryAccent,
-                            funkyColors.mango
-                        )
-                    )
-                } else {
-                    Brush.sweepGradient(
-                        listOf(
-                            Color(0xFFFFB627),
-                            Color(0xFFFB923C),
-                            Color(0xFFF43F5E),
-                            Color(0xFF8B5CF6),
-                            Color(0xFFFFB627)
-                        )
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clickable { showJokeDialog = true }
-                        .width(74.dp)
-                ) {
-                    Box(
-                        modifier = Modifier.size(64.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .scale(shimmerScale)
-                                .clip(CircleShape)
-                                .background(if (isDark || isModern || funkyColors.isMinimalGradient) funkyColors.soft else Color(0xFFFFFBEB))
-                                .border(1.2.dp, funkyColors.line, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            FunkySmileyIcon(
-                                color = funkyColors.mango,
-                                modifier = Modifier.size(25.dp),
-                                strokeWidth = 2.0f
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .align(Alignment.BottomEnd)
-                                .clip(CircleShape)
-                                .background(funkyColors.accentBrush())
-                                .border(1.5.dp, funkyColors.surface, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_sparkle),
-                                contentDescription = "Fun Jokes",
-                                tint = funkyColors.onMango,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Fun Jokes",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = funkyColors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Tap for Laugh",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDark || isModern || funkyColors.isMinimalGradient) funkyColors.mango else Color(0xFFD97706),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // 2. FRIENDS LIST with overlapping bottom-right country flag on circular DP
+            // Followed friends list
             itemsIndexed(activeFriendsList) { _, friend ->
                 val isOnlineUser = friend.isOnline
 

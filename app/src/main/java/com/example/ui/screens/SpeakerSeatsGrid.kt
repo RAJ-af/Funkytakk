@@ -174,14 +174,9 @@ fun SpeakerSeatsGrid(
         }
     }
 
-    val stageSlots = remember(allSpeakers, isCurrentUserSpeakerOrHost) {
-        buildList {
-            allSpeakers.forEachIndexed { idx, speaker ->
-                add(YeetalkStageSlot.Occupied(seatNumber = idx + 1, speaker = speaker))
-            }
-            if (allSpeakers.size in 2..7 && !isCurrentUserSpeakerOrHost) {
-                add(YeetalkStageSlot.ApplyMic)
-            }
+    val stageSlots = remember(allSpeakers) {
+        allSpeakers.mapIndexed { idx, speaker ->
+            YeetalkStageSlot.Occupied(seatNumber = idx + 1, speaker = speaker)
         }
     }
 
@@ -349,6 +344,86 @@ private fun YeetalkApplySeatItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Centered Yeetalk-style frosted circular Apply-to-Speak control rendered in the open middle stage
+ * when the current user is a Listener.
+ */
+@Composable
+fun YeetalkListenerApplyCenterButton(
+    theme: RoomTheme,
+    isDarkMode: Boolean,
+    isSpeakerRequestPending: Boolean,
+    isSubmitting: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val circleBg = when {
+        isSpeakerRequestPending -> Color(0xFFF59E0B).copy(alpha = if (isDarkMode) 0.24f else 0.18f)
+        isDarkMode -> Color(0x47090E1A)
+        else -> Color.White.copy(alpha = 0.56f)
+    }
+    val circleBorder = when {
+        isSpeakerRequestPending -> Color(0xFFFBBF24).copy(alpha = 0.72f)
+        isDarkMode -> Color.White.copy(alpha = 0.22f)
+        else -> Color(0xFFCBD5E1)
+    }
+    val iconTint = when {
+        isSpeakerRequestPending -> Color(0xFFFBBF24)
+        isDarkMode -> Color.White.copy(alpha = 0.94f)
+        else -> theme.primaryTextColor.copy(alpha = 0.85f)
+    }
+    val labelText = stringResource(
+        if (isSpeakerRequestPending) R.string.room_requested_seat else R.string.room_apply_seat
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(enabled = !isSubmitting) { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag("room_apply_seat_button")
+    ) {
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(circleBg)
+                .border(1.dp, circleBorder, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isSpeakerRequestPending) {
+                CustomPendingHourglassIcon(
+                    tint = iconTint,
+                    modifier = Modifier.size(24.dp)
+                )
+            } else {
+                CustomMicIcon(
+                    tint = iconTint,
+                    isMuted = false,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (isDarkMode) Color(0x47090E1A) else Color.White.copy(alpha = 0.64f),
+            border = BorderStroke(0.65.dp, circleBorder)
+        ) {
+            Text(
+                text = labelText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isSpeakerRequestPending) Color(0xFFFBBF24) else theme.primaryTextColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
             )
         }
     }

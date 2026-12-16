@@ -71,7 +71,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class RecordedIssue(
     val id: String,
     val timestampMs: Long,
-    val severity: String, // "CRASH", "ERROR", "SLOW_UI"
+    val severity: String, // "CRASH", "ERROR", "WARNING", "SLOW_UI"
     val source: String,
     val message: String,
     val stackTrace: String,
@@ -92,20 +92,21 @@ data class DiagnosticBreadcrumb(
 /**
  * Global in-app Error Finder, Main-Thread Stall Watchdog, and Crash Reporter.
  * Strictly redacts auth tokens, JWTs, keys, emails, and message plaintext before persistence.
- * Includes an Admin-Only Verbose Mode verified against public.user_roles for full cause chains,
- * breadcrumbs, and runtime telemetry.
+ * Persists crashes, errors, warnings, and room/game diagnostics with breadcrumbs across restarts.
  */
 object CrashAndErrorReporter {
     const val SUPPORT_EMAIL = "heyitsraj4@gmail.com"
     private const val TAG = "CrashAndErrorReporter"
     private const val PREFS_NAME = "funky_crash_reporter_prefs"
     private const val KEY_ISSUES_JSON = "recorded_issues_v1"
-    private const val MAX_ISSUES = 35
-    private const val MAX_BREADCRUMBS = 50
+    private const val KEY_BREADCRUMBS_JSON = "recorded_breadcrumbs_v1"
+    private const val MAX_ISSUES = 120
+    private const val MAX_BREADCRUMBS = 150
     private const val STALL_THRESHOLD_MS = 2600L
 
     private val installed = AtomicBoolean(false)
     private val uncaughtCrashInProgress = AtomicBoolean(false)
+    private val issueLock = Any()
     private val processStartedAtElapsedMs = SystemClock.elapsedRealtime()
 
     @Volatile
@@ -156,6 +157,7 @@ object CrashAndErrorReporter {
         if (!installed.compareAndSet(false, true)) return
 
         loadStoredIssues()
+        loadStoredBreadcrumbs()
         recordBreadcrumb("APP", "Installed diagnostics (v${BuildConfig.VERSION_NAME}, ${if (BuildConfig.DEBUG) "debug" else "release"})")
 
         Handler(Looper.getMainLooper()).post {
@@ -306,21 +308,122 @@ object CrashAndErrorReporter {
         )
     }
 
-    fun recordBreadcrumb(category: String, detail: String) {
+    fun recordWarning(
+        source: String,
+        message: String,
+        throwable: Throwable? = null,
+        showBanner: Boolean = false
+    ) {
+        val trace = throwable?.let { safeStackTraceString(it) } ?: ""
+        recordIssueInternal(
+            severity = "WARNING",
+            source = source,
+            message = message,
+            stackTrace = trace,
+            causeChain = extractCauseChain(throwable),
+            threadName = Thread.currentThread().name,
+            showBanner = showBanner,
+            syncWrite = false
+        )
+    }
+
+    /**
+     * Persists every Voice Room & Game error or warning in full redacted verbose detail,
+     * including thread context, screen name, uptime, cause chain, stack trace, and breadcrumb.
+     */
+    fun recordRoomOrGameVerbose(
+        isError: Boolean,
+        category: String,
+        source: String,
+        message: String,
+        detail: String = "",
+        throwable: Throwable? = null,
+        showBanner: Boolean = false
+    ) {
+        val cleanCategory = sanitize(category).take(18).uppercase(Locale.US).ifBlank { "ROOM" }
+        val cleanSource = sanitize(source).take(80).ifBlank { "RoomGame" }
+        val cleanMsg = sanitize(message).ifBlank {
+            if (isError) "Room/Game error" else "Room/Game warning"
+        }
+        val cleanDetail = sanitize(detail).take(1600)
+        val causeChain = extractCauseChain(throwable)
+        val trace = throwable?.let { safeStackTraceString(it) } ?: ""
+
+        val verboseSummary = buildString {
+            append(cleanMsg)
+            if (cleanDetail.isNotBlank()) {
+                append("\nDetail: ").append(cleanDetail)
+            }
+            if (causeChain.isNotBlank()) {
+                append("\nCauses: ").append(causeChain)
+            }
+        }
+
+        val logLine = "[$cleanCategory] $cleanSource: $cleanMsg" +
+            if (cleanDetail.isNotBlank()) " | $cleanDetail" else ""
+        if (isError) {
+            Log.e(TAG, logLine, throwable)
+        } else {
+            Log.w(TAG, logLine, throwable)
+        }
+
+        val crumbDetail = if (cleanDetail.isNotBlank()) {
+            "$cleanSource: $cleanMsg | $cleanDetail"
+        } else {
+            "$cleanSource: $cleanMsg"
+        }
+        recordBreadcrumb(
+            category = cleanCategory,
+            detail = crumbDetail,
+            persistImmediately = true
+        )
+        recordIssueInternal(
+            severity = if (isError) "ERROR" else "WARNING",
+            source = cleanSource,
+            message = cleanMsg,
+            fullMessageOverride = verboseSummary,
+            stackTrace = trace,
+            causeChain = causeChain,
+            threadName = Thread.currentThread().name,
+            showBanner = showBanner,
+            syncWrite = false
+        )
+    }
+
+    fun recordBreadcrumb(
+        category: String,
+        detail: String,
+        persistImmediately: Boolean = false,
+        syncWrite: Boolean = false
+    ) {
         val cleanCategory = sanitize(category).take(18).uppercase(Locale.US)
-        val cleanDetail = sanitize(detail).take(160)
+        val cleanDetail = sanitize(detail).take(260)
         if (cleanCategory.isBlank() || cleanDetail.isBlank()) return
         val item = DiagnosticBreadcrumb(
             timestampMs = System.currentTimeMillis(),
             category = cleanCategory,
             detail = cleanDetail
         )
-        synchronized(breadcrumbLock) {
+        val snapshot = synchronized(breadcrumbLock) {
             if (breadcrumbBuffer.size >= MAX_BREADCRUMBS) {
                 breadcrumbBuffer.removeFirst()
             }
             breadcrumbBuffer.addLast(item)
-            _breadcrumbs.value = breadcrumbBuffer.toList()
+            val list = breadcrumbBuffer.toList()
+            _breadcrumbs.value = list
+            list
+        }
+        val shouldPersist = persistImmediately ||
+            cleanCategory.startsWith("ROOM") ||
+            cleanCategory.startsWith("VOICE") ||
+            cleanCategory.startsWith("GAME") ||
+            cleanCategory.startsWith("HUB") ||
+            cleanCategory.startsWith("AGORA") ||
+            cleanCategory == "ISSUE" ||
+            cleanCategory == "CRASH" ||
+            cleanCategory == "RTC"
+        if (shouldPersist) {
+            persistBreadcrumbs(snapshot, syncWrite = syncWrite)
         }
     }
 
@@ -332,16 +435,17 @@ object CrashAndErrorReporter {
         causeChain: String,
         threadName: String,
         showBanner: Boolean,
-        syncWrite: Boolean
+        syncWrite: Boolean,
+        fullMessageOverride: String? = null
     ) {
         val cleanSource = sanitize(source).take(80)
         val sanitizedMsg = sanitize(message)
         val cleanMessage = sanitizedMsg.take(280)
-        val cleanFullMessage = sanitizedMsg.take(1200)
+        val cleanFullMessage = sanitize(fullMessageOverride ?: sanitizedMsg).take(2400)
         val sanitizedLines = sanitize(stackTrace).lines()
         val cleanTrace = sanitizedLines.take(28).joinToString("\n")
         val cleanFullTrace = sanitizedLines.take(120).joinToString("\n")
-        val cleanCause = sanitize(causeChain).take(500)
+        val cleanCause = sanitize(causeChain).take(600)
         val cleanThread = sanitize(threadName).take(48)
         val screenName = runCatching { TelemetryManager.currentScreenName() }.getOrNull().orEmpty()
         val uptimeMs = (SystemClock.elapsedRealtime() - processStartedAtElapsedMs).coerceAtLeast(0L)
@@ -360,10 +464,17 @@ object CrashAndErrorReporter {
             threadName = cleanThread,
             uptimeMs = uptimeMs
         )
-        val updated = (listOf(issue) + _issues.value).take(MAX_ISSUES)
-        _issues.value = updated
-        persistIssues(updated, syncWrite)
-        recordBreadcrumb("ISSUE", "[$severity] $cleanSource: ${cleanMessage.take(70)}")
+        synchronized(issueLock) {
+            val updated = (listOf(issue) + _issues.value).take(MAX_ISSUES)
+            _issues.value = updated
+            persistIssues(updated, syncWrite)
+        }
+        recordBreadcrumb(
+            category = "ISSUE",
+            detail = "[$severity] $cleanSource: ${cleanMessage.take(90)}",
+            persistImmediately = true,
+            syncWrite = syncWrite
+        )
 
         if (showBanner) {
             val now = System.currentTimeMillis()
@@ -430,6 +541,13 @@ object CrashAndErrorReporter {
     }
 
     @androidx.annotation.VisibleForTesting
+    internal fun setContextAndReloadForTesting(context: Context) {
+        appContext = context.applicationContext
+        loadStoredIssues()
+        loadStoredBreadcrumbs()
+    }
+
+    @androidx.annotation.VisibleForTesting
     internal fun setAdminAccessForTesting(isAdmin: Boolean) {
         _isAdmin.value = isAdmin
         if (!isAdmin) {
@@ -455,10 +573,19 @@ object CrashAndErrorReporter {
     }
 
     fun clearIssues() {
-        _issues.value = emptyList()
+        synchronized(issueLock) {
+            _issues.value = emptyList()
+        }
+        synchronized(breadcrumbLock) {
+            breadcrumbBuffer.clear()
+            _breadcrumbs.value = emptyList()
+        }
         _pendingBannerIssue.value = null
         appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            ?.edit()?.remove(KEY_ISSUES_JSON)?.apply()
+            ?.edit()
+            ?.remove(KEY_ISSUES_JSON)
+            ?.remove(KEY_BREADCRUMBS_JSON)
+            ?.apply()
     }
 
     fun buildRuntimeSnapshotLines(): List<String> {
@@ -521,9 +648,9 @@ object CrashAndErrorReporter {
         sb.appendLine()
         val list = _issues.value
         if (list.isEmpty()) {
-            sb.appendLine("No recorded crashes or errors.")
+            sb.appendLine("No recorded crashes, errors, or warnings.")
         } else {
-            val displayList = if (useVerbose) list else list.take(15)
+            val displayList = if (useVerbose) list else list.take(30)
             sb.appendLine("Recent Issues (${displayList.size}/${list.size}):")
             displayList.forEachIndexed { idx, issue ->
                 sb.appendLine("---- #${idx + 1} [${issue.severity}] ${fmt.format(Date(issue.timestampMs))} ----")
@@ -681,6 +808,55 @@ object CrashAndErrorReporter {
                 }
             }
             _issues.value = parsed
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun persistBreadcrumbs(list: List<DiagnosticBreadcrumb>, syncWrite: Boolean) {
+        val prefs = appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) ?: return
+        try {
+            val arr = JSONArray()
+            list.forEach { crumb ->
+                arr.put(
+                    JSONObject().apply {
+                        put("ts", crumb.timestampMs)
+                        put("cat", crumb.category)
+                        put("det", crumb.detail)
+                    }
+                )
+            }
+            val editor = prefs.edit().putString(KEY_BREADCRUMBS_JSON, arr.toString())
+            if (syncWrite) editor.commit() else editor.apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun loadStoredBreadcrumbs() {
+        val prefs = appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) ?: return
+        try {
+            val raw = prefs.getString(KEY_BREADCRUMBS_JSON, null) ?: return
+            val arr = JSONArray(raw)
+            synchronized(breadcrumbLock) {
+                breadcrumbBuffer.clear()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val cat = o.optString("cat", "")
+                    val det = o.optString("det", "")
+                    if (cat.isNotBlank() && det.isNotBlank()) {
+                        if (breadcrumbBuffer.size >= MAX_BREADCRUMBS) {
+                            breadcrumbBuffer.removeFirst()
+                        }
+                        breadcrumbBuffer.addLast(
+                            DiagnosticBreadcrumb(
+                                timestampMs = o.optLong("ts", 0L),
+                                category = cat,
+                                detail = det
+                            )
+                        )
+                    }
+                }
+                _breadcrumbs.value = breadcrumbBuffer.toList()
+            }
         } catch (_: Exception) {
         }
     }
@@ -939,6 +1115,7 @@ fun ErrorReportBannerAndDialogHost(modifier: Modifier = Modifier) {
                     if (effectiveVerbose) {
                         val crashCount = remember(issues) { issues.count { it.severity == "CRASH" } }
                         val errorCount = remember(issues) { issues.count { it.severity == "ERROR" } }
+                        val warnCount = remember(issues) { issues.count { it.severity == "WARNING" } }
                         val slowCount = remember(issues) { issues.count { it.severity == "SLOW_UI" } }
 
                         Row(
@@ -952,6 +1129,7 @@ fun ErrorReportBannerAndDialogHost(modifier: Modifier = Modifier) {
                                 "ALL" to "All (${issues.size})",
                                 "CRASH" to "Crash ($crashCount)",
                                 "ERROR" to "Error ($errorCount)",
+                                "WARNING" to "Warn ($warnCount)",
                                 "SLOW_UI" to "Slow UI ($slowCount)"
                             ).forEach { (key, label) ->
                                 val selected = selectedFilter == key
@@ -1112,6 +1290,7 @@ fun ErrorReportBannerAndDialogHost(modifier: Modifier = Modifier) {
                                                 fontWeight = FontWeight.Bold,
                                                 color = when (issue.severity) {
                                                     "CRASH" -> Color(0xFFEF4444)
+                                                    "WARNING" -> Color(0xFFF59E0B)
                                                     "SLOW_UI" -> Color(0xFFD97706)
                                                     else -> funkyColors.mango
                                                 },

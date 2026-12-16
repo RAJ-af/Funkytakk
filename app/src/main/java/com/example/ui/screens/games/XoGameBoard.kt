@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,16 +20,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.view.SoundEffectConstants
 import androidx.compose.ui.platform.LocalView
+import com.example.R
 import com.example.hub.XoGameState
 import com.example.ui.theme.LocalFunkyColors
 
@@ -72,118 +78,149 @@ fun XoGameBoard(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = if (compactMode) 280.dp else 340.dp)
-                .aspectRatio(1f),
+                .aspectRatio(1f)
+                .shadow(12.dp, RoundedCornerShape(if (compactMode) 20.dp else 28.dp), clip = false),
             shape = RoundedCornerShape(if (compactMode) 20.dp else 28.dp),
-            color = funkyColors.glassSurfaceColor(0.88f),
-            border = BorderStroke(if (isMyTurn) 1.3.dp else 1.dp, boardBorderColor)
+            color = Color(0xFF0E1326),
+            border = BorderStroke(if (isMyTurn) 1.5.dp else 1.1.dp, boardBorderColor)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(if (compactMode) 12.dp else 18.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            Box(modifier = Modifier.fillMaxSize()) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_game_xo),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.16f,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(if (compactMode) 12.dp else 18.dp)
                 ) {
-                    for (row in 0 until 3) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            for (col in 0 until 3) {
-                                val cellIdx = row * 3 + col
-                                val cellVal = state.board.getOrNull(cellIdx)
-                                val isWinningCell = state.line.contains(cellIdx)
-                                val markScale by animateFloatAsState(
-                                    targetValue = if (cellVal != null) 1f else 0.5f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    ),
-                                    label = "xoMarkScale_$cellIdx"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(
-                                            when {
-                                                isWinningCell && cellVal == 0 -> xColor.copy(alpha = 0.22f)
-                                                isWinningCell && cellVal == 1 -> oColor.copy(alpha = 0.22f)
-                                                else -> funkyColors.soft.copy(alpha = 0.72f)
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        for (row in 0 until 3) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                for (col in 0 until 3) {
+                                    val cellIdx = row * 3 + col
+                                    val cellVal = state.board.getOrNull(cellIdx)
+                                    val isWinningCell = state.line.contains(cellIdx)
+                                    val markScale by animateFloatAsState(
+                                        targetValue = if (cellVal != null) 1f else 0.5f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        ),
+                                        label = "xoMarkScale_$cellIdx"
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(
+                                                when {
+                                                    isWinningCell && cellVal == 0 -> xColor.copy(alpha = 0.26f)
+                                                    isWinningCell && cellVal == 1 -> oColor.copy(alpha = 0.26f)
+                                                    else -> Color(0xC0162038)
+                                                }
+                                            )
+                                            .border(
+                                                width = if (isWinningCell) 1.6.dp else 0.9.dp,
+                                                color = when {
+                                                    isWinningCell && cellVal == 0 -> xColor
+                                                    isWinningCell && cellVal == 1 -> oColor
+                                                    cellVal == 0 -> xColor.copy(alpha = 0.32f)
+                                                    cellVal == 1 -> oColor.copy(alpha = 0.32f)
+                                                    else -> Color.White.copy(alpha = 0.14f)
+                                                },
+                                                shape = RoundedCornerShape(18.dp)
+                                            )
+                                            .clickable(enabled = isMyTurn && cellVal == null) {
+                                                if (soundEnabled) {
+                                                    runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) }
+                                                }
+                                                onPlaceCell(cellIdx)
                                             }
-                                        )
-                                        .border(
-                                            width = if (isWinningCell) 1.5.dp else 0.8.dp,
-                                            color = when {
-                                                isWinningCell && cellVal == 0 -> xColor
-                                                isWinningCell && cellVal == 1 -> oColor
-                                                else -> funkyColors.line
-                                            },
-                                            shape = RoundedCornerShape(18.dp)
-                                        )
-                                        .clickable(enabled = isMyTurn && cellVal == null) {
-                                            if (soundEnabled) {
-                                                runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) }
-                                            }
-                                            onPlaceCell(cellIdx)
+                                            .testTag("xo_cell_$cellIdx"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (cellVal != null) {
+                                            val auraColor = if (cellVal == 0) xColor else oColor
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        Brush.radialGradient(
+                                                            listOf(auraColor.copy(alpha = 0.24f), Color.Transparent)
+                                                        )
+                                                    )
+                                            )
                                         }
-                                        .testTag("xo_cell_$cellIdx"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    when (cellVal) {
-                                        0 -> Text(
-                                            text = "X",
-                                            fontSize = if (compactMode) 32.sp else 38.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = xColor,
-                                            modifier = Modifier.graphicsLayer {
-                                                scaleX = markScale
-                                                scaleY = markScale
-                                            }
-                                        )
-                                        1 -> Text(
-                                            text = "O",
-                                            fontSize = if (compactMode) 32.sp else 38.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = oColor,
-                                            modifier = Modifier.graphicsLayer {
-                                                scaleX = markScale
-                                                scaleY = markScale
-                                            }
-                                        )
+                                        when (cellVal) {
+                                            0 -> Text(
+                                                text = "X",
+                                                fontSize = if (compactMode) 32.sp else 38.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = xColor,
+                                                modifier = Modifier.graphicsLayer {
+                                                    scaleX = markScale
+                                                    scaleY = markScale
+                                                }
+                                            )
+                                            1 -> Text(
+                                                text = "O",
+                                                fontSize = if (compactMode) 32.sp else 38.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = oColor,
+                                                modifier = Modifier.graphicsLayer {
+                                                    scaleX = markScale
+                                                    scaleY = markScale
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                if (state.line.size >= 2 && lineProgress.value > 0f) {
-                    val startCell = state.line.first()
-                    val endCell = state.line.last()
-                    val winnerSeat = state.winner
-                    val strikeColor = if (winnerSeat == 1) oColor else xColor
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val cellW = size.width / 3f
-                        val cellH = size.height / 3f
-                        val sx = (startCell % 3 + 0.5f) * cellW
-                        val sy = (startCell / 3 + 0.5f) * cellH
-                        val ex = (endCell % 3 + 0.5f) * cellW
-                        val ey = (endCell / 3 + 0.5f) * cellH
-                        val curX = sx + (ex - sx) * lineProgress.value
-                        val curY = sy + (ey - sy) * lineProgress.value
-                        drawLine(
-                            color = strikeColor,
-                            start = Offset(sx, sy),
-                            end = Offset(curX, curY),
-                            strokeWidth = 6.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
+                    if (state.line.size >= 2 && lineProgress.value > 0f) {
+                        val startCell = state.line.first()
+                        val endCell = state.line.last()
+                        val winnerSeat = state.winner
+                        val strikeColor = if (winnerSeat == 1) oColor else xColor
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cellW = size.width / 3f
+                            val cellH = size.height / 3f
+                            val sx = (startCell % 3 + 0.5f) * cellW
+                            val sy = (startCell / 3 + 0.5f) * cellH
+                            val ex = (endCell % 3 + 0.5f) * cellW
+                            val ey = (endCell / 3 + 0.5f) * cellH
+                            val curX = sx + (ex - sx) * lineProgress.value
+                            val curY = sy + (ey - sy) * lineProgress.value
+                            drawLine(
+                                color = strikeColor.copy(alpha = 0.35f),
+                                start = Offset(sx, sy),
+                                end = Offset(curX, curY),
+                                strokeWidth = 12.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = strikeColor,
+                                start = Offset(sx, sy),
+                                end = Offset(curX, curY),
+                                strokeWidth = 5.5.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
                     }
                 }
             }

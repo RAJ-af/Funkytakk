@@ -49,6 +49,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.res.painterResource
 import com.example.R
 import com.example.hub.GameHubRepository
 import com.example.hub.HubEmoteEvent
@@ -67,67 +70,55 @@ fun gameAccentColor(gameId: String): Color = when (gameId.lowercase()) {
     else -> Color(0xFF38BDF8)
 }
 
+fun gameArtworkRes(gameId: String): Int = when (gameId.trim().lowercase()) {
+    "carrom" -> R.drawable.img_game_carrom
+    "ludo" -> R.drawable.img_game_ludo
+    "snakes" -> R.drawable.img_game_snakes
+    "xo" -> R.drawable.img_game_xo
+    else -> R.drawable.img_game_ludo
+}
+
 @Composable
 fun GameMiniArtworkBadge(
     gameId: String,
     accent: Color = gameAccentColor(gameId),
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 16.dp,
-    iconSize: Dp = 28.dp
+    @Suppress("UNUSED_PARAMETER") iconSize: Dp = 28.dp,
+    contentDescription: String? = null
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
+            .shadow(4.dp, shape, clip = false)
             .clip(shape)
             .background(
                 Brush.linearGradient(
-                    listOf(accent.copy(alpha = 0.24f), accent.copy(alpha = 0.08f))
+                    listOf(accent.copy(alpha = 0.30f), Color(0xFF0F172A))
                 )
             )
-            .border(0.9.dp, accent.copy(alpha = 0.40f), shape),
+            .border(1.1.dp, accent.copy(alpha = 0.65f), shape),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(iconSize)) {
-            val w = size.width
-            val h = size.height
-            when (gameId.lowercase()) {
-                "carrom" -> {
-                    drawRoundRect(
-                        color = Color(0xFFD97706),
-                        topLeft = Offset(w * 0.08f, h * 0.08f),
-                        size = Size(w * 0.84f, h * 0.84f),
-                        cornerRadius = CornerRadius(w * 0.14f, h * 0.14f),
-                        style = Stroke(width = (w * 0.08f).coerceAtLeast(1.6f))
+        Image(
+            painter = painterResource(id = gameArtworkRes(gameId)),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.16f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.24f)
+                        )
                     )
-                    drawCircle(color = Color(0xFFEF4444), radius = w * 0.14f, center = Offset(w * 0.5f, h * 0.5f))
-                    drawCircle(color = Color(0xFFFDF8EE), radius = w * 0.10f, center = Offset(w * 0.30f, h * 0.34f))
-                    drawCircle(color = Color(0xFF334155), radius = w * 0.10f, center = Offset(w * 0.70f, h * 0.66f))
-                }
-                "ludo" -> {
-                    val half = w * 0.41f
-                    val cr = CornerRadius(w * 0.11f, h * 0.11f)
-                    drawRoundRect(Color(0xFFEF4444), Offset(w * 0.06f, h * 0.06f), Size(half, half), cr)
-                    drawRoundRect(Color(0xFF22C55E), Offset(w * 0.53f, h * 0.06f), Size(half, half), cr)
-                    drawRoundRect(Color(0xFF3B82F6), Offset(w * 0.06f, h * 0.53f), Size(half, half), cr)
-                    drawRoundRect(Color(0xFFFACC15), Offset(w * 0.53f, h * 0.53f), Size(half, half), cr)
-                    drawCircle(Color.White.copy(alpha = 0.92f), radius = w * 0.10f, center = Offset(w * 0.50f, h * 0.50f))
-                }
-                "snakes" -> {
-                    val strokeW = (w * 0.09f).coerceAtLeast(1.8f)
-                    drawLine(accent, Offset(w * 0.24f, h * 0.82f), Offset(w * 0.62f, h * 0.18f), strokeWidth = strokeW, cap = StrokeCap.Round)
-                    drawLine(accent, Offset(w * 0.44f, h * 0.82f), Offset(w * 0.82f, h * 0.18f), strokeWidth = strokeW, cap = StrokeCap.Round)
-                    drawLine(accent.copy(alpha = 0.85f), Offset(w * 0.32f, h * 0.64f), Offset(w * 0.52f, h * 0.64f), strokeWidth = strokeW * 0.8f, cap = StrokeCap.Round)
-                    drawLine(accent.copy(alpha = 0.85f), Offset(w * 0.45f, h * 0.42f), Offset(w * 0.65f, h * 0.42f), strokeWidth = strokeW * 0.8f, cap = StrokeCap.Round)
-                    drawCircle(Color(0xFFF59E0B), radius = w * 0.12f, center = Offset(w * 0.24f, h * 0.26f))
-                }
-                else -> {
-                    val strokeW = (w * 0.10f).coerceAtLeast(2.0f)
-                    drawLine(Color(0xFFEC4899), Offset(w * 0.18f, h * 0.18f), Offset(w * 0.44f, h * 0.44f), strokeWidth = strokeW, cap = StrokeCap.Round)
-                    drawLine(Color(0xFFEC4899), Offset(w * 0.44f, h * 0.18f), Offset(w * 0.18f, h * 0.44f), strokeWidth = strokeW, cap = StrokeCap.Round)
-                    drawCircle(Color(0xFF38BDF8), radius = w * 0.14f, center = Offset(w * 0.70f, h * 0.70f), style = Stroke(width = strokeW))
-                }
-            }
-        }
+                )
+        )
     }
 }
 
@@ -726,8 +717,9 @@ fun GameDieFace(
     }
 
     val safeValue = value.coerceIn(1, 6)
-    val pipColor = funkyColors.ink
-    val onePipColor = if (safeValue == 1) Color(0xFFEF4444) else pipColor
+    val pipColor = Color(0xFF0F172A)
+    val onePipColor = if (safeValue == 1) Color(0xFFDC2626) else pipColor
+    val shape = RoundedCornerShape(14.dp)
 
     Box(
         modifier = modifier
@@ -736,22 +728,32 @@ fun GameDieFace(
                 scaleX = popScale.value
                 scaleY = popScale.value
             }
-            .clip(RoundedCornerShape(14.dp))
+            .shadow(6.dp, shape, clip = false)
+            .clip(shape)
             .background(
                 Brush.linearGradient(
                     listOf(
-                        funkyColors.surface,
-                        funkyColors.soft.copy(alpha = 0.92f)
+                        Color(0xFFFFFFFF),
+                        Color(0xFFF1F5F9),
+                        Color(0xFFE2E8F0)
                     )
                 )
             )
-            .border(1.1.dp, highlight.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+            .border(1.3.dp, highlight.copy(alpha = 0.72f), shape),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(7.dp)) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
             val w = this.size.width
             val h = this.size.height
-            val pipR = (w * 0.115f).coerceAtLeast(2.2f)
+            // Subtle concave die dish
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(Color.White.copy(alpha = 0.85f), Color(0xFFCBD5E1).copy(alpha = 0.25f))
+                ),
+                radius = w * 0.56f,
+                center = Offset(w * 0.5f, h * 0.5f)
+            )
+            val pipR = (w * 0.118f).coerceAtLeast(2.3f)
             val left = w * 0.22f
             val midX = w * 0.50f
             val right = w * 0.78f
@@ -772,9 +774,15 @@ fun GameDieFace(
                 )
             }
             pips.forEach { center ->
+                val r = if (safeValue == 1) pipR * 1.30f else pipR
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.16f),
+                    radius = r * 1.08f,
+                    center = center + Offset(0f, 1.dp.toPx())
+                )
                 drawCircle(
                     color = onePipColor,
-                    radius = if (safeValue == 1) pipR * 1.25f else pipR,
+                    radius = r,
                     center = center
                 )
             }

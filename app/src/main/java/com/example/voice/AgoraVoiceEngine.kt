@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.util.Log
+import com.example.diagnostics.CrashAndErrorReporter
 import io.agora.rtc2.ChannelMediaOptions
 import io.agora.rtc2.Constants
 import io.agora.rtc2.IRtcEngineEventHandler
@@ -164,15 +165,36 @@ class AgoraVoiceEngine(
                 }
                 Constants.CONNECTION_STATE_RECONNECTING -> {
                     _connectionState.value = VoiceConnectionState.Reconnecting
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = false,
+                        category = "AGORA_VOICE",
+                        source = "AgoraVoiceEngine",
+                        message = "Agora voice connection reconnecting",
+                        detail = "roomId=${joinConfig?.roomId.orEmpty()}, reason=$reason"
+                    )
                 }
                 Constants.CONNECTION_STATE_FAILED -> {
                     val reasonStr = "Agora connection failed (reason=$reason)"
                     _connectionState.value = VoiceConnectionState.Failed(reasonStr)
                     _errorFlow.tryEmit(reasonStr)
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = true,
+                        category = "AGORA_VOICE",
+                        source = "AgoraVoiceEngine",
+                        message = reasonStr,
+                        detail = "roomId=${joinConfig?.roomId.orEmpty()}, canPublish=${joinConfig?.canPublish}"
+                    )
                 }
                 Constants.CONNECTION_STATE_DISCONNECTED -> {
                     if (_connectionState.value != VoiceConnectionState.Idle) {
                         _connectionState.value = VoiceConnectionState.Reconnecting
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = false,
+                            category = "AGORA_VOICE",
+                            source = "AgoraVoiceEngine",
+                            message = "Agora voice connection disconnected unexpectedly",
+                            detail = "roomId=${joinConfig?.roomId.orEmpty()}, reason=$reason"
+                        )
                     }
                 }
             }
@@ -223,8 +245,22 @@ class AgoraVoiceEngine(
                 val errStr = "Agora token invalid or expired (code=$err)"
                 _connectionState.value = VoiceConnectionState.Failed(errStr)
                 _errorFlow.tryEmit(errStr)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "AGORA_VOICE",
+                    source = "AgoraVoiceEngine",
+                    message = errStr,
+                    detail = "roomId=${joinConfig?.roomId.orEmpty()}, canPublish=${joinConfig?.canPublish}"
+                )
             } else {
                 _errorFlow.tryEmit("Agora error code=$err")
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "AGORA_VOICE",
+                    source = "AgoraVoiceEngine",
+                    message = "Agora SDK error code=$err",
+                    detail = "roomId=${joinConfig?.roomId.orEmpty()}, canPublish=${joinConfig?.canPublish}"
+                )
             }
         }
 
@@ -281,6 +317,13 @@ class AgoraVoiceEngine(
                 val failMsg = "Voice connection failed, tap to retry"
                 _connectionState.value = VoiceConnectionState.Failed(failMsg)
                 _errorFlow.tryEmit(failMsg)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "AGORA_VOICE",
+                    source = "AgoraVoiceEngine.join",
+                    message = "RtcEngine.create returned null",
+                    detail = "roomId=${cfg.roomId}, canPublish=${cfg.canPublish}, hasToken=$hasToken"
+                )
                 return
             }
 
@@ -311,12 +354,27 @@ class AgoraVoiceEngine(
                 val errStr = "Voice connection failed (code=$joinRes)"
                 _connectionState.value = VoiceConnectionState.Failed(errStr)
                 _errorFlow.tryEmit(errStr)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "AGORA_VOICE",
+                    source = "AgoraVoiceEngine.join",
+                    message = errStr,
+                    detail = "roomId=${cfg.roomId}, canPublish=${cfg.canPublish}, tokenLen=${cfg.token.length}"
+                )
             }
         } catch (e: Exception) {
             Log.e(TAG, "Exception during Agora join with full stack trace", e)
             val errStr = "Voice connection failed, tap to retry"
             _connectionState.value = VoiceConnectionState.Failed(errStr)
             _errorFlow.tryEmit(errStr)
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = true,
+                category = "AGORA_VOICE",
+                source = "AgoraVoiceEngine.join",
+                message = "Exception during Agora join",
+                detail = "roomId=${cfg.roomId}, canPublish=${cfg.canPublish}",
+                throwable = e
+            )
         }
     }
 
@@ -329,12 +387,28 @@ class AgoraVoiceEngine(
             rtcEngine?.leaveChannel()
         } catch (e: Exception) {
             Log.d(TAG, "leaveChannel exception: ${e.message}")
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "AGORA_VOICE",
+                source = "AgoraVoiceEngine.leave",
+                message = "leaveChannel exception",
+                detail = "roomId=${joinConfig?.roomId.orEmpty()}",
+                throwable = e
+            )
         }
 
         try {
             RtcEngine.destroy()
         } catch (e: Exception) {
             Log.d(TAG, "RtcEngine.destroy exception: ${e.message}")
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "AGORA_VOICE",
+                source = "AgoraVoiceEngine.leave",
+                message = "RtcEngine.destroy exception",
+                detail = "roomId=${joinConfig?.roomId.orEmpty()}",
+                throwable = e
+            )
         }
 
         rtcEngine = null
@@ -357,6 +431,13 @@ class AgoraVoiceEngine(
         Log.d(TAG, "setMicEnabled enabled=$enabled, isSpeaker=$isSpeaker")
         if (!isSpeaker && enabled) {
             Log.d(TAG, "Ignored setMicEnabled(true) because user is not a publisher")
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "AGORA_VOICE",
+                source = "AgoraVoiceEngine.setMicEnabled",
+                message = "Ignored unmute request for non-publisher listener",
+                detail = "roomId=${joinConfig?.roomId.orEmpty()}"
+            )
             return
         }
         try {
@@ -364,6 +445,14 @@ class AgoraVoiceEngine(
             rtcEngine?.enableLocalAudio(enabled)
         } catch (e: Exception) {
             Log.e(TAG, "Error in setMicEnabled", e)
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = true,
+                category = "AGORA_VOICE",
+                source = "AgoraVoiceEngine.setMicEnabled",
+                message = "Error setting mic state (enabled=$enabled)",
+                detail = "roomId=${joinConfig?.roomId.orEmpty()}",
+                throwable = e
+            )
         }
     }
 
@@ -386,6 +475,14 @@ class AgoraVoiceEngine(
             rtcEngine?.muteLocalAudioStream(!micOn)
         } catch (e: Exception) {
             Log.e(TAG, "Error during upgradeToPublisher", e)
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = true,
+                category = "AGORA_VOICE",
+                source = "AgoraVoiceEngine.upgradeToPublisher",
+                message = "Error upgrading voice role to publisher",
+                detail = "roomId=${joinConfig?.roomId.orEmpty()}, tokenLen=${newToken.length}",
+                throwable = e
+            )
         }
     }
 
@@ -402,6 +499,14 @@ class AgoraVoiceEngine(
             rtcEngine?.enableLocalAudio(false)
         } catch (e: Exception) {
             Log.e(TAG, "Error during downgradeToListener", e)
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = true,
+                category = "AGORA_VOICE",
+                source = "AgoraVoiceEngine.downgradeToListener",
+                message = "Error downgrading voice role to listener",
+                detail = "roomId=${joinConfig?.roomId.orEmpty()}",
+                throwable = e
+            )
         }
     }
 
@@ -411,6 +516,14 @@ class AgoraVoiceEngine(
             rtcEngine?.renewToken(newToken)
         } catch (e: Exception) {
             Log.e(TAG, "Error renewing token", e)
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = true,
+                category = "AGORA_VOICE",
+                source = "AgoraVoiceEngine.renewToken",
+                message = "Error renewing Agora token",
+                detail = "roomId=${joinConfig?.roomId.orEmpty()}, tokenLen=${newToken.length}",
+                throwable = e
+            )
         }
     }
 
@@ -465,6 +578,14 @@ class AgoraVoiceEngine(
             }
         } catch (e: Exception) {
             Log.d(TAG, "requestAudioFocus error: ${e.message}")
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "AGORA_VOICE",
+                source = "AgoraVoiceEngine.requestAudioFocus",
+                message = "Failed to acquire audio focus",
+                detail = "roomId=${joinConfig?.roomId.orEmpty()}",
+                throwable = e
+            )
         }
     }
 

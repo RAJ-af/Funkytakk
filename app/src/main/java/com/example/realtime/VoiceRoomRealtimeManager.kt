@@ -6,6 +6,7 @@ import android.util.Log
 import com.example.BuildConfig
 import com.example.SupabaseRoomParticipant
 import com.example.SupabaseVoiceRoom
+import com.example.diagnostics.CrashAndErrorReporter
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +63,20 @@ sealed class RealtimeTableEvent {
         val roomId: String,
         val action: String, // "room_ended", "host_away", "host_returned"
         val hostLeftAt: String? = null
+    ) : RealtimeTableEvent()
+    data class RoomGroupAttachedEvent(
+        val roomId: String,
+        val groupId: String,
+        val groupName: String,
+        val description: String,
+        val avatarUrl: String,
+        val inviteCode: String,
+        val memberCount: Int,
+        val approveNewMembers: Boolean,
+        val whoCanAddMembers: String,
+        val holderUserId: String,
+        val holderName: String,
+        val action: String // "attached", "removed"
     ) : RealtimeTableEvent()
     data class NotificationChanged(
         val eventType: String,
@@ -181,7 +196,43 @@ object VoiceRoomRealtimeManager {
     private val realtimeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable !is CancellationException) {
             Log.w(TAG, "Realtime scope error: ${throwable.message}")
+            recordRealtimeVerbose(
+                isError = true,
+                source = "VoiceRoomRealtimeManager.scope",
+                message = "Unhandled realtime coroutine exception",
+                throwable = throwable
+            )
         }
+    }
+
+    private fun isRoomOrGameTopic(topic: String): Boolean {
+        return topic.contains("room:") ||
+            topic.contains("voice_rooms") ||
+            topic.contains("room_participants") ||
+            topic.contains("room_messages") ||
+            topic.contains("speaker_requests") ||
+            topic.contains("room_screen_shares") ||
+            topic.contains("room_game_sessions") ||
+            topic.contains("room_number_games") ||
+            topic.contains("room_number_guesses")
+    }
+
+    private fun recordRealtimeVerbose(
+        isError: Boolean,
+        source: String,
+        message: String,
+        detail: String = "",
+        throwable: Throwable? = null,
+        category: String = "ROOM_REALTIME"
+    ) {
+        CrashAndErrorReporter.recordRoomOrGameVerbose(
+            isError = isError,
+            category = category,
+            source = source,
+            message = message,
+            detail = detail,
+            throwable = throwable
+        )
     }
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + realtimeExceptionHandler)
     private var heartbeatJob: Job? = null
@@ -293,6 +344,13 @@ object VoiceRoomRealtimeManager {
                     ws.send(authMsg.toString())
                 } catch (e: Exception) {
                     Log.w(TAG, "Error sending access_token update: ${e.message}")
+                    recordRealtimeVerbose(
+                        isError = false,
+                        source = "VoiceRoomRealtimeManager.setAuthToken",
+                        message = "Failed to send WebSocket access_token update",
+                        detail = "subscribedRooms=${subscribedRoomChannels.size}",
+                        throwable = e
+                    )
                 }
             }
         }
@@ -356,6 +414,12 @@ object VoiceRoomRealtimeManager {
             }
             if (!pingSent || staleByTime || missingCore) {
                 Log.w(TAG, "Realtime socket verification failed (pingSent=$pingSent, staleByTime=$staleByTime, missingCore=$missingCore); reconnecting")
+                recordRealtimeVerbose(
+                    isError = false,
+                    source = "VoiceRoomRealtimeManager.reconnectNowIfNeeded",
+                    message = "Realtime socket verification failed; reconnecting",
+                    detail = "pingSent=$pingSent, staleByTime=$staleByTime, missingCore=$missingCore, rooms=${subscribedRoomChannels.size}"
+                )
                 evictConnectionsAndReconnect(forceReconnect = true)
             }
         }
@@ -410,6 +474,14 @@ object VoiceRoomRealtimeManager {
 
                 override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                     Log.d(TAG, "Realtime WebSocket closed: $code / $reason")
+                    if (code != 1000 && subscribedRoomChannels.isNotEmpty()) {
+                        recordRealtimeVerbose(
+                            isError = false,
+                            source = "VoiceRoomRealtimeManager.onClosed",
+                            message = "Realtime WebSocket closed unexpectedly (code=$code)",
+                            detail = "reason=${reason.take(200)}, rooms=${subscribedRoomChannels.joinToString()}"
+                        )
+                    }
                     isConnected = false
                     cleanup()
                     scheduleReconnect()
@@ -417,6 +489,13 @@ object VoiceRoomRealtimeManager {
 
                 override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                     Log.w(TAG, "Realtime WebSocket failure: ${t.message}")
+                    recordRealtimeVerbose(
+                        isError = subscribedRoomChannels.isNotEmpty(),
+                        source = "VoiceRoomRealtimeManager.onFailure",
+                        message = "Realtime WebSocket connection failed (http=${response?.code})",
+                        detail = "rooms=${subscribedRoomChannels.joinToString()}, msg=${t.message.orEmpty()}",
+                        throwable = t
+                    )
                     isConnected = false
                     cleanup()
                     scheduleReconnect()
@@ -424,6 +503,13 @@ object VoiceRoomRealtimeManager {
             })
         } catch (e: Exception) {
             Log.e(TAG, "Error initiating Realtime connection", e)
+            recordRealtimeVerbose(
+                isError = true,
+                source = "VoiceRoomRealtimeManager.connect",
+                message = "Error initiating Realtime WebSocket connection",
+                detail = "rooms=${subscribedRoomChannels.joinToString()}",
+                throwable = e
+            )
             scheduleReconnect()
         }
     }
@@ -662,6 +748,13 @@ object VoiceRoomRealtimeManager {
                     ws.send(heartbeat.toString())
                 } catch (e: Exception) {
                     Log.w(TAG, "Heartbeat error: ${e.message}")
+                    recordRealtimeVerbose(
+                        isError = false,
+                        source = "VoiceRoomRealtimeManager.heartbeat",
+                        message = "Realtime WebSocket heartbeat failed",
+                        detail = "rooms=${subscribedRoomChannels.size}",
+                        throwable = e
+                    )
                 }
             }
         }
@@ -683,6 +776,17 @@ object VoiceRoomRealtimeManager {
                     } else if (status == "error") {
                         confirmedSubscribedTopics.remove(topic)
                         joinedTopicsForCurrentSocket.remove(topic)
+                        if (isRoomOrGameTopic(topic)) {
+                            val responseObj = payload?.opt("response")?.toString().orEmpty().take(300)
+                            val cat = if (topic.contains("game") || topic.contains("guess")) "GAME_REALTIME" else "ROOM_REALTIME"
+                            recordRealtimeVerbose(
+                                isError = true,
+                                category = cat,
+                                source = "VoiceRoomRealtimeManager.phx_reply",
+                                message = "Realtime topic subscription error for $topic",
+                                detail = "response=$responseObj"
+                            )
+                        }
                     }
                 }
                 return
@@ -790,6 +894,37 @@ object VoiceRoomRealtimeManager {
                                 targetUserId = targetUid,
                                 actionType = actType,
                                 reason = modReason
+                            )
+                        )
+                    }
+                } else if (broadcastType == "room_group_update") {
+                    val targetRoomId = innerPayload?.optString("room_id")?.ifBlank { roomId } ?: roomId
+                    val action = innerPayload?.optString("action") ?: "attached"
+                    val gId = innerPayload?.optString("group_id").orEmpty()
+                    val gName = innerPayload?.optString("group_name").orEmpty()
+                    val gDesc = innerPayload?.optString("description").orEmpty()
+                    val gAvatar = innerPayload?.optString("avatar_url").orEmpty()
+                    val gInvite = innerPayload?.optString("invite_code").orEmpty()
+                    val gCount = innerPayload?.optInt("member_count", 1) ?: 1
+                    val gApprove = innerPayload?.optBoolean("approve_new_members", false) ?: false
+                    val gWhoCanAdd = innerPayload?.optString("who_can_add_members")?.ifBlank { "admins" } ?: "admins"
+                    val hUid = innerPayload?.optString("holder_user_id")?.ifBlank { userId } ?: userId
+                    val hName = innerPayload?.optString("holder_name")?.ifBlank { senderName } ?: senderName
+                    if (targetRoomId.isNotBlank()) {
+                        _events.tryEmit(
+                            RealtimeTableEvent.RoomGroupAttachedEvent(
+                                roomId = targetRoomId,
+                                groupId = gId,
+                                groupName = gName,
+                                description = gDesc,
+                                avatarUrl = gAvatar,
+                                inviteCode = gInvite,
+                                memberCount = gCount.coerceAtLeast(1),
+                                approveNewMembers = gApprove,
+                                whoCanAddMembers = gWhoCanAdd,
+                                holderUserId = hUid,
+                                holderName = hName,
+                                action = action
                             )
                         )
                     }
@@ -1078,6 +1213,13 @@ object VoiceRoomRealtimeManager {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error handling message", e)
+            recordRealtimeVerbose(
+                isError = true,
+                source = "VoiceRoomRealtimeManager.handleMessage",
+                message = "Error handling Realtime WebSocket message",
+                detail = "snippet=${text.take(260)}",
+                throwable = e
+            )
         }
     }
 
@@ -1362,6 +1504,7 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Subscribed to broadcast channel realtime:room:$roomId")
         } catch (e: Exception) {
             Log.e(TAG, "Error sending join for room channel $roomId", e)
+            recordRealtimeVerbose(true, "VoiceRoomRealtimeManager.sendJoinRoomChannel", "Failed joining room channel", "roomId=$roomId", e)
         }
     }
 
@@ -1392,6 +1535,7 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Subscribed to postgres_changes speaker_requests for room:$roomId")
         } catch (e: Exception) {
             Log.w(TAG, "Error sending join for speaker_requests room channel $roomId: ${e.message}")
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.sendJoinRoomSpeakerRequestsChannel", "Failed joining speaker_requests", "roomId=$roomId", e)
         }
     }
 
@@ -1422,6 +1566,7 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Subscribed to postgres_changes voice_rooms for room:$roomId (id=eq.$roomId)")
         } catch (e: Exception) {
             Log.w(TAG, "Error sending join for voice_rooms room channel $roomId: ${e.message}")
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.sendJoinRoomVoiceRoomChannel", "Failed joining voice_rooms channel", "roomId=$roomId", e)
         }
     }
 
@@ -1454,6 +1599,7 @@ object VoiceRoomRealtimeManager {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error sending join for room_screen_shares room channel $roomId: ${e.message}")
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.sendJoinRoomScreenSharesChannel", "Failed joining room_screen_shares", "roomId=$roomId", e)
         }
     }
 
@@ -1486,6 +1632,7 @@ object VoiceRoomRealtimeManager {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error sending join for room_game_sessions room channel $roomId: ${e.message}")
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.sendJoinRoomGameSessionsChannel", "Failed joining room_game_sessions", "roomId=$roomId", e, category = "GAME_REALTIME")
         }
     }
 
@@ -1518,6 +1665,7 @@ object VoiceRoomRealtimeManager {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error sending join for room_number_games room channel $roomId: ${e.message}")
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.sendJoinRoomNumberGamesChannel", "Failed joining room_number_games", "roomId=$roomId", e, category = "GAME_REALTIME")
         }
     }
 
@@ -1553,6 +1701,7 @@ object VoiceRoomRealtimeManager {
         } catch (e: Exception) {
             joinedTopicsForCurrentSocket.remove(topic)
             Log.w(TAG, "Error sending join for room_number_guesses game $gameId: ${e.message}")
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.sendJoinRoomNumberGuessesChannel", "Failed joining room_number_guesses", "gameId=$gameId", e, category = "GAME_REALTIME")
         }
     }
 
@@ -1621,6 +1770,7 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Left broadcast channel realtime:room:$roomId")
         } catch (e: Exception) {
             Log.e(TAG, "Error sending leave for room channel $roomId", e)
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.leaveRoomChannel", "Failed sending leave for room channel", "roomId=$roomId", e)
         }
         try {
             val leaveVoiceRooms = JSONObject().apply {
@@ -1671,7 +1821,10 @@ object VoiceRoomRealtimeManager {
 
     fun broadcastEmoji(roomId: String, emoji: String, userId: String) {
         if (roomId.isBlank() || emoji.isBlank()) return
-        val ws = webSocket ?: return
+        val ws = webSocket ?: run {
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.broadcastEmoji", "Dropped emoji broadcast: WebSocket null", "roomId=$roomId")
+            return
+        }
         try {
             if (!subscribedRoomChannels.contains(roomId)) {
                 subscribeRoomChannel(roomId)
@@ -1693,6 +1846,7 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Broadcasted emoji '$emoji' to room:$roomId from $userId")
         } catch (e: Exception) {
             Log.e(TAG, "Error broadcasting emoji to room $roomId", e)
+            recordRealtimeVerbose(true, "VoiceRoomRealtimeManager.broadcastEmoji", "Error broadcasting emoji", "roomId=$roomId", e)
         }
     }
 
@@ -1705,7 +1859,10 @@ object VoiceRoomRealtimeManager {
         messageId: String = "msg_${System.currentTimeMillis()}"
     ) {
         if (roomId.isBlank() || message.isBlank()) return
-        val ws = webSocket ?: return
+        val ws = webSocket ?: run {
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.broadcastRoomMessage", "Dropped room message broadcast: WebSocket null", "roomId=$roomId, msgId=$messageId")
+            return
+        }
         try {
             if (!subscribedRoomChannels.contains(roomId)) {
                 subscribeRoomChannel(roomId)
@@ -1730,6 +1887,7 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Broadcasted chat message to room:$roomId from $userId")
         } catch (e: Exception) {
             Log.e(TAG, "Error broadcasting chat message to room $roomId", e)
+            recordRealtimeVerbose(true, "VoiceRoomRealtimeManager.broadcastRoomMessage", "Error broadcasting chat message", "roomId=$roomId, msgId=$messageId", e)
         }
     }
 
@@ -1741,7 +1899,10 @@ object VoiceRoomRealtimeManager {
         details: String? = null
     ) {
         if (roomId.isBlank()) return
-        val ws = webSocket ?: return
+        val ws = webSocket ?: run {
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.broadcastRoomReport", "Dropped room report broadcast: WebSocket null", "roomId=$roomId")
+            return
+        }
         try {
             if (!subscribedRoomChannels.contains(roomId)) {
                 subscribeRoomChannel(roomId)
@@ -1768,6 +1929,7 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Broadcasted room_reported to room:$roomId by $reporterId")
         } catch (e: Exception) {
             Log.w(TAG, "Error broadcasting room_reported to room $roomId: ${e.message}")
+            recordRealtimeVerbose(true, "VoiceRoomRealtimeManager.broadcastRoomReport", "Error broadcasting room report", "roomId=$roomId", e)
         }
     }
 
@@ -1779,7 +1941,10 @@ object VoiceRoomRealtimeManager {
     ) {
         if (targetUserId.isBlank()) return
         val targetRoom = roomId.ifBlank { "global" }
-        val ws = webSocket ?: return
+        val ws = webSocket ?: run {
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.broadcastModerationAction", "Dropped moderation broadcast: WebSocket null", "room=$targetRoom, action=$actionType")
+            return
+        }
         try {
             if (!subscribedRoomChannels.contains(targetRoom)) {
                 subscribeRoomChannel(targetRoom)
@@ -1805,6 +1970,7 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Broadcasted moderation_action for $targetUserId ($actionType) in room $targetRoom")
         } catch (e: Exception) {
             Log.w(TAG, "Error broadcasting moderation_action to room $targetRoom: ${e.message}")
+            recordRealtimeVerbose(true, "VoiceRoomRealtimeManager.broadcastModerationAction", "Error broadcasting moderation action", "room=$targetRoom, action=$actionType", e)
         }
     }
 
@@ -1827,7 +1993,10 @@ object VoiceRoomRealtimeManager {
             removeLiveParticipant(roomId, userId)
         }
 
-        val ws = webSocket ?: return
+        val ws = webSocket ?: run {
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.broadcastParticipantUpdate", "Dropped participant update: WebSocket null", "roomId=$roomId, action=$action, role=$role")
+            return
+        }
         try {
             if (!subscribedRoomChannels.contains(roomId)) {
                 subscribeRoomChannel(roomId)
@@ -1872,6 +2041,7 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Broadcasted participant_update ($action) to room:$roomId for user $userId (name=$userName)")
         } catch (e: Exception) {
             Log.e(TAG, "Error broadcasting participant_update to room $roomId", e)
+            recordRealtimeVerbose(true, "VoiceRoomRealtimeManager.broadcastParticipantUpdate", "Error broadcasting participant update", "roomId=$roomId, action=$action", e)
         }
     }
 
@@ -1888,7 +2058,10 @@ object VoiceRoomRealtimeManager {
         if (userId.isNotBlank()) {
             recordUserSnippet(userId, userName, userAvatar)
         }
-        val ws = webSocket ?: return
+        val ws = webSocket ?: run {
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.broadcastSpeakerRequest", "Dropped speaker request broadcast: WebSocket null", "roomId=$roomId, action=$action, status=$status")
+            return
+        }
         try {
             if (!subscribedRoomChannels.contains(roomId)) {
                 subscribeRoomChannel(roomId)
@@ -1933,6 +2106,62 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Broadcasted speaker_request ($action / $status) to room:$roomId for user $userId (reqId=$requestId)")
         } catch (e: Exception) {
             Log.e(TAG, "Error broadcasting speaker_request to room $roomId", e)
+            recordRealtimeVerbose(true, "VoiceRoomRealtimeManager.broadcastSpeakerRequest", "Error broadcasting speaker request", "roomId=$roomId, action=$action", e)
+        }
+    }
+
+    fun broadcastRoomGroupUpdate(
+        roomId: String,
+        groupId: String,
+        groupName: String,
+        description: String,
+        avatarUrl: String,
+        inviteCode: String,
+        memberCount: Int,
+        approveNewMembers: Boolean,
+        whoCanAddMembers: String,
+        holderUserId: String,
+        holderName: String,
+        action: String = "attached"
+    ) {
+        if (roomId.isBlank()) return
+        val ws = webSocket ?: run {
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.broadcastRoomGroupUpdate", "Dropped room group broadcast: WebSocket null", "roomId=$roomId, groupId=$groupId, action=$action")
+            return
+        }
+        try {
+            if (!subscribedRoomChannels.contains(roomId)) {
+                subscribeRoomChannel(roomId)
+            }
+            val payloadObj = JSONObject().apply {
+                put("room_id", roomId)
+                put("group_id", groupId)
+                put("group_name", groupName)
+                put("description", description)
+                put("avatar_url", avatarUrl)
+                put("invite_code", inviteCode)
+                put("member_count", memberCount.coerceAtLeast(1))
+                put("approve_new_members", approveNewMembers)
+                put("who_can_add_members", whoCanAddMembers)
+                put("holder_user_id", holderUserId)
+                put("holder_name", holderName)
+                put("action", action)
+                put("timestamp", System.currentTimeMillis())
+            }
+            val broadcastMsg = JSONObject().apply {
+                put("topic", "realtime:room:$roomId")
+                put("event", "broadcast")
+                put("payload", JSONObject().apply {
+                    put("type", "broadcast")
+                    put("event", "room_group_update")
+                    put("payload", payloadObj)
+                })
+                put("ref", refCounter.getAndIncrement().toString())
+            }
+            ws.send(broadcastMsg.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error broadcasting room_group_update to room $roomId", e)
+            recordRealtimeVerbose(true, "VoiceRoomRealtimeManager.broadcastRoomGroupUpdate", "Error broadcasting room_group_update", "roomId=$roomId, action=$action", e)
         }
     }
 
@@ -1942,7 +2171,10 @@ object VoiceRoomRealtimeManager {
         hostLeftAt: String? = null
     ) {
         if (roomId.isBlank()) return
-        val ws = webSocket ?: return
+        val ws = webSocket ?: run {
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.broadcastRoomLifecycle", "Dropped room lifecycle broadcast: WebSocket null", "roomId=$roomId, action=$action")
+            return
+        }
         try {
             if (!subscribedRoomChannels.contains(roomId)) {
                 subscribeRoomChannel(roomId)
@@ -1983,11 +2215,15 @@ object VoiceRoomRealtimeManager {
             Log.d(TAG, "Broadcasted room_lifecycle ($action) to room:$roomId")
         } catch (e: Exception) {
             Log.e(TAG, "Error broadcasting room_lifecycle to room $roomId", e)
+            recordRealtimeVerbose(true, "VoiceRoomRealtimeManager.broadcastRoomLifecycle", "Error broadcasting room_lifecycle", "roomId=$roomId, action=$action", e)
         }
     }
 
     fun subscribeRoomMessages(roomId: String) {
-        val ws = webSocket ?: return
+        val ws = webSocket ?: run {
+            recordRealtimeVerbose(false, "VoiceRoomRealtimeManager.subscribeRoomMessages", "Skipped room_messages subscribe: WebSocket null", "roomId=$roomId")
+            return
+        }
         try {
             val joinMsg = JSONObject().apply {
                 put("topic", "realtime:public:room_messages:room_id=eq.$roomId")
@@ -2009,6 +2245,7 @@ object VoiceRoomRealtimeManager {
             ws.send(joinMsg.toString())
         } catch (e: Exception) {
             Log.e(TAG, "Error subscribing to room messages for $roomId", e)
+            recordRealtimeVerbose(true, "VoiceRoomRealtimeManager.subscribeRoomMessages", "Error subscribing room messages", "roomId=$roomId", e)
         }
     }
 

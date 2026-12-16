@@ -12,6 +12,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
+import com.example.diagnostics.CrashAndErrorReporter
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import io.socket.client.Ack
 import io.socket.client.IO
@@ -530,6 +531,10 @@ object HubClient {
         logHubFailure(message, t)
     }
 
+    fun recordWarning(message: String, detail: String = "", t: Throwable? = null) {
+        logHubWarning(message, detail, t)
+    }
+
     private fun isTokenExpiringSoon(): Boolean {
         val token = cachedToken ?: return true
         return (token.expiresAtMs - System.currentTimeMillis()) < TOKEN_REFRESH_THRESHOLD_MS
@@ -745,6 +750,10 @@ object HubClient {
             val reason = args.firstOrNull()?.toString().orEmpty()
             Log.i(HUB_LOG_TAG, "Socket disconnected: $reason")
             if (reason != "io client disconnect") {
+                logHubWarning(
+                    message = "Hub socket disconnected",
+                    detail = "reason=${reason.ifBlank { "unknown" }} prevState=${_state.value::class.simpleName} foreground=$isForeground"
+                )
                 if (_state.value is HubState.Ready || _state.value is HubState.Connecting) {
                     setState(HubState.Unavailable(if (reason.isBlank()) "disconnected" else "disconnected: $reason"))
                 }
@@ -757,12 +766,14 @@ object HubClient {
         s.on(Socket.EVENT_CONNECT_ERROR) { args ->
             _isConnected.value = false
             val fullReason = HubProtocolLogic.formatThrowableReason(args.firstOrNull())
+            val throwableArg = args.firstOrNull() as? Throwable
             _lastConnectError.value = fullReason
-            logHubFailure("connect_error: $fullReason")
+            logHubFailure("connect_error: $fullReason", throwableArg)
             setState(HubState.Unavailable(fullReason))
 
             if (fullReason.contains("expired", ignoreCase = true) && !expiredRetryConsumed) {
                 expiredRetryConsumed = true
+                logHubWarning("Hub token expired during connect, refreshing token once", "reason=$fullReason")
                 s.disconnect()
                 scope.launch {
                     val fresh = fetchToken(forceRefresh = true)
@@ -788,6 +799,7 @@ object HubClient {
         }
 
         s.on("hub:shutdown") {
+            logHubWarning("Hub server sent hub:shutdown", "prevState=${_state.value::class.simpleName}")
             setState(HubState.Unavailable("hub_shutdown"))
             disconnectSocketInternal()
             scheduleQuietBackoffReconnect()
@@ -831,7 +843,10 @@ object HubClient {
                     _readyEvents.tryEmit(nextState)
                 }
                 is HubState.Legacy -> {
-                    logHubFailure("hub:hello legacy: v=${nextState.version} reason=${nextState.reason}")
+                    logHubWarning(
+                        message = "hub:hello legacy handshake (v=${nextState.version}, reason=${nextState.reason})",
+                        detail = "raw=${nextState.rawPayload.take(300)}"
+                    )
                 }
                 is HubState.Unavailable -> {
                     logHubFailure("hub:hello unavailable: ${nextState.reason}")
@@ -905,7 +920,10 @@ object HubClient {
                 else -> "offline"
             }
             recordCallLog(event, payload, reason, 0L)
-            logHubFailure("hubCall($event) aborted: socket $reason")
+            logHubWarning(
+                message = "hubCall($event) aborted: socket $reason",
+                detail = "hubState=${_state.value::class.simpleName} payloadBytes=${runCatching { payload.toString().length }.getOrDefault(0)}"
+            )
             return HubResult.Err(reason)
         }
         return emitInternal(readySocket, event, payload, timeoutMs)
@@ -945,7 +963,21 @@ object HubClient {
                 recordCallLogEntry(event, payloadBytes, "ok", latency)
             } else if (result is HubResult.Err) {
                 recordCallLogEntry(event, payloadBytes, result.code, latency)
-                logHubFailure("hubCall($event) error: ${result.code}")
+                val codeLower = result.code.lowercase(Locale.US)
+                val isExpectedWarning = codeLower in setOf(
+                    "not_your_turn", "blocked", "bad_move", "invalid_move", "illegal_move",
+                    "room_full", "already_started", "need_players", "not_host", "no_bot",
+                    "not_lobby", "game_already_open", "game_in_voice_room", "already_in_room",
+                    "timeout", "offline", "legacy", "not_ready", "not_found"
+                )
+                val rawInfo = result.data?.toString()?.take(360).orEmpty()
+                val detail = "event=$event code=${result.code} latency=${latency}ms payloadBytes=$payloadBytes" +
+                    if (rawInfo.isNotBlank()) " ack=$rawInfo" else ""
+                if (isExpectedWarning) {
+                    logHubWarning("hubCall($event) ack warning: ${result.code}", detail)
+                } else {
+                    logHubFailure("hubCall($event) error: ${result.code}", detail = detail)
+                }
             }
             result
         } catch (ce: CancellationException) {
@@ -953,7 +985,11 @@ object HubClient {
         } catch (t: Throwable) {
             val latency = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
             recordCallLogEntry(event, payloadBytes, "timeout", latency)
-            logHubFailure("hubCall($event) timeout/exception after ${latency}ms", t)
+            logHubFailure(
+                message = "hubCall($event) timeout/exception after ${latency}ms",
+                t = t,
+                detail = "event=$event timeoutMs=$timeoutMs latency=${latency}ms payloadBytes=$payloadBytes"
+            )
             HubResult.Err("timeout")
         }
     }
@@ -994,12 +1030,36 @@ object HubClient {
         )
     }
 
-    private fun logHubFailure(message: String, t: Throwable? = null) {
+    private fun logHubFailure(message: String, t: Throwable? = null, detail: String = "") {
         Log.e(HUB_LOG_TAG, message, t)
+        CrashAndErrorReporter.recordRoomOrGameVerbose(
+            isError = true,
+            category = "HUB_GAME",
+            source = "HubClient",
+            message = message,
+            detail = detail.ifBlank {
+                "hubState=${_state.value::class.simpleName} connected=${_isConnected.value} pingMs=${_pingLatencyMs.value ?: -1}"
+            },
+            throwable = t
+        )
         runCatching {
             val crash = FirebaseCrashlytics.getInstance()
             crash.log("[$HUB_LOG_TAG] $message")
             crash.recordException(t ?: RuntimeException("HubFailure: $message"))
         }
+    }
+
+    private fun logHubWarning(message: String, detail: String = "", t: Throwable? = null) {
+        Log.w(HUB_LOG_TAG, "$message ($detail)", t)
+        CrashAndErrorReporter.recordRoomOrGameVerbose(
+            isError = false,
+            category = "HUB_GAME",
+            source = "HubClient",
+            message = message,
+            detail = detail.ifBlank {
+                "hubState=${_state.value::class.simpleName} connected=${_isConnected.value}"
+            },
+            throwable = t
+        )
     }
 }

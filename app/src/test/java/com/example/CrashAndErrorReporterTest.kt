@@ -83,4 +83,64 @@ class CrashAndErrorReporterTest {
         assertFalse(CrashAndErrorReporter.isAdmin.value)
         assertFalse(CrashAndErrorReporter.isVerboseMode.value)
     }
+
+    @Test
+    fun `room and game warnings and errors persist across reload and redact secrets`() {
+        CrashAndErrorReporter.setContextAndReloadForTesting(context)
+        CrashAndErrorReporter.clearIssues()
+
+        CrashAndErrorReporter.recordWarning(
+            source = "GameHub",
+            message = "Turn rejected not_your_turn Bearer secret_bearer_999"
+        )
+        CrashAndErrorReporter.recordRoomOrGameVerbose(
+            isError = false,
+            category = "ROOM_GAME",
+            source = "CarromBoard",
+            message = "Socket reconnecting for user@example.com",
+            detail = "roomId=room-42, jwt=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMifQ.sig123, secret=my_api_secret"
+        )
+        CrashAndErrorReporter.recordRoomOrGameVerbose(
+            isError = true,
+            category = "VOICE_SESSION",
+            source = "AgoraVoiceEngine",
+            message = "Token expired token=tok_live_888",
+            detail = "roomId=room-42",
+            throwable = IllegalStateException("Agora failed", RuntimeException("Auth401"))
+        )
+
+        val beforeReload = CrashAndErrorReporter.issues.value
+        assertTrue("Expected 3 recorded issues, got ${beforeReload.size}", beforeReload.size == 3)
+        assertTrue(beforeReload.any { it.severity == "WARNING" && it.source == "GameHub" })
+        assertTrue(beforeReload.any { it.severity == "WARNING" && it.source == "CarromBoard" })
+        assertTrue(beforeReload.any { it.severity == "ERROR" && it.source == "AgoraVoiceEngine" })
+
+        val crumbsBefore = CrashAndErrorReporter.breadcrumbs.value
+        assertTrue(crumbsBefore.any { it.category == "ROOM_GAME" })
+        assertTrue(crumbsBefore.any { it.category == "VOICE_SESSION" })
+
+        // Simulate process restart by reloading directly from SharedPreferences
+        CrashAndErrorReporter.setContextAndReloadForTesting(context)
+
+        val reloadedIssues = CrashAndErrorReporter.issues.value
+        val reloadedCrumbs = CrashAndErrorReporter.breadcrumbs.value
+        assertTrue("Expected 3 reloaded issues after restart, got ${reloadedIssues.size}", reloadedIssues.size == 3)
+        assertTrue(reloadedCrumbs.any { it.category == "ROOM_GAME" && it.detail.contains("room-42") })
+        assertTrue(reloadedCrumbs.any { it.category == "VOICE_SESSION" && it.detail.contains("room-42") })
+
+        CrashAndErrorReporter.setAdminAccessForTesting(true)
+        CrashAndErrorReporter.setVerboseMode(true)
+        val report = CrashAndErrorReporter.buildDiagnosticsReportText(context)
+        assertTrue(report.contains("[WARNING]"))
+        assertTrue(report.contains("[ERROR]"))
+        assertTrue(report.contains("ROOM_GAME"))
+        assertTrue(report.contains("VOICE_SESSION"))
+        assertTrue(report.contains("Auth401"))
+        assertFalse("Bearer token must be redacted", report.contains("secret_bearer_999"))
+        assertFalse("Email must be redacted", report.contains("user@example.com"))
+        assertFalse("JWT must be redacted", report.contains("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"))
+        assertFalse("Secret key must be redacted", report.contains("my_api_secret"))
+        assertFalse("Token param must be redacted", report.contains("tok_live_888"))
+    }
 }
+

@@ -1,12 +1,6 @@
 package com.example.ui.screens.home.components
 
 import android.widget.Toast
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -20,20 +14,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -47,45 +38,52 @@ import com.example.R
 import com.example.UserProfile
 import com.example.hub.GameHubRepository
 import com.example.hub.HubAvailability
+import com.example.stories.STORY_GRADIENT_PRESETS
 import com.example.stories.StoriesNotesRepository
 import com.example.stories.StoryAuthor
+import com.example.stories.StoryItem
 import com.example.stories.UserNote
-import com.example.ui.components.FunJokeDialog
 import com.example.ui.components.FunkyPlusIcon
-import com.example.ui.components.FunkySmileyIcon
-import com.example.ui.components.PresenceAvatar
+import com.example.ui.components.UserAvatarImage
 import com.example.ui.screens.home.models.FollowedFriend
-import com.example.ui.screens.home.models.GoldDark
 import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
 import kotlinx.coroutines.launch
 
-private data class MergedFriendTrayItem(
+private data class UnifiedFriendStripItem(
     val uid: String,
-    val name: String,
-    val avatar: String?,
-    val friend: FollowedFriend?,
-    val storyAuthor: StoryAuthor?,
-    val note: UserNote?
-)
+    val avatarUrl: String?,
+    val friend: FollowedFriend,
+    val storyAuthor: StoryAuthor?
+) {
+    val hasStory: Boolean get() = storyAuthor != null && storyAuthor.items.isNotEmpty()
+    val hasUnseenStory: Boolean get() = hasStory && storyAuthor?.allSeen == false
+}
 
 /**
- * Unified Instagram-inspired "Friends" horizontal strip on Home:
- * merges Self ("You" + Note bubble + + story badge + long-press options),
- * "Fun Jokes" quick trigger, and Followed Friends (Stories ring + Note bubble + live online status).
+ * Unified Instagram-inspired "Friends you follow" strip used on BOTH Home & Messages tabs:
+ * - Index 0: Self profile (always visible even when following 0 users). Square card if self has active
+ *   stories, circular DP if not, with + badge to add a story & long-press menu for story/note actions.
+ * - Followed users WITH active stories (online or offline): Rounded-square story card with story preview,
+ *   small circular DP overlay, and a green (online) or grey (offline) status dot at the top-right corner.
+ * - Followed users WITHOUT active stories who are ONLINE: Clean circular DP (no dot, no name).
+ * - Offline followed users without stories are omitted, and no names are rendered under any tile.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun StoriesAndNotesRow(
-    currentUserProfile: UserProfile,
-    activeFriendsList: List<FollowedFriend> = emptyList(),
+fun FollowedStoriesAndPresenceRow(
+    currentUserId: String,
+    currentUserAvatarUrl: String?,
+    activeFriendsList: List<FollowedFriend>,
     authors: List<StoryAuthor>,
     notes: List<UserNote>,
     hubAvailability: HubAvailability,
     onOpenStoryViewer: (authorUid: String) -> Unit,
     onOpenCreateStory: () -> Unit,
     onOpenNoteEditor: () -> Unit,
-    onFriendClick: (FollowedFriend) -> Unit = {}
+    onFriendClick: (FollowedFriend) -> Unit = {},
+    showNoteQuickChip: Boolean = false,
+    rowTestTag: String = "active_friends_row"
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -93,12 +91,6 @@ fun StoriesAndNotesRow(
     val isDark = LocalAppDarkTheme.current
     val isHubAvailable = hubAvailability == HubAvailability.Available
     val hasPendingOutbox by StoriesNotesRepository.hasPendingOutbox.collectAsState()
-    val currentUid = currentUserProfile.uid
-    var showJokeDialog by remember { mutableStateOf(false) }
-
-    if (showJokeDialog) {
-        FunJokeDialog(onDismiss = { showJokeDialog = false })
-    }
 
     LaunchedEffect(activeFriendsList) {
         val uids = activeFriendsList.map { it.id }.filter { it.isNotBlank() }
@@ -112,49 +104,52 @@ fun StoriesAndNotesRow(
         }
     }
 
-    val ownAuthor = remember(authors, currentUid) {
-        authors.firstOrNull { it.uid == currentUid }
+    val ownAuthor = remember(authors, currentUserId) {
+        authors.firstOrNull { it.uid == currentUserId && it.items.isNotEmpty() }
     }
-    val ownNote = remember(notes, currentUid) {
-        notes.firstOrNull { it.uid == currentUid }
+    val ownNote = remember(notes, currentUserId) {
+        notes.firstOrNull { it.uid == currentUserId }
     }
 
-    val onlineCount = remember(activeFriendsList) { activeFriendsList.count { it.isOnline } }
+    val onlineCount = remember(activeFriendsList) {
+        activeFriendsList.count { it.isOnline }
+    }
 
-    val mergedFriends = remember(activeFriendsList, authors, notes, currentUid) {
-        val friendByUid = activeFriendsList.filter { it.id.isNotBlank() }.associateBy { it.id }
-        val authorsByUid = authors.filter { it.uid != currentUid }.associateBy { it.uid }
-        val notesByUid = notes.filter { it.uid != currentUid }.associateBy { it.uid }
-        val orderedUids = linkedSetOf<String>().apply {
-            activeFriendsList.forEach { if (it.id.isNotBlank() && it.id != currentUid) add(it.id) }
-            authorsByUid.keys.forEach { add(it) }
-            notesByUid.keys.forEach { add(it) }
-        }
-        orderedUids.map { uid ->
-            val fr = friendByUid[uid]
-            val sa = authorsByUid[uid]
-            val nt = notesByUid[uid]
-            MergedFriendTrayItem(
-                uid = uid,
-                name = fr?.name ?: sa?.name ?: nt?.name ?: "Friend",
-                avatar = fr?.avatarUrl ?: sa?.avatar ?: nt?.avatar,
-                friend = fr,
-                storyAuthor = sa,
-                note = nt
+    val visibleFollowedItems = remember(activeFriendsList, authors, currentUserId) {
+        val authorsByUid = authors
+            .filter { it.uid.isNotBlank() && it.uid != currentUserId && it.items.isNotEmpty() }
+            .associateBy { it.uid }
+
+        activeFriendsList
+            .filter { it.id.isNotBlank() && it.id != currentUserId }
+            .distinctBy { it.id }
+            .mapNotNull { friend ->
+                val sa = authorsByUid[friend.id]
+                val hasStory = sa != null && sa.items.isNotEmpty()
+                if (!hasStory && !friend.isOnline) {
+                    null
+                } else {
+                    UnifiedFriendStripItem(
+                        uid = friend.id,
+                        avatarUrl = friend.avatarUrl.ifBlank { sa?.avatar.orEmpty() }.ifBlank { null },
+                        friend = friend,
+                        storyAuthor = sa
+                    )
+                }
+            }
+            .sortedWith(
+                compareByDescending<UnifiedFriendStripItem> { it.hasUnseenStory }
+                    .thenByDescending { it.hasStory }
+                    .thenByDescending { it.friend.isOnline }
+                    .thenByDescending { it.storyAuthor?.latestMs ?: 0L }
             )
-        }.sortedWith(
-            compareByDescending<MergedFriendTrayItem> { it.friend?.isOnline == true }
-                .thenBy { it.storyAuthor == null }
-                .thenBy { it.storyAuthor?.allSeen ?: true }
-                .thenByDescending { maxOf(it.storyAuthor?.latestMs ?: 0L, it.note?.tsMs ?: 0L) }
-        )
     }
 
-    val storyRingBrush = remember {
+    val unseenRingBrush = remember {
         Brush.sweepGradient(
             listOf(
                 Color(0xFFBBEF1F),
-                Color(0xFFFF7A00),
+                Color(0xFFFF8A00),
                 Color(0xFFFFB627),
                 Color(0xFFBBEF1F)
             )
@@ -164,83 +159,93 @@ fun StoriesAndNotesRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 6.dp)
-            .testTag("stories_notes_row")
+            .padding(top = 6.dp, bottom = 8.dp)
+            .testTag(rowTestTag)
     ) {
-        // Unified "Friends" section header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 8.dp),
+                .padding(bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = stringResource(R.string.friends_section_title),
+                text = "Friends you follow",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = funkyColors.ink
+                color = funkyColors.mute
             )
 
-            if (onlineCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .background(
-                            if (isDark) Color(0xFF143524) else Color(0xFFEBFDF2),
-                            RoundedCornerShape(100.dp)
-                        )
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onlineCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .background(
+                                if (isDark) Color(0xFF143524) else Color(0xFFEBFDF2),
+                                RoundedCornerShape(100.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .background(Color(0xFF16A34A), CircleShape)
-                        )
-                        Text(
-                            text = stringResource(R.string.friends_online_format, onlineCount),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDark) Color(0xFF4ADE80) else Color(0xFF16A34A)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(Color(0xFF16A34A), CircleShape)
+                            )
+                            Text(
+                                text = stringResource(R.string.friends_online_format, onlineCount),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDark) Color(0xFF4ADE80) else Color(0xFF16A34A)
+                            )
+                        }
                     }
                 }
-            } else if (activeFriendsList.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .background(funkyColors.soft, RoundedCornerShape(100.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.friends_all_offline),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = funkyColors.mute
-                    )
+
+                if (showNoteQuickChip) {
+                    Surface(
+                        onClick = onOpenNoteEditor,
+                        shape = RoundedCornerShape(100.dp),
+                        color = funkyColors.glassSurfaceColor(0.88f),
+                        border = BorderStroke(0.8.dp, funkyColors.line),
+                        modifier = Modifier.testTag("messages_quick_post_note_chip")
+                    ) {
+                        Text(
+                            text = if (ownNote != null) "Edit Note" else stringResource(R.string.story_add_note_chip),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = funkyColors.ink,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
         }
 
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // 1. Self ("You" + Instagram floating Note bubble + long-press menu)
-            item(key = "self_story_tile") {
-                SelfStoryNoteTile(
-                    avatarUrl = currentUserProfile.avatar ?: ownAuthor?.avatar,
+            item(key = "self_unified_tile") {
+                SelfUnifiedTile(
+                    avatarUrl = currentUserAvatarUrl?.takeIf { it.isNotBlank() } ?: ownAuthor?.avatar,
                     ownAuthor = ownAuthor,
                     ownNote = ownNote,
                     isHubAvailable = isHubAvailable,
                     hasPendingOutbox = hasPendingOutbox,
-                    storyRingBrush = storyRingBrush,
-                    onOpenOwnStory = { onOpenStoryViewer(currentUid) },
+                    unseenRingBrush = unseenRingBrush,
+                    onOpenOwnStory = {
+                        if (currentUserId.isNotBlank()) onOpenStoryViewer(currentUserId)
+                    },
                     onOpenCreateStory = onOpenCreateStory,
                     onOpenNoteEditor = onOpenNoteEditor,
                     onDeleteNote = {
@@ -256,258 +261,97 @@ fun StoriesAndNotesRow(
                 )
             }
 
-            // 2. Fun Jokes quick tile (aligned cleanly on the same avatar baseline)
-            item(key = "fun_jokes_tile") {
-                FunJokesTrayTile(onClick = { showJokeDialog = true })
-            }
-
-            // 3. Followed friends (Stories + Notes + Live presence)
-            items(mergedFriends, key = { it.uid }) { entry ->
-                val sa = entry.storyAuthor
-                val fr = entry.friend
-                val hasStories = sa != null && sa.items.isNotEmpty()
-                val showUnseenGradient = hasStories && isHubAvailable && !sa!!.allSeen
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.width(74.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(92.dp),
-                        contentAlignment = Alignment.BottomCenter
-                    ) {
-                        val ringModifier = when {
-                            showUnseenGradient -> Modifier.border(2.5.dp, storyRingBrush, CircleShape)
-                            hasStories -> Modifier.border(1.8.dp, funkyColors.line, CircleShape)
-                            else -> Modifier.border(1.dp, funkyColors.line.copy(alpha = 0.65f), CircleShape)
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .align(Alignment.BottomCenter)
-                                .clip(CircleShape)
-                                .then(ringModifier)
-                                .padding(3.dp)
-                                .clip(CircleShape)
-                                .background(funkyColors.soft)
-                                .combinedClickable(
-                                    enabled = hasStories || (fr != null && fr.id.isNotBlank()),
-                                    onClick = {
-                                        if (hasStories) {
-                                            onOpenStoryViewer(entry.uid)
-                                        } else if (fr != null && fr.id.isNotBlank()) {
-                                            onFriendClick(fr)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (fr != null && fr.id.isNotBlank()) {
-                                            onFriendClick(fr)
-                                        }
-                                    }
-                                )
-                                .testTag("story_avatar_${entry.uid}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (fr != null) {
-                                PresenceAvatar(
-                                    avatarUrl = entry.avatar,
-                                    size = 58.dp,
-                                    isSpeaking = fr.isSpeaking,
-                                    isOnline = fr.isOnline,
-                                    countryCode = fr.flagCode,
-                                    showFlagBadge = true,
-                                    userId = entry.uid,
-                                    enableFrameAnimation = false
-                                )
-                            } else {
-                                AsyncImage(
-                                    model = entry.avatar,
-                                    contentDescription = entry.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape)
-                                )
-                            }
-                        }
-
-                        if (entry.note != null) {
-                            InstagramThoughtBubble(
-                                note = entry.note,
-                                placeholder = null,
-                                isSelf = false,
-                                enabled = false,
-                                onClick = {},
-                                modifier = Modifier.align(Alignment.TopCenter)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    if (fr != null && entry.uid.isNotBlank()) {
-                        com.example.store.DecoratedUserName(
-                            userId = entry.uid,
-                            name = entry.name,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (showUnseenGradient || fr.isOnline) FontWeight.Bold else FontWeight.Medium,
-                            defaultColor = if (fr.isOnline || hasStories) funkyColors.ink else funkyColors.mute
-                        )
-                    } else {
-                        Text(
-                            text = entry.name,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (showUnseenGradient) FontWeight.Bold else FontWeight.Medium,
-                            color = funkyColors.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-
-                    if (fr?.isOnline == true) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            if (fr.isSpeaking) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_mic),
-                                    contentDescription = null,
-                                    tint = GoldDark,
-                                    modifier = Modifier.size(10.dp)
-                                )
-                            }
-                            Text(
-                                text = if (fr.isSpeaking) "Speaking" else "Online",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (fr.isSpeaking) GoldDark else if (isDark) Color(0xFF4ADE80) else Color(0xFF16A34A),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+            items(visibleFollowedItems, key = { it.uid }) { entry ->
+                if (entry.hasStory && entry.storyAuthor != null) {
+                    FollowedStorySquareTile(
+                        avatarUrl = entry.avatarUrl,
+                        author = entry.storyAuthor,
+                        isOnline = entry.friend.isOnline,
+                        isHubAvailable = isHubAvailable,
+                        unseenRingBrush = unseenRingBrush,
+                        onOpenStory = { onOpenStoryViewer(entry.uid) },
+                        onOpenProfile = { onFriendClick(entry.friend) }
+                    )
+                } else {
+                    FollowedOnlineCircleTile(
+                        avatarUrl = entry.avatarUrl,
+                        isSpeaking = entry.friend.isSpeaking,
+                        contentDesc = entry.friend.name,
+                        uid = entry.uid,
+                        onClick = { onFriendClick(entry.friend) }
+                    )
                 }
             }
         }
     }
 }
 
-/**
- * Instagram-inspired Notes & Stories tray for the Messages tab,
- * powered strictly by live StoriesNotesRepository data.
- */
 @Composable
-fun MessagesNotesStoriesStrip(
-    currentUserId: String,
-    currentUserAvatarUrl: String,
+fun StoriesAndNotesRow(
+    currentUserProfile: UserProfile,
+    activeFriendsList: List<FollowedFriend> = emptyList(),
     authors: List<StoryAuthor>,
     notes: List<UserNote>,
     hubAvailability: HubAvailability,
     onOpenStoryViewer: (authorUid: String) -> Unit,
     onOpenCreateStory: () -> Unit,
-    onOpenNoteEditor: () -> Unit
+    onOpenNoteEditor: () -> Unit,
+    onFriendClick: (FollowedFriend) -> Unit = {}
 ) {
-    val funkyColors = LocalFunkyColors.current
-    val tiles = remember(currentUserId, currentUserAvatarUrl, authors, notes) {
-        com.example.stories.StoriesKitMapper.buildStoryTiles(
-            currentUid = currentUserId,
-            selfName = "You",
-            selfAvatar = currentUserAvatarUrl,
-            authors = authors,
-            notes = notes
-        )
-    }
+    FollowedStoriesAndPresenceRow(
+        currentUserId = currentUserProfile.uid,
+        currentUserAvatarUrl = currentUserProfile.avatar,
+        activeFriendsList = activeFriendsList,
+        authors = authors,
+        notes = notes,
+        hubAvailability = hubAvailability,
+        onOpenStoryViewer = onOpenStoryViewer,
+        onOpenCreateStory = onOpenCreateStory,
+        onOpenNoteEditor = onOpenNoteEditor,
+        onFriendClick = onFriendClick,
+        showNoteQuickChip = false,
+        rowTestTag = "active_friends_row"
+    )
+}
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 4.dp)
-            .testTag("messages_notes_stories_strip")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.story_messages_notes_title),
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = funkyColors.ink
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    onClick = onOpenNoteEditor,
-                    shape = RoundedCornerShape(100.dp),
-                    color = funkyColors.glassSurfaceColor(0.88f),
-                    border = BorderStroke(0.8.dp, funkyColors.line),
-                    modifier = Modifier.testTag("messages_quick_post_note_chip")
-                ) {
-                    Text(
-                        text = stringResource(R.string.story_add_note_chip),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = funkyColors.ink,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                    )
-                }
-                Surface(
-                    onClick = onOpenCreateStory,
-                    shape = RoundedCornerShape(100.dp),
-                    color = funkyColors.mango.copy(alpha = 0.16f),
-                    border = BorderStroke(0.8.dp, funkyColors.mango.copy(alpha = 0.42f)),
-                    modifier = Modifier.testTag("messages_quick_post_story_chip")
-                ) {
-                    Text(
-                        text = stringResource(R.string.story_add_story_chip),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = funkyColors.ink,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        com.example.ui.stories.StoriesRow(
-            tiles = tiles,
-            onOpen = { tile ->
-                if (tile.hasStory) {
-                    onOpenStoryViewer(tile.uid)
-                } else if (tile.isMe) {
-                    onOpenCreateStory()
-                } else if (!tile.noteText.isNullOrBlank()) {
-                    // Friend has only a note in Messages strip; no profile callback here
-                }
-            },
-            onAddStory = onOpenCreateStory,
-            onEditNote = onOpenNoteEditor,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("messages_stories_kit_row")
-        )
-    }
+@Composable
+fun MessagesNotesStoriesStrip(
+    currentUserId: String,
+    currentUserAvatarUrl: String,
+    activeFriendsList: List<FollowedFriend> = emptyList(),
+    authors: List<StoryAuthor>,
+    notes: List<UserNote>,
+    hubAvailability: HubAvailability,
+    onOpenStoryViewer: (authorUid: String) -> Unit,
+    onOpenCreateStory: () -> Unit,
+    onOpenNoteEditor: () -> Unit,
+    onFriendClick: (FollowedFriend) -> Unit = {}
+) {
+    FollowedStoriesAndPresenceRow(
+        currentUserId = currentUserId,
+        currentUserAvatarUrl = currentUserAvatarUrl,
+        activeFriendsList = activeFriendsList,
+        authors = authors,
+        notes = notes,
+        hubAvailability = hubAvailability,
+        onOpenStoryViewer = onOpenStoryViewer,
+        onOpenCreateStory = onOpenCreateStory,
+        onOpenNoteEditor = onOpenNoteEditor,
+        onFriendClick = onFriendClick,
+        showNoteQuickChip = true,
+        rowTestTag = "messages_notes_stories_strip"
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SelfStoryNoteTile(
+private fun SelfUnifiedTile(
     avatarUrl: String?,
     ownAuthor: StoryAuthor?,
     ownNote: UserNote?,
     isHubAvailable: Boolean,
     hasPendingOutbox: Boolean,
-    storyRingBrush: Brush,
+    unseenRingBrush: Brush,
     onOpenOwnStory: () -> Unit,
     onOpenCreateStory: () -> Unit,
     onOpenNoteEditor: () -> Unit,
@@ -515,7 +359,8 @@ private fun SelfStoryNoteTile(
 ) {
     val context = LocalContext.current
     val funkyColors = LocalFunkyColors.current
-    val hasOwnStories = ownAuthor != null && ownAuthor.items.isNotEmpty()
+    val ownItems = ownAuthor?.items.orEmpty()
+    val hasOwnStories = ownItems.isNotEmpty()
     var showLongPressMenu by remember { mutableStateOf(false) }
 
     val noteRemainingLabel = remember(ownNote) {
@@ -529,353 +374,318 @@ private fun SelfStoryNoteTile(
         }
     }
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(if (hasPendingOutbox) 86.dp else 74.dp)
+    val addStoryCd = stringResource(R.string.cd_story_add)
+    val youCd = stringResource(R.string.stories_you_label)
+
+    Box(
+        modifier = Modifier
+            .size(width = if (hasOwnStories) 66.dp else 64.dp, height = 74.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(92.dp),
-            contentAlignment = Alignment.BottomCenter
-        ) {
+        if (hasOwnStories) {
+            val latestStory = ownItems.last()
+            val showUnseen = (isHubAvailable || hasPendingOutbox) && !ownAuthor!!.allSeen
+            val cardShape = RoundedCornerShape(18.dp)
+
             Box(
                 modifier = Modifier
-                    .size(64.dp)
-                    .align(Alignment.BottomCenter),
-                contentAlignment = Alignment.Center
+                    .size(width = 64.dp, height = 74.dp)
+                    .clip(cardShape)
+                    .then(
+                        if (showUnseen) Modifier.border(2.2.dp, unseenRingBrush, cardShape)
+                        else Modifier.border(1.3.dp, funkyColors.line, cardShape)
+                    )
+                    .padding(2.5.dp)
+                    .clip(RoundedCornerShape(15.5.dp))
+                    .background(funkyColors.soft)
+                    .combinedClickable(
+                        onClick = onOpenOwnStory,
+                        onLongClick = { showLongPressMenu = true }
+                    )
+                    .testTag("your_story_avatar")
             ) {
+                StoryCardPreview(
+                    item = latestStory,
+                    fallbackAvatar = avatarUrl,
+                    contentDesc = youCd
+                )
+
+                // Small circular own DP anchored at bottom-center
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 5.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
-                        .then(
-                            when {
-                                hasOwnStories && (isHubAvailable || hasPendingOutbox) && !ownAuthor!!.allSeen ->
-                                    Modifier.border(2.5.dp, storyRingBrush, CircleShape)
-                                hasOwnStories ->
-                                    Modifier.border(1.8.dp, funkyColors.line, CircleShape)
-                                else ->
-                                    Modifier.border(1.dp, funkyColors.line, CircleShape)
-                            }
-                        )
-                        .padding(3.5.dp)
+                        .background(funkyColors.surface)
+                        .border(1.6.dp, funkyColors.surface, CircleShape)
                         .clip(CircleShape)
-                        .background(funkyColors.soft)
-                        .combinedClickable(
-                            enabled = true,
-                            onClick = {
-                                if (hasOwnStories) onOpenOwnStory() else onOpenNoteEditor()
-                            },
-                            onLongClick = {
-                                showLongPressMenu = true
-                            }
-                        )
-                        .testTag("your_story_avatar"),
-                    contentAlignment = Alignment.Center
                 ) {
-                    AsyncImage(
-                        model = avatarUrl,
-                        contentDescription = stringResource(R.string.stories_you_label),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
+                    UserAvatarImage(
+                        avatarUrl = avatarUrl,
+                        contentDescription = youCd,
+                        modifier = Modifier.fillMaxSize()
                     )
-                }
-
-                // Bottom-right + story badge (ALWAYS clickable)
-                val addStoryCd = stringResource(R.string.cd_story_add)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(funkyColors.mango)
-                        .border(2.dp, funkyColors.surface, CircleShape)
-                        .clickable { onOpenCreateStory() }
-                        .semantics { contentDescription = addStoryCd }
-                        .testTag("your_story_add_badge"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    FunkyPlusIcon(
-                        color = funkyColors.onMango,
-                        modifier = Modifier.size(11.dp),
-                        strokeWidth = 2.4f
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = showLongPressMenu,
-                    onDismissRequest = { showLongPressMenu = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.story_menu_add), fontWeight = FontWeight.SemiBold) },
-                        onClick = {
-                            showLongPressMenu = false
-                            onOpenCreateStory()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            val label = if (!noteRemainingLabel.isNullOrBlank()) {
-                                stringResource(R.string.story_menu_edit_note_format, noteRemainingLabel)
-                            } else {
-                                stringResource(R.string.story_menu_edit_note)
-                            }
-                            Text(label, fontWeight = FontWeight.SemiBold)
-                        },
-                        onClick = {
-                            showLongPressMenu = false
-                            onOpenNoteEditor()
-                        }
-                    )
-                    if (ownNote != null) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = stringResource(R.string.story_menu_delete_note),
-                                    color = funkyColors.danger,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            },
-                            onClick = {
-                                showLongPressMenu = false
-                                onDeleteNote()
-                            }
-                        )
-                    }
                 }
             }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(62.dp)
+                    .clip(CircleShape)
+                    .background(funkyColors.soft)
+                    .border(1.4.dp, funkyColors.line, CircleShape)
+                    .combinedClickable(
+                        onClick = onOpenCreateStory,
+                        onLongClick = { showLongPressMenu = true }
+                    )
+                    .testTag("your_story_avatar"),
+                contentAlignment = Alignment.Center
+            ) {
+                UserAvatarImage(
+                    avatarUrl = avatarUrl,
+                    contentDescription = youCd,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
 
-            InstagramThoughtBubble(
-                note = ownNote,
-                placeholder = stringResource(R.string.story_note_prompt_short),
-                isSelf = true,
-                enabled = true,
-                onClick = onOpenNoteEditor,
-                modifier = Modifier.align(Alignment.TopCenter)
+        // Bottom-right + story badge (always present & clickable)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 1.dp, y = (-2).dp)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(funkyColors.mango)
+                .border(2.dp, funkyColors.bg, CircleShape)
+                .clickable { onOpenCreateStory() }
+                .semantics { contentDescription = addStoryCd }
+                .testTag("your_story_add_badge"),
+            contentAlignment = Alignment.Center
+        ) {
+            FunkyPlusIcon(
+                color = funkyColors.onMango,
+                modifier = Modifier.size(11.dp),
+                strokeWidth = 2.4f
             )
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Text(
-            text = stringResource(R.string.stories_you_label),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = funkyColors.ink,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-
-        if (hasPendingOutbox) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Surface(
-                shape = RoundedCornerShape(100.dp),
-                color = funkyColors.mango.copy(alpha = 0.16f),
-                border = BorderStroke(0.6.dp, funkyColors.mango.copy(alpha = 0.45f)),
-                modifier = Modifier.testTag("your_story_pending_chip")
-            ) {
-                Text(
-                    text = stringResource(R.string.outbox_will_post_when_connected),
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = funkyColors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+        DropdownMenu(
+            expanded = showLongPressMenu,
+            onDismissRequest = { showLongPressMenu = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.story_menu_add), fontWeight = FontWeight.SemiBold) },
+                onClick = {
+                    showLongPressMenu = false
+                    onOpenCreateStory()
+                }
+            )
+            DropdownMenuItem(
+                text = {
+                    val label = if (!noteRemainingLabel.isNullOrBlank()) {
+                        stringResource(R.string.story_menu_edit_note_format, noteRemainingLabel)
+                    } else {
+                        stringResource(R.string.story_menu_edit_note)
+                    }
+                    Text(label, fontWeight = FontWeight.SemiBold)
+                },
+                onClick = {
+                    showLongPressMenu = false
+                    onOpenNoteEditor()
+                }
+            )
+            if (ownNote != null) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.story_menu_delete_note),
+                            color = funkyColors.danger,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    onClick = {
+                        showLongPressMenu = false
+                        onDeleteNote()
+                    }
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FunJokesTrayTile(onClick: () -> Unit) {
-    val funkyColors = LocalFunkyColors.current
-    val isDark = LocalAppDarkTheme.current
-    val isModern = com.example.ui.theme.LocalUiExperiments.current.useModernHome
-    val infiniteTransition = rememberInfiniteTransition(label = "joke_shimmer")
-    val shimmerScale by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "jokePulse"
-    )
-
-    val ringBrush = if (isModern || funkyColors.isMinimalGradient) {
-        Brush.sweepGradient(listOf(funkyColors.mango, funkyColors.secondaryAccent, funkyColors.mango))
-    } else {
-        Brush.sweepGradient(
-            listOf(Color(0xFFFFB627), Color(0xFFFB923C), Color(0xFFF43F5E), Color(0xFF8B5CF6), Color(0xFFFFB627))
-        )
-    }
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clickable { onClick() }
-            .width(74.dp)
-            .testTag("fun_jokes_tray_tile")
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(92.dp),
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .align(Alignment.BottomCenter),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(60.dp)
-                        .scale(shimmerScale)
-                        .clip(CircleShape)
-                        .background(ringBrush)
-                        .padding(2.5.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .background(if (isDark || isModern || funkyColors.isMinimalGradient) funkyColors.soft else Color(0xFFFFFBEB)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        FunkySmileyIcon(
-                            color = funkyColors.mango,
-                            modifier = Modifier.size(26.dp),
-                            strokeWidth = 2.0f
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .align(Alignment.BottomEnd)
-                        .clip(CircleShape)
-                        .background(funkyColors.accentBrush())
-                        .border(1.5.dp, funkyColors.surface, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_sparkle),
-                        contentDescription = stringResource(R.string.fun_jokes_title),
-                        tint = funkyColors.onMango,
-                        modifier = Modifier.size(11.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = stringResource(R.string.fun_jokes_title),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = funkyColors.ink,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-        Text(
-            text = stringResource(R.string.fun_jokes_subtitle),
-            fontSize = 9.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (isDark || isModern || funkyColors.isMinimalGradient) funkyColors.mango else Color(0xFFD97706),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun InstagramThoughtBubble(
-    note: UserNote?,
-    placeholder: String?,
-    isSelf: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun FollowedStorySquareTile(
+    avatarUrl: String?,
+    author: StoryAuthor,
+    isOnline: Boolean,
+    isHubAvailable: Boolean,
+    unseenRingBrush: Brush,
+    onOpenStory: () -> Unit,
+    onOpenProfile: () -> Unit
 ) {
     val funkyColors = LocalFunkyColors.current
-    val display = when {
-        note != null -> buildString {
-            if (note.text.isNotBlank()) append(note.text.trim())
-            if (note.emoji.isNotBlank()) {
-                if (isNotEmpty()) append(' ')
-                append(note.emoji.trim())
+    val latestStory = author.items.last()
+    val showUnseen = isHubAvailable && !author.allSeen
+    val cardShape = RoundedCornerShape(18.dp)
+    val dotColor = if (isOnline) Color(0xFF22C55E) else Color(0xFF94A3B8)
+
+    Box(
+        modifier = Modifier.size(width = 66.dp, height = 74.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 64.dp, height = 74.dp)
+                .clip(cardShape)
+                .then(
+                    if (showUnseen) Modifier.border(2.2.dp, unseenRingBrush, cardShape)
+                    else Modifier.border(1.3.dp, funkyColors.line, cardShape)
+                )
+                .padding(2.5.dp)
+                .clip(RoundedCornerShape(15.5.dp))
+                .background(funkyColors.soft)
+                .combinedClickable(
+                    onClick = onOpenStory,
+                    onLongClick = onOpenProfile
+                )
+                .testTag("story_avatar_${author.uid}")
+        ) {
+            StoryCardPreview(
+                item = latestStory,
+                fallbackAvatar = avatarUrl,
+                contentDesc = author.name
+            )
+
+            // Small circular DP overlaid inside the bottom of the square story card
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 5.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(funkyColors.surface)
+                    .border(1.6.dp, funkyColors.surface, CircleShape)
+                    .clip(CircleShape)
+            ) {
+                UserAvatarImage(
+                    avatarUrl = avatarUrl,
+                    contentDescription = author.name,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
-        placeholder != null -> placeholder
-        else -> ""
-    }
-    if (display.isBlank()) return
 
-    val bubbleBg = if (note != null) funkyColors.surface else funkyColors.soft.copy(alpha = 0.94f)
-    val bubbleBorder = if (note != null) funkyColors.line else funkyColors.line.copy(alpha = 0.7f)
-    val cdEdit = stringResource(R.string.cd_story_note_edit)
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-    ) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = bubbleBg,
-            border = BorderStroke(0.8.dp, bubbleBorder),
-            shadowElevation = if (note != null) 3.dp else 0.dp,
+        // Top-right presence dot strictly on story square tiles (green = online, grey = offline)
+        Box(
             modifier = Modifier
-                .widthIn(min = 50.dp, max = 76.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .then(
-                    if (isSelf && enabled) {
-                        Modifier
-                            .clickable { onClick() }
-                            .semantics { contentDescription = cdEdit }
-                            .testTag("your_note_bubble")
-                    } else Modifier
-                )
+                .align(Alignment.TopEnd)
+                .offset(x = 1.dp, y = (-1).dp)
+                .size(13.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+                .border(2.dp, funkyColors.bg, CircleShape)
+                .testTag("story_presence_dot_${author.uid}")
+        )
+    }
+}
+
+@Composable
+private fun FollowedOnlineCircleTile(
+    avatarUrl: String?,
+    isSpeaking: Boolean,
+    contentDesc: String,
+    uid: String,
+    onClick: () -> Unit
+) {
+    val funkyColors = LocalFunkyColors.current
+    val borderBrush = if (isSpeaking) {
+        Brush.sweepGradient(listOf(Color(0xFFBBEF1F), Color(0xFFF59E0B), Color(0xFFBBEF1F)))
+    } else null
+
+    Box(
+        modifier = Modifier
+            .size(62.dp)
+            .clip(CircleShape)
+            .then(
+                if (borderBrush != null) Modifier.border(2.dp, borderBrush, CircleShape)
+                else Modifier.border(1.2.dp, funkyColors.line.copy(alpha = 0.72f), CircleShape)
+            )
+            .padding(if (isSpeaking) 2.5.dp else 1.5.dp)
+            .clip(CircleShape)
+            .background(funkyColors.soft)
+            .clickable { onClick() }
+            .testTag("followed_online_circle_$uid"),
+        contentAlignment = Alignment.Center
+    ) {
+        UserAvatarImage(
+            avatarUrl = avatarUrl,
+            contentDescription = contentDesc,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+@Composable
+private fun StoryCardPreview(
+    item: StoryItem,
+    fallbackAvatar: String?,
+    contentDesc: String
+) {
+    if (item.type.equals("text", ignoreCase = true)) {
+        val pair = STORY_GRADIENT_PRESETS.getOrElse(item.bg) { STORY_GRADIENT_PRESETS.first() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(pair.first, pair.second))),
+            contentAlignment = Alignment.Center
         ) {
             Text(
-                text = display,
-                fontSize = 10.sp,
-                lineHeight = 12.sp,
-                fontWeight = if (note != null) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (note != null) funkyColors.ink else funkyColors.mute,
-                maxLines = 2,
+                text = item.text.orEmpty(),
+                fontSize = 9.5.sp,
+                lineHeight = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
             )
         }
-        Row(
-            modifier = Modifier.offset(x = (-10).dp, y = (-1).dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
+    } else {
+        val modelUrl = item.url?.takeIf { it.isNotBlank() } ?: fallbackAvatar
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (!modelUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = modelUrl,
+                    contentDescription = contentDesc,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+                            )
+                        )
+                )
+            }
+            // Subtle bottom gradient so the small DP stands out crisply
             Box(
                 modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(bubbleBg)
-                    .border(0.6.dp, bubbleBorder, CircleShape)
-            )
-            Box(
-                modifier = Modifier
-                    .offset(y = 3.dp)
-                    .size(3.5.dp)
-                    .clip(CircleShape)
-                    .background(bubbleBg)
-                    .border(0.5.dp, bubbleBorder, CircleShape)
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f))
+                        )
+                    )
             )
         }
     }

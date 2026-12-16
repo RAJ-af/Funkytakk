@@ -98,12 +98,14 @@ fun ChatsTabContent(
     currentUserName: String = "",
     currentUserAvatarUrl: String = "",
     currentUserCountryCode: String = "",
+    activeFriendsList: List<com.example.ui.screens.home.models.FollowedFriend> = emptyList(),
     storyAuthors: List<com.example.stories.StoryAuthor> = emptyList(),
     userNotes: List<com.example.stories.UserNote> = emptyList(),
     hubAvailability: com.example.hub.HubAvailability = com.example.hub.HubAvailability.Unavailable,
     onOpenStoryViewer: (String) -> Unit = {},
     onOpenCreateStory: () -> Unit = {},
     onOpenNoteEditor: () -> Unit = {},
+    onFriendClick: (com.example.ui.screens.home.models.FollowedFriend) -> Unit = {},
     onSelectChat: (DirectChat) -> Unit,
     onOpenSupportChat: (reportId: String?) -> Unit = {},
     onNavigateToDiscover: () -> Unit = {},
@@ -924,18 +926,20 @@ fun ChatsTabContent(
                 }
             }
 
-            // Live Instagram-inspired Notes & Stories Strip
+            // Unified "Friends you follow" + Stories Strip
             item {
                 Spacer(modifier = Modifier.height(if (isModernChats) 6.dp else 10.dp))
                 com.example.ui.screens.home.components.MessagesNotesStoriesStrip(
                     currentUserId = currentUserId,
                     currentUserAvatarUrl = currentUserAvatarUrl,
+                    activeFriendsList = activeFriendsList,
                     authors = storyAuthors,
                     notes = userNotes,
                     hubAvailability = hubAvailability,
                     onOpenStoryViewer = onOpenStoryViewer,
                     onOpenCreateStory = onOpenCreateStory,
-                    onOpenNoteEditor = onOpenNoteEditor
+                    onOpenNoteEditor = onOpenNoteEditor,
+                    onFriendClick = onFriendClick
                 )
             }
 

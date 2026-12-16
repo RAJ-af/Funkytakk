@@ -482,7 +482,15 @@ fun YeetalkParticipantsSideDrawer(
     onKickUserClick: (userId: String, userName: String) -> Unit,
     onRespondToSpeakerRequest: (requestId: String, accept: Boolean) -> Unit,
     onRefreshAudience: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    attachedGroup: VoiceRoomAttachedGroup? = null,
+    currentUserId: String = "",
+    isGroupJoining: Boolean = false,
+    isUserAlreadyInAttachedGroup: Boolean = false,
+    attachedGroupJoinStatus: String? = null,
+    onJoinAttachedGroupClick: () -> Unit = {},
+    onOpenAttachedGroupClick: () -> Unit = {},
+    onRemoveAttachedGroupClick: () -> Unit = {}
 ) {
     BackHandler(enabled = visible) {
         onDismiss()
@@ -579,58 +587,240 @@ fun YeetalkParticipantsSideDrawer(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Surface(
-                    onClick = {
-                        onDismiss()
-                        onAddGroupChatClick()
-                    },
-                    shape = RoundedCornerShape(18.dp),
-                    color = accentTeal.copy(alpha = if (drawerDark) 0.13f else 0.10f),
-                    border = BorderStroke(0.9.dp, accentTeal.copy(alpha = 0.42f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("drawer_add_group_chat_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                if (attachedGroup == null) {
+                    Surface(
+                        onClick = {
+                            onDismiss()
+                            onAddGroupChatClick()
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        color = accentTeal.copy(alpha = if (drawerDark) 0.13f else 0.10f),
+                        border = BorderStroke(0.9.dp, accentTeal.copy(alpha = 0.42f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_add_group_chat_button")
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(accentTeal.copy(alpha = 0.18f))
-                                .border(1.1.dp, accentTeal.copy(alpha = 0.78f), CircleShape),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Canvas(modifier = Modifier.size(16.dp)) {
-                                val cx = size.width / 2f
-                                val cy = size.height / 2f
-                                val arm = size.minDimension * 0.36f
-                                drawLine(
-                                    color = accentTeal,
-                                    start = Offset(cx - arm, cy),
-                                    end = Offset(cx + arm, cy),
-                                    strokeWidth = 2.dp.toPx(),
-                                    cap = StrokeCap.Round
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(accentTeal.copy(alpha = 0.18f))
+                                    .border(1.1.dp, accentTeal.copy(alpha = 0.78f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.size(16.dp)) {
+                                    val cx = size.width / 2f
+                                    val cy = size.height / 2f
+                                    val arm = size.minDimension * 0.36f
+                                    drawLine(
+                                        color = accentTeal,
+                                        start = Offset(cx - arm, cy),
+                                        end = Offset(cx + arm, cy),
+                                        strokeWidth = 2.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                    drawLine(
+                                        color = accentTeal,
+                                        start = Offset(cx, cy - arm),
+                                        end = Offset(cx, cy + arm),
+                                        strokeWidth = 2.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.room_drawer_add_group_chat),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textPrimary
                                 )
-                                drawLine(
-                                    color = accentTeal,
-                                    start = Offset(cx, cy - arm),
-                                    end = Offset(cx, cy + arm),
-                                    strokeWidth = 2.dp.toPx(),
-                                    cap = StrokeCap.Round
+                                Text(
+                                    text = "Hold a group (1+ member) to join directly",
+                                    fontSize = 11.sp,
+                                    color = textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
+                    }
+                } else {
+                    val canManageHold = isCurrentUserHost ||
+                        (currentUserId.isNotBlank() && attachedGroup.holderUserId.equals(currentUserId, ignoreCase = true))
+                    val permColor = if (!attachedGroup.approveNewMembers) Color(0xFF10B981) else Color(0xFFF59E0B)
+                    val isAlreadyMember = isUserAlreadyInAttachedGroup || attachedGroupJoinStatus == "joined"
+                    val isRequested = !isAlreadyMember && attachedGroupJoinStatus == "requested"
 
-                        Text(
-                            text = stringResource(R.string.room_drawer_add_group_chat),
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = textPrimary
-                        )
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = accentTeal.copy(alpha = if (drawerDark) 0.11f else 0.08f),
+                        border = BorderStroke(0.95.dp, accentTeal.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_held_group_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(accentTeal.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (attachedGroup.avatarUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = attachedGroup.avatarUrl,
+                                            contentDescription = attachedGroup.groupName,
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = attachedGroup.groupName.take(1).uppercase(),
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = accentTeal
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = attachedGroup.groupName,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.room_group_held_by_format,
+                                            attachedGroup.holderName.ifBlank { "Member" }
+                                        ) + " · " + stringResource(
+                                            R.string.room_group_members_format,
+                                            attachedGroup.memberCount.coerceAtLeast(1)
+                                        ),
+                                        fontSize = 10.5.sp,
+                                        color = textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = permColor.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (!attachedGroup.approveNewMembers) R.string.room_group_direct_join_badge
+                                            else R.string.room_group_approval_badge
+                                        ),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = permColor,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+
+                                Surface(
+                                    onClick = {
+                                        when {
+                                            isGroupJoining -> {}
+                                            isAlreadyMember -> {
+                                                onDismiss()
+                                                onOpenAttachedGroupClick()
+                                            }
+                                            isRequested -> {}
+                                            else -> onJoinAttachedGroupClick()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = when {
+                                        isAlreadyMember -> Color(0xFF10B981)
+                                        isRequested -> Color(0xFFF59E0B).copy(alpha = 0.22f)
+                                        else -> accentTeal
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .testTag("drawer_held_group_action_button")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                isGroupJoining -> "Joining…"
+                                                isAlreadyMember -> stringResource(R.string.room_group_open_chat)
+                                                isRequested -> stringResource(R.string.room_group_requested)
+                                                attachedGroup.approveNewMembers -> stringResource(R.string.room_group_request_join)
+                                                else -> stringResource(R.string.room_group_join_now)
+                                            },
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = when {
+                                                isRequested -> Color(0xFFFBBF24)
+                                                else -> Color(0xFF090D16)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (canManageHold) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.room_group_change),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = accentTeal,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                onDismiss()
+                                                onAddGroupChatClick()
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.room_group_remove),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFF87171),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onRemoveAttachedGroupClick() }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1226,41 +1416,57 @@ fun YeetalkBottomBar(
         }
 
         if (!isImeVisible) {
-            val micBg = when {
-                isListener && isSpeakerRequestPending -> Color(0xFFF59E0B).copy(alpha = 0.24f)
-                isListener -> pillBg
-                isMicOn -> Color(0xFF10B981).copy(alpha = if (currentTheme.isDark) 0.26f else 0.16f)
-                else -> pillBg
-            }
-            val micBorder = when {
-                isListener && isSpeakerRequestPending -> Color(0xFFFBBF24).copy(alpha = 0.65f)
-                isListener -> pillBorder
-                isMicOn -> Color(0xFF34D399).copy(alpha = 0.72f)
-                else -> Color(0xFFF87171).copy(alpha = 0.45f)
-            }
-            val micTint = when {
-                isListener && isSpeakerRequestPending -> Color(0xFFFBBF24)
-                isListener -> iconTint
-                isMicOn -> Color(0xFF34D399)
-                else -> Color(0xFFF87171)
-            }
-            YeetalkBottomCircleButton(
-                bgColor = micBg,
-                borderColor = micBorder,
-                enabled = !(isListener && isSpeakerRequestSubmitting),
-                onClick = onMicOrApplyClick,
-                testTagName = "room_mic_toggle_button"
-            ) {
-                when {
-                    isListener && isSpeakerRequestPending -> {
-                        CustomPendingHourglassIcon(tint = micTint, modifier = Modifier.size(17.dp))
+            if (isListener) {
+                val applyBg = if (isSpeakerRequestPending) {
+                    Color(0xFFF59E0B).copy(alpha = 0.24f)
+                } else {
+                    currentTheme.accentColor.copy(alpha = if (currentTheme.isDark) 0.20f else 0.14f)
+                }
+                val applyBorder = if (isSpeakerRequestPending) {
+                    Color(0xFFFBBF24).copy(alpha = 0.68f)
+                } else {
+                    currentTheme.accentColor.copy(alpha = 0.52f)
+                }
+                val applyTint = if (isSpeakerRequestPending) {
+                    Color(0xFFFBBF24)
+                } else if (currentTheme.isDark) {
+                    Color(0xFF7DD3FC)
+                } else {
+                    currentTheme.accentColor
+                }
+                YeetalkBottomCircleButton(
+                    bgColor = applyBg,
+                    borderColor = applyBorder,
+                    enabled = !isSpeakerRequestSubmitting,
+                    onClick = onMicOrApplyClick,
+                    testTagName = "room_mic_toggle_button"
+                ) {
+                    if (isSpeakerRequestPending) {
+                        CustomPendingHourglassIcon(tint = applyTint, modifier = Modifier.size(17.dp))
+                    } else {
+                        CustomRaisedHandIcon(tint = applyTint, modifier = Modifier.size(17.dp))
                     }
-                    isListener -> {
-                        CustomRaisedHandIcon(tint = micTint, modifier = Modifier.size(17.dp))
-                    }
-                    else -> {
-                        CustomMicIcon(tint = micTint, isMuted = !isMicOn, modifier = Modifier.size(17.dp))
-                    }
+                }
+            } else {
+                val micBg = if (isMicOn) {
+                    Color(0xFF10B981).copy(alpha = if (currentTheme.isDark) 0.28f else 0.18f)
+                } else {
+                    pillBg
+                }
+                val micBorder = if (isMicOn) {
+                    Color(0xFF34D399).copy(alpha = 0.78f)
+                } else {
+                    Color(0xFFF87171).copy(alpha = 0.48f)
+                }
+                val micTint = if (isMicOn) Color(0xFF34D399) else Color(0xFFF87171)
+                YeetalkBottomCircleButton(
+                    bgColor = micBg,
+                    borderColor = micBorder,
+                    enabled = true,
+                    onClick = onMicOrApplyClick,
+                    testTagName = "room_mic_toggle_button"
+                ) {
+                    CustomMicIcon(tint = micTint, isMuted = !isMicOn, modifier = Modifier.size(17.dp))
                 }
             }
 
@@ -1387,7 +1593,10 @@ fun YeetalkMoreBottomSheetContent(
     onLeaveClick: () -> Unit,
     onDismiss: () -> Unit,
     hubBoardGamesAvailable: Boolean = false,
-    onStartBoardGameQuick: (gameId: String, maxPlayers: Int) -> Unit = { _, _ -> }
+    onStartBoardGameQuick: (gameId: String, maxPlayers: Int) -> Unit = { _, _ -> },
+    isCurrentUserListener: Boolean = false,
+    isSpeakerRequestPending: Boolean = false,
+    onRequestMicClick: () -> Unit = {}
 ) {
     val activeTheme = roomThemes.getOrNull(currentThemeIndex)
     val isNeonLuxeSheet = activeTheme?.isNeonLuxe == true
@@ -1456,6 +1665,25 @@ fun YeetalkMoreBottomSheetContent(
     }
 
     val toolActions = buildList {
+        if (isCurrentUserListener && !isCurrentUserHost) {
+            add(
+                MoreActionItem(
+                    label = if (isSpeakerRequestPending) "Requested" else "Request Mic",
+                    testTagName = "more_action_request_mic",
+                    icon = {
+                        if (isSpeakerRequestPending) {
+                            CustomPendingHourglassIcon(tint = Color(0xFFFBBF24), modifier = Modifier.size(20.dp))
+                        } else {
+                            CustomRaisedHandIcon(tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
+                        }
+                    },
+                    onClick = {
+                        onDismiss()
+                        onRequestMicClick()
+                    }
+                )
+            )
+        }
         if (isCurrentUserHost && screenShareEnabled) {
             add(
                 MoreActionItem(

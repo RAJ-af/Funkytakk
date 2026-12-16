@@ -7,6 +7,7 @@ import com.example.GetRoomTokenRequest
 import com.example.GetRoomTokenResponse
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
+import com.example.diagnostics.CrashAndErrorReporter
 import com.example.realtime.RoomMicController
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -120,6 +121,13 @@ class RoomVoiceSession(
                 launch {
                     engine.errorFlow.collect { err ->
                         Log.e(TAG, "Voice engine error: $err")
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = true,
+                            category = "VOICE_SESSION",
+                            source = "RoomVoiceSession.engine",
+                            message = err,
+                            detail = "roomId=$roomId, role=$currentRole"
+                        )
                         _errorEvents.tryEmit(err)
                     }
                 }
@@ -152,6 +160,14 @@ class RoomVoiceSession(
                 engine.join(config)
             } catch (e: Exception) {
                 Log.e(TAG, "engine.join error with full stack trace", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "VOICE_SESSION",
+                    source = "RoomVoiceSession.connect",
+                    message = "Voice engine join threw exception",
+                    detail = "roomId=$roomId, provider=$provider, canPublish=$canPublish",
+                    throwable = e
+                )
                 handleConnectionFailure("Voice connection failed, tap to retry")
             }
         }
@@ -196,10 +212,12 @@ class RoomVoiceSession(
                     rawBody = errBody
                 )
                 Log.w(TAG, crumb)
-                com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
-                com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
-                    source = "RoomVoiceToken",
-                    message = crumb
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = code >= 500 || code in setOf(401, 403),
+                    category = "VOICE_TOKEN",
+                    source = "RoomVoiceSession.fetchRoomToken",
+                    message = lastTokenErrorMsg ?: "get-room-token HTTP $code",
+                    detail = "roomId=$roomId, role=$currentRole, $crumb"
                 )
                 null
             }
@@ -212,14 +230,15 @@ class RoomVoiceSession(
             )
             Log.w(TAG, crumb)
             lastTokenErrorMsg = "Network error connecting voice"
-            com.example.diagnostics.CrashAndErrorReporter.recordBreadcrumb("RPC", crumb)
-            if (!com.example.util.ErrorMapper.isNetworkException(e)) {
-                com.example.diagnostics.CrashAndErrorReporter.recordNonFatal(
-                    source = "RoomVoiceToken",
-                    message = crumb,
-                    throwable = e
-                )
-            }
+            val isNetworkDrop = com.example.util.ErrorMapper.isNetworkException(e)
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = !isNetworkDrop,
+                category = "VOICE_TOKEN",
+                source = "RoomVoiceSession.fetchRoomToken",
+                message = if (isNetworkDrop) "Network drop while fetching room voice token" else "Exception while fetching room voice token",
+                detail = "roomId=$roomId, role=$currentRole, $crumb",
+                throwable = e
+            )
             null
         }
     }
@@ -243,6 +262,13 @@ class RoomVoiceSession(
                     engine.setMicEnabled(micOn)
                 } else {
                     Log.d(TAG, "Failed to get fresh publisher token during upgrade")
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = false,
+                        category = "VOICE_SESSION",
+                        source = "RoomVoiceSession.onRoleChanged",
+                        message = "Failed to get fresh publisher token during speaker upgrade",
+                        detail = "roomId=$roomId, roleTransition=$oldRole->$newRole, lastCode=$lastTokenErrorCode"
+                    )
                 }
             }
         } else if (newRole == "listener" && (oldRole == "speaker" || oldRole == "host")) {
@@ -263,6 +289,13 @@ class RoomVoiceSession(
                 scheduleTokenRenewal()
             } else {
                 Log.d(TAG, "Failed to fetch renewed token")
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = false,
+                    category = "VOICE_TOKEN",
+                    source = "RoomVoiceSession.renewToken",
+                    message = "Failed to fetch renewed voice token",
+                    detail = "roomId=$roomId, role=$currentRole, lastCode=$lastTokenErrorCode"
+                )
             }
         }
     }
@@ -291,6 +324,13 @@ class RoomVoiceSession(
         if (retryable && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             reconnectAttempts++
             Log.d(TAG, "Voice connection attempt failed ($reason). Retrying attempt $reconnectAttempts of $MAX_RECONNECT_ATTEMPTS...")
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "VOICE_SESSION",
+                source = "RoomVoiceSession.handleConnectionFailure",
+                message = "Voice connection interrupted; retrying ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS)",
+                detail = "roomId=$roomId, role=$currentRole, reason=$reason"
+            )
             _connectionState.value = VoiceConnectionState.Reconnecting
             scope.launch {
                 delay(1500L * reconnectAttempts)
@@ -298,6 +338,13 @@ class RoomVoiceSession(
             }
         } else {
             Log.d(TAG, "Voice connection stopped (retryable=$retryable, reason=$reason)")
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = true,
+                category = "VOICE_SESSION",
+                source = "RoomVoiceSession.handleConnectionFailure",
+                message = reason.ifBlank { "Voice connection failed" },
+                detail = "roomId=$roomId, role=$currentRole, retryable=$retryable, attempts=$reconnectAttempts"
+            )
             _connectionState.value = VoiceConnectionState.Failed(reason.ifBlank { "Voice connection failed, tap to retry" })
         }
     }
@@ -323,6 +370,14 @@ class RoomVoiceSession(
                 currentEngine?.leave()
             } catch (e: Exception) {
                 Log.d(TAG, "Error leaving engine: ${e.message}")
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = false,
+                    category = "VOICE_SESSION",
+                    source = "RoomVoiceSession.leave",
+                    message = "Error leaving voice engine",
+                    detail = "roomId=$roomId",
+                    throwable = e
+                )
             } finally {
                 currentEngine = null
                 _connectionState.value = VoiceConnectionState.Idle

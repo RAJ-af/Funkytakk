@@ -41,14 +41,12 @@ import com.example.repository.DailyMissionsState
 import com.example.repository.LanguagePassState
 import com.example.repository.MissionsAndPassParser
 import com.example.repository.MissionsAndPassRepository
-import com.example.stories.StoriesKitMapper
 import com.example.ui.components.FriendlyErrorRetryCard
 import com.example.ui.components.HomeFeedSkeleton
 import com.example.ui.screens.gamification.DailyMissionsCard
 import com.example.ui.screens.home.components.*
 import com.example.ui.screens.home.models.CustomRoom
 import com.example.ui.screens.home.models.FollowedFriend
-import com.example.ui.stories.StoriesRow
 import com.example.ui.theme.LocalFunkyColors
 import com.example.util.UiState
 import kotlinx.coroutines.launch
@@ -120,32 +118,6 @@ fun HomeTabContent(
 
     var showMissionsSheet by remember { mutableStateOf(false) }
 
-    val friendOverrides = remember(activeFriendsList) {
-        activeFriendsList
-            .filter { it.id.isNotBlank() }
-            .associate { it.id to (it.name to it.avatarUrl) }
-    }
-    val storyTiles = remember(
-        currentUserProfile.uid,
-        currentUserProfile.displayName,
-        currentUserProfile.username,
-        currentUserProfile.avatar,
-        storyAuthors,
-        userNotes,
-        friendOverrides
-    ) {
-        StoriesKitMapper.buildStoryTiles(
-            currentUid = currentUserProfile.uid,
-            selfName = currentUserProfile.displayName?.takeIf { it.isNotBlank() }
-                ?: currentUserProfile.username?.takeIf { it.isNotBlank() }
-                ?: "You",
-            selfAvatar = currentUserProfile.avatar,
-            authors = storyAuthors,
-            notes = userNotes,
-            friendOverrides = friendOverrides
-        )
-    }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 96.dp)
@@ -181,36 +153,22 @@ fun HomeTabContent(
             }
         }
 
-        // 3. STORIES ROW (104 dp, no header, plain circular photos + ring outside)
-        if (storyTiles.isNotEmpty()) {
-            item {
-                StoriesRow(
-                    tiles = storyTiles,
-                    onOpen = { tile ->
-                        if (tile.hasStory) {
-                            onOpenStoryViewer(tile.uid)
-                        } else if (!tile.isMe) {
-                            val matchedFriend = activeFriendsList.firstOrNull { it.id == tile.uid }
-                                ?: FollowedFriend(
-                                    id = tile.uid,
-                                    name = tile.name,
-                                    avatarUrl = tile.avatarUrl.orEmpty(),
-                                    flagCode = "",
-                                    isSpeaking = false,
-                                    statusText = "",
-                                    isOnline = false
-                                )
-                            onFriendClick(matchedFriend)
-                        }
-                    },
-                    onAddStory = onOpenCreateStory,
-                    onEditNote = onOpenNoteEditor,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .testTag("home_stories_row")
-                )
-            }
+        // 3. UNIFIED "FRIENDS YOU FOLLOW" + STORIES STRIP (square cards for stories, clean circles for online)
+        item {
+            FollowedStoriesAndPresenceRow(
+                currentUserId = currentUserProfile.uid,
+                currentUserAvatarUrl = currentUserProfile.avatar,
+                activeFriendsList = activeFriendsList,
+                authors = storyAuthors,
+                notes = userNotes,
+                hubAvailability = hubAvailability,
+                onOpenStoryViewer = onOpenStoryViewer,
+                onOpenCreateStory = onOpenCreateStory,
+                onOpenNoteEditor = onOpenNoteEditor,
+                onFriendClick = onFriendClick,
+                showNoteQuickChip = false,
+                rowTestTag = "active_friends_row"
+            )
         }
 
         // 4. MERGED 64 dp TODAY'S MISSIONS + SEASON STRIP
@@ -222,14 +180,6 @@ fun HomeTabContent(
                 passState = passState,
                 onOpenMissions = { showMissionsSheet = true },
                 onOpenSeason = onOpenLanguagePass
-            )
-        }
-
-        // 5. FRIENDS ROW (56 dp avatars, frames & flags kept, no story rings)
-        item {
-            ActiveFriendsRow(
-                activeFriendsList = activeFriendsList,
-                onFriendClick = onFriendClick
             )
         }
 

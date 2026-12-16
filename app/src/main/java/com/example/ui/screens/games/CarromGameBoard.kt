@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -20,21 +21,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -371,9 +376,18 @@ fun CarromGameBoard(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = boardMaxWidth)
-                .aspectRatio(1f),
+                .aspectRatio(1f)
+                .shadow(12.dp, RoundedCornerShape(boardCorner), clip = false)
+                .clip(RoundedCornerShape(boardCorner)),
             contentAlignment = Alignment.Center
         ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_game_carrom),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.22f,
+                modifier = Modifier.fillMaxSize()
+            )
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
@@ -447,19 +461,29 @@ fun CarromGameBoard(
             ) {
                 val s = size.width / 1000f
 
-                // Outer wooden rim
+                // Outer sculpted mahogany rim with warm highlight bevel
                 drawRoundRect(
-                    brush = Brush.linearGradient(listOf(Color(0xFF5D3A1A), Color(0xFF3E240E))),
+                    brush = Brush.linearGradient(
+                        listOf(Color(0xFF6B3E1B), Color(0xFF47250D), Color(0xFF2B1406))
+                    ),
                     topLeft = Offset.Zero,
                     size = size,
-                    cornerRadius = CornerRadius(boardCorner.toPx(), boardCorner.toPx())
+                    cornerRadius = CornerRadius(boardCorner.toPx(), boardCorner.toPx()),
+                    alpha = 0.90f
+                )
+                drawRoundRect(
+                    color = Color(0xFFF59E0B).copy(alpha = 0.28f),
+                    topLeft = Offset(3f * s, 3f * s),
+                    size = Size(size.width - 6f * s, size.height - 6f * s),
+                    cornerRadius = CornerRadius(boardCorner.toPx(), boardCorner.toPx()),
+                    style = Stroke(width = 2.5f * s)
                 )
 
                 // Playing surface (warm light maple wood inside 56..944 frame)
                 val rim = 56f * s
                 drawRoundRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFF6E3C3), Color(0xFFE7CA9A)),
+                        colors = listOf(Color(0xFFF9EAD0).copy(alpha = 0.94f), Color(0xFFE6C592).copy(alpha = 0.94f)),
                         center = Offset(500f * s, 500f * s),
                         radius = 650f * s
                     ),
@@ -468,16 +492,26 @@ fun CarromGameBoard(
                     cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
                 )
 
+                // Brass corner studs on frame
+                listOf(
+                    Offset(26f * s, 26f * s),
+                    Offset(974f * s, 26f * s),
+                    Offset(26f * s, 974f * s),
+                    Offset(974f * s, 974f * s)
+                ).forEach { stud ->
+                    drawCircle(color = Color(0xFFF59E0B).copy(alpha = 0.72f), radius = 6f * s, center = stud)
+                }
+
                 // Subtle inner border line
                 drawRoundRect(
-                    color = Color(0xFF7C4A21).copy(alpha = 0.45f),
+                    color = Color(0xFF7C4A21).copy(alpha = 0.55f),
                     topLeft = Offset(rim + 6f * s, rim + 6f * s),
                     size = Size(size.width - (rim + 6f * s) * 2f, size.height - (rim + 6f * s) * 2f),
                     cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
-                    style = Stroke(width = 2f * s)
+                    style = Stroke(width = 2.2f * s)
                 )
 
-                // 4 corner pockets
+                // 4 corner pockets with recessed rim & brass trim
                 val pOffset = 94f
                 val pocketCenters = listOf(
                     Offset(pOffset * s, pOffset * s),
@@ -486,22 +520,57 @@ fun CarromGameBoard(
                     Offset((1000f - pOffset) * s, (1000f - pOffset) * s)
                 )
                 pocketCenters.forEach { pc ->
-                    drawCircle(color = Color(0xFF2B1B0E), radius = (state.cfg.pocketR + 4f) * s, center = pc)
-                    drawCircle(color = Color(0xFF0F172A), radius = state.cfg.pocketR * s, center = pc)
+                    drawCircle(color = Color(0xFF47270F), radius = (state.cfg.pocketR + 6f) * s, center = pc)
+                    drawCircle(color = Color(0xFFD97706).copy(alpha = 0.50f), radius = (state.cfg.pocketR + 3f) * s, center = pc, style = Stroke(width = 2f * s))
+                    drawCircle(
+                        brush = Brush.radialGradient(listOf(Color(0xFF05080F), Color(0xFF1E293B))),
+                        radius = state.cfg.pocketR * s,
+                        center = pc
+                    )
                 }
 
-                // Centre decorative circles
+                // Ornate 8-point centre Carrom star mandala
+                val cx = 500f * s
+                val cy = 500f * s
                 drawCircle(
-                    color = Color(0xFFB91C1C).copy(alpha = 0.35f),
+                    color = Color(0xFFB91C1C).copy(alpha = 0.48f),
                     radius = 128f * s,
-                    center = Offset(500f * s, 500f * s),
-                    style = Stroke(width = 2.5f * s)
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 3f * s)
                 )
                 drawCircle(
-                    color = Color(0xFF7C4A21).copy(alpha = 0.50f),
-                    radius = 30f * s,
-                    center = Offset(500f * s, 500f * s),
-                    style = Stroke(width = 2f * s)
+                    color = Color(0xFF7C4A21).copy(alpha = 0.30f),
+                    radius = 114f * s,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 1.5f * s)
+                )
+                for (i in 0 until 8) {
+                    val a = i * (PI / 4.0)
+                    val tipR = 110f * s
+                    val midR = 40f * s
+                    val halfSpread = PI / 10.0
+                    val petalPath = Path().apply {
+                        moveTo(cx, cy)
+                        lineTo(cx + (cos(a - halfSpread) * midR).toFloat(), cy + (sin(a - halfSpread) * midR).toFloat())
+                        lineTo(cx + (cos(a) * tipR).toFloat(), cy + (sin(a) * tipR).toFloat())
+                        lineTo(cx + (cos(a + halfSpread) * midR).toFloat(), cy + (sin(a + halfSpread) * midR).toFloat())
+                        close()
+                    }
+                    drawPath(
+                        path = petalPath,
+                        color = if (i % 2 == 0) Color(0xFFB91C1C).copy(alpha = 0.30f) else Color(0xFF3E240E).copy(alpha = 0.24f)
+                    )
+                }
+                drawCircle(
+                    color = Color(0xFFB91C1C).copy(alpha = 0.72f),
+                    radius = 28f * s,
+                    center = Offset(cx, cy)
+                )
+                drawCircle(
+                    color = Color(0xFFFDE68A),
+                    radius = 28f * s,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 2.5f * s)
                 )
 
                 // Two baselines (top and bottom) with end circles
@@ -509,22 +578,28 @@ fun CarromGameBoard(
                     val bTop = (by - 18f) * s
                     val bBottom = (by + 18f) * s
                     drawLine(
-                        color = Color(0xFF7C4A21).copy(alpha = 0.72f),
+                        color = Color(0xFF7C4A21).copy(alpha = 0.78f),
                         start = Offset(state.cfg.xMin * s, bTop),
                         end = Offset(state.cfg.xMax * s, bTop),
-                        strokeWidth = 2f * s
+                        strokeWidth = 2.2f * s
                     )
                     drawLine(
-                        color = Color(0xFF7C4A21).copy(alpha = 0.72f),
+                        color = Color(0xFF7C4A21).copy(alpha = 0.78f),
                         start = Offset(state.cfg.xMin * s, bBottom),
                         end = Offset(state.cfg.xMax * s, bBottom),
-                        strokeWidth = 2f * s
+                        strokeWidth = 2.2f * s
                     )
                     listOf(state.cfg.xMin, state.cfg.xMax).forEach { endX ->
                         drawCircle(
-                            color = Color(0xFFDC2626).copy(alpha = 0.85f),
+                            color = Color(0xFFDC2626).copy(alpha = 0.90f),
                             radius = 18f * s,
                             center = Offset(endX * s, by * s)
+                        )
+                        drawCircle(
+                            color = Color(0xFFFDE68A).copy(alpha = 0.75f),
+                            radius = 10f * s,
+                            center = Offset(endX * s, by * s),
+                            style = Stroke(width = 1.6f * s)
                         )
                         drawCircle(
                             color = Color(0xFF7C4A21),
@@ -584,34 +659,72 @@ fun CarromGameBoard(
                     val vx = toViewX(body.x) * s
                     val vy = toViewY(body.y) * s
                     val radius = if (body.color == 3) state.cfg.strikerR * s else state.cfg.coinR * s
+                    val cOffset = Offset(vx, vy)
+                    val highlightOffset = Offset(vx - radius * 0.28f, vy - radius * 0.28f)
 
                     // Drop shadow
                     drawCircle(
-                        color = Color.Black.copy(alpha = 0.28f),
+                        color = Color.Black.copy(alpha = 0.32f),
                         radius = radius,
-                        center = Offset(vx, vy + 2.5f * s)
+                        center = Offset(vx, vy + 3f * s)
                     )
 
                     when (body.color) {
-                        0 -> { // White coin
-                            drawCircle(color = Color(0xFFFDFBF7), radius = radius, center = Offset(vx, vy))
-                            drawCircle(color = Color(0xFFCBD5E1), radius = radius, center = Offset(vx, vy), style = Stroke(2f * s))
-                            drawCircle(color = Color(0xFFE2E8F0), radius = radius * 0.58f, center = Offset(vx, vy), style = Stroke(1.5f * s))
+                        0 -> { // White turned-wood coin
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0xFFFFFFFF), Color(0xFFF3E8D2), Color(0xFFD6C3A5)),
+                                    center = highlightOffset,
+                                    radius = radius * 1.4f
+                                ),
+                                radius = radius,
+                                center = cOffset
+                            )
+                            drawCircle(color = Color(0xFFBFA888), radius = radius, center = cOffset, style = Stroke(2f * s))
+                            drawCircle(color = Color(0xFFD6C2A3), radius = radius * 0.62f, center = cOffset, style = Stroke(1.6f * s))
+                            drawCircle(color = Color(0xFFE7D7BD), radius = radius * 0.26f, center = cOffset)
                         }
-                        1 -> { // Black coin
-                            drawCircle(color = Color(0xFF1E293B), radius = radius, center = Offset(vx, vy))
-                            drawCircle(color = Color(0xFF0F172A), radius = radius, center = Offset(vx, vy), style = Stroke(2f * s))
-                            drawCircle(color = Color(0xFF475569), radius = radius * 0.56f, center = Offset(vx, vy), style = Stroke(1.5f * s))
+                        1 -> { // Ebony black coin
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF090D16)),
+                                    center = highlightOffset,
+                                    radius = radius * 1.4f
+                                ),
+                                radius = radius,
+                                center = cOffset
+                            )
+                            drawCircle(color = Color(0xFF020617), radius = radius, center = cOffset, style = Stroke(2f * s))
+                            drawCircle(color = Color(0xFF64748B).copy(alpha = 0.65f), radius = radius * 0.60f, center = cOffset, style = Stroke(1.5f * s))
+                            drawCircle(color = Color(0xFF334155), radius = radius * 0.22f, center = cOffset)
                         }
-                        2 -> { // Red Queen
-                            drawCircle(color = Color(0xFFDC2626), radius = radius, center = Offset(vx, vy))
-                            drawCircle(color = Color(0xFF991B1B), radius = radius, center = Offset(vx, vy), style = Stroke(2f * s))
-                            drawCircle(color = Color(0xFFFCA5A5), radius = radius * 0.54f, center = Offset(vx, vy), style = Stroke(1.5f * s))
+                        2 -> { // Crimson Queen coin
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0xFFF87171), Color(0xFFDC2626), Color(0xFF7F1D1D)),
+                                    center = highlightOffset,
+                                    radius = radius * 1.4f
+                                ),
+                                radius = radius,
+                                center = cOffset
+                            )
+                            drawCircle(color = Color(0xFF7F1D1D), radius = radius, center = cOffset, style = Stroke(2f * s))
+                            drawCircle(color = Color(0xFFFDE68A).copy(alpha = 0.85f), radius = radius * 0.56f, center = cOffset, style = Stroke(1.5f * s))
+                            drawCircle(color = Color(0xFFFDE047), radius = radius * 0.20f, center = cOffset)
                         }
-                        else -> { // Striker with coloured ring
-                            drawCircle(color = Color(0xFFFEF9C3), radius = radius, center = Offset(vx, vy))
-                            drawCircle(color = Color(0xFF0EA5E9), radius = radius * 0.72f, center = Offset(vx, vy), style = Stroke(4f * s))
-                            drawCircle(color = Color(0xFF0284C7), radius = radius, center = Offset(vx, vy), style = Stroke(2f * s))
+                        else -> { // Crystalline glowing striker
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0xFFFFFFFF), Color(0xFFFEF08A), Color(0xFFF59E0B)),
+                                    center = highlightOffset,
+                                    radius = radius * 1.45f
+                                ),
+                                radius = radius,
+                                center = cOffset
+                            )
+                            drawCircle(color = Color(0xFF0EA5E9), radius = radius * 0.72f, center = cOffset, style = Stroke(4.2f * s))
+                            drawCircle(color = Color(0xFF0369A1), radius = radius, center = cOffset, style = Stroke(2.2f * s))
+                            drawCircle(color = Color(0xFF38BDF8), radius = radius * 0.25f, center = cOffset)
                         }
                     }
                 }

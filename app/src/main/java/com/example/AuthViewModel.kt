@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.diagnostics.CrashAndErrorReporter
 import com.example.realtime.VoiceRoomRealtimeManager
 import com.example.realtime.RealtimeTableEvent
 
@@ -623,12 +624,30 @@ class AuthViewModel : ViewModel() {
                     body = RespondSpeakerRequestBody(request_id = requestId, accept = accept)
                 )
                 Log.d("AuthViewModel", "respondToSpeakerRequest: $requestId, accept=$accept, code=${res.code()}")
+                if (!res.isSuccessful) {
+                    val errBody = res.errorBody()?.string().orEmpty()
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = res.code() >= 500,
+                        category = "ROOM_SPEAKER",
+                        source = "AuthViewModel.respondToSpeakerRequest",
+                        message = "respondToSpeakerRequest HTTP ${res.code()}",
+                        detail = "roomId=$currentRoom, reqId=$requestId, accept=$accept, body=$errBody"
+                    )
+                }
                 if (currentRoom != null) {
                     checkPendingSpeakerRequestsForHost(currentRoom, ctx)
                     refreshActiveRoomSpeakers(currentRoom, ctx)
                 }
             } catch (e: Exception) {
                 Log.e("AuthViewModel", "Error calling respondToSpeakerRequest", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "ROOM_SPEAKER",
+                    source = "AuthViewModel.respondToSpeakerRequest",
+                    message = "Exception calling respondToSpeakerRequest",
+                    detail = "roomId=$currentRoom, reqId=$requestId, accept=$accept",
+                    throwable = e
+                )
             }
         }
     }
@@ -660,9 +679,25 @@ class AuthViewModel : ViewModel() {
                         _mySpeakerRequestStatus.value = "accepted"
                         com.example.realtime.RoomMicController.onRoleChanged("speaker", true)
                     }
+                } else {
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = res.code() >= 500,
+                        category = "ROOM_SPEAKER",
+                        source = "AuthViewModel.refreshActiveRoomSpeakers",
+                        message = "getRoomParticipants HTTP ${res.code()}",
+                        detail = "roomId=$roomId, body=${res.errorBody()?.string().orEmpty()}"
+                    )
                 }
             } catch (e: Exception) {
                 Log.e("AuthViewModel", "Error refreshing active room speakers", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = !com.example.util.ErrorMapper.isNetworkException(e),
+                    category = "ROOM_SPEAKER",
+                    source = "AuthViewModel.refreshActiveRoomSpeakers",
+                    message = "Exception refreshing active room speakers",
+                    detail = "roomId=$roomId",
+                    throwable = e
+                )
             }
         }
     }
@@ -739,9 +774,24 @@ class AuthViewModel : ViewModel() {
                 } else {
                     val err = res.errorBody()?.string() ?: res.message()
                     Log.e("HostSpeakerRequests", "Failed to query pending speaker requests: ${res.code()} - $err")
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = res.code() >= 500,
+                        category = "ROOM_SPEAKER",
+                        source = "AuthViewModel.checkPendingSpeakerRequestsForHost",
+                        message = "getPendingSpeakerRequests HTTP ${res.code()}",
+                        detail = "roomId=$roomId, err=$err"
+                    )
                 }
             } catch (e: Exception) {
                 Log.e("HostSpeakerRequests", "Error in checkPendingSpeakerRequestsForHost", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = !com.example.util.ErrorMapper.isNetworkException(e),
+                    category = "ROOM_SPEAKER",
+                    source = "AuthViewModel.checkPendingSpeakerRequestsForHost",
+                    message = "Exception checking pending speaker requests",
+                    detail = "roomId=$roomId",
+                    throwable = e
+                )
             }
         }
     }
@@ -770,9 +820,25 @@ class AuthViewModel : ViewModel() {
                             _mySpeakerRequestStatus.value = null
                         }
                     }
+                } else {
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = false,
+                        category = "ROOM_SPEAKER",
+                        source = "AuthViewModel.checkMySpeakerRequest",
+                        message = "checkMySpeakerRequest HTTP ${res.code()}",
+                        detail = "roomId=$roomId, body=${res.errorBody()?.string().orEmpty()}"
+                    )
                 }
             } catch (e: Exception) {
                 Log.e("HostSpeakerRequests", "Error checking my speaker request", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = !com.example.util.ErrorMapper.isNetworkException(e),
+                    category = "ROOM_SPEAKER",
+                    source = "AuthViewModel.checkMySpeakerRequest",
+                    message = "Exception checking my speaker request",
+                    detail = "roomId=$roomId",
+                    throwable = e
+                )
             }
         }
     }
@@ -855,8 +921,32 @@ class AuthViewModel : ViewModel() {
                         rpcHandledWithError = true
                         val errStr = rpcRes.errorBody()?.string().orEmpty()
                         rpcErrorMessage = com.example.util.ErrorMapper.mapHttp(rpcRes.code(), errStr)
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = false,
+                            category = "ROOM_SPEAKER",
+                            source = "AuthViewModel.requestSpeakerSeat",
+                            message = "requestSpeakerSeat RPC rejected (${rpcRes.code()})",
+                            detail = "roomId=$roomId, err=$errStr"
+                        )
+                    } else if (rpcRes.code() >= 500) {
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = true,
+                            category = "ROOM_SPEAKER",
+                            source = "AuthViewModel.requestSpeakerSeat",
+                            message = "requestSpeakerSeat RPC HTTP ${rpcRes.code()}",
+                            detail = "roomId=$roomId, err=${rpcRes.errorBody()?.string().orEmpty()}"
+                        )
                     }
-                } catch (_: Exception) {}
+                } catch (rpcEx: Exception) {
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = false,
+                        category = "ROOM_SPEAKER",
+                        source = "AuthViewModel.requestSpeakerSeat",
+                        message = "requestSpeakerSeat RPC exception, trying fallback",
+                        detail = "roomId=$roomId",
+                        throwable = rpcEx
+                    )
+                }
 
                 // 2. Fallback to direct table insert only if RPC was missing (404) or unreachable
                 if (!isSuccess && !rpcHandledWithError) {
@@ -887,6 +977,14 @@ class AuthViewModel : ViewModel() {
                                 }
                             }
                         } catch (_: Exception) {}
+                    } else {
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = res.code() >= 500,
+                            category = "ROOM_SPEAKER",
+                            source = "AuthViewModel.requestSpeakerSeat",
+                            message = "createSpeakerRequest fallback HTTP ${res.code()}",
+                            detail = "roomId=$roomId, err=${res.errorBody()?.string().orEmpty()}"
+                        )
                     }
                 }
 
@@ -911,6 +1009,14 @@ class AuthViewModel : ViewModel() {
                 }
             } catch (e: Exception) {
                 Log.e("AuthViewModel", "Error in requestSpeakerSeat", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "ROOM_SPEAKER",
+                    source = "AuthViewModel.requestSpeakerSeat",
+                    message = "Exception in requestSpeakerSeat",
+                    detail = "roomId=$roomId",
+                    throwable = e
+                )
                 withContext(Dispatchers.Main) {
                     onResult?.invoke(false, com.example.util.ErrorMapper.map(e))
                 }
@@ -1012,12 +1118,27 @@ class AuthViewModel : ViewModel() {
                         }
                     }
                     Log.e("AuthViewModel", "getRoomToken error $errCode: $errBodyStr")
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = errCode >= 500 || errCode in setOf(401, 403),
+                        category = "VOICE_TOKEN",
+                        source = "AuthViewModel.fetchRoomToken",
+                        message = "getRoomToken HTTP $errCode: $errorMsg",
+                        detail = "roomId=$roomId, body=$errBodyStr"
+                    )
                     withContext(Dispatchers.Main) {
                         onResult?.invoke(false, null, errorMsg)
                     }
                 }
             } catch (e: Exception) {
                 Log.e("AuthViewModel", "Error fetching room token", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = !com.example.util.ErrorMapper.isNetworkException(e),
+                    category = "VOICE_TOKEN",
+                    source = "AuthViewModel.fetchRoomToken",
+                    message = "Exception fetching room token",
+                    detail = "roomId=$roomId",
+                    throwable = e
+                )
                 withContext(Dispatchers.Main) {
                     onResult?.invoke(false, null, com.example.util.ErrorMapper.map(e))
                 }
@@ -1051,12 +1172,27 @@ class AuthViewModel : ViewModel() {
                     } else {
                         com.example.util.ErrorMapper.mapHttp(res.code(), errStr)
                     }
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = res.code() >= 500,
+                        category = "ROOM_SPEAKER",
+                        source = "AuthViewModel.inviteToSpeakerSeat",
+                        message = "inviteToSpeakerSeat HTTP ${res.code()}: $msg",
+                        detail = "roomId=$roomId, body=$errStr"
+                    )
                     withContext(Dispatchers.Main) {
                         onResult?.invoke(false, msg)
                     }
                 }
             } catch (e: Exception) {
                 Log.e("AuthViewModel", "Error in inviteToSpeakerSeat", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "ROOM_SPEAKER",
+                    source = "AuthViewModel.inviteToSpeakerSeat",
+                    message = "Exception in inviteToSpeakerSeat",
+                    detail = "roomId=$roomId",
+                    throwable = e
+                )
                 withContext(Dispatchers.Main) {
                     onResult?.invoke(false, com.example.util.ErrorMapper.map(e))
                 }
@@ -1099,12 +1235,27 @@ class AuthViewModel : ViewModel() {
                     } else {
                         com.example.util.ErrorMapper.mapHttp(res.code(), errStr)
                     }
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = res.code() >= 500,
+                        category = "ROOM_SPEAKER",
+                        source = "AuthViewModel.respondToSpeakerInvite",
+                        message = "respondToSpeakerInvite HTTP ${res.code()}: $msg",
+                        detail = "roomId=$roomId, reqId=$requestId, accept=$accept, body=$errStr"
+                    )
                     withContext(Dispatchers.Main) {
                         onResult?.invoke(false, msg)
                     }
                 }
             } catch (e: Exception) {
                 Log.e("AuthViewModel", "Error in respondToSpeakerInvite", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "ROOM_SPEAKER",
+                    source = "AuthViewModel.respondToSpeakerInvite",
+                    message = "Exception in respondToSpeakerInvite",
+                    detail = "roomId=$roomId, reqId=$requestId, accept=$accept",
+                    throwable = e
+                )
                 withContext(Dispatchers.Main) {
                     onResult?.invoke(false, com.example.util.ErrorMapper.map(e))
                 }
@@ -1150,12 +1301,27 @@ class AuthViewModel : ViewModel() {
                     }
                 } else {
                     val errStr = res.errorBody()?.string() ?: ""
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = res.code() >= 500,
+                        category = "ROOM_SPEAKER",
+                        source = "AuthViewModel.demoteSpeaker",
+                        message = "demoteSpeaker HTTP ${res.code()}",
+                        detail = "roomId=$roomId, body=$errStr"
+                    )
                     withContext(Dispatchers.Main) {
                         onResult?.invoke(false, com.example.util.ErrorMapper.mapHttp(res.code(), errStr))
                     }
                 }
             } catch (e: Exception) {
                 Log.e("AuthViewModel", "Error in demoteSpeaker", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "ROOM_SPEAKER",
+                    source = "AuthViewModel.demoteSpeaker",
+                    message = "Exception in demoteSpeaker",
+                    detail = "roomId=$roomId",
+                    throwable = e
+                )
                 withContext(Dispatchers.Main) {
                     onResult?.invoke(false, com.example.util.ErrorMapper.map(e))
                 }
@@ -1220,6 +1386,13 @@ class AuthViewModel : ViewModel() {
                     !SupabaseSessionManager.isValidUuid(roomId)
                 ) {
                     Log.w("AuthViewModel", "Skipping joinRoom Supabase persistence: invalid session or UUID (roomId=$roomId)")
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = false,
+                        category = "ROOM_LIFECYCLE",
+                        source = "AuthViewModel.joinRoom",
+                        message = "Skipped joinRoom Supabase persistence: invalid session or UUID",
+                        detail = "roomId=$roomId, hasToken=${!authedToken.isNullOrBlank()}"
+                    )
                     return@launch
                 }
 
@@ -1249,8 +1422,25 @@ class AuthViewModel : ViewModel() {
                             body = mapOf("p_room_id" to roomId)
                         )
                         Log.i("VoiceRoomLifecycle", "host_rejoin_voice_room status: ${rejoinRes.code()}")
+                        if (!rejoinRes.isSuccessful) {
+                            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                                isError = rejoinRes.code() >= 500,
+                                category = "ROOM_LIFECYCLE",
+                                source = "AuthViewModel.joinRoom",
+                                message = "host_rejoin_voice_room HTTP ${rejoinRes.code()}",
+                                detail = "roomId=$roomId, body=${rejoinRes.errorBody()?.string().orEmpty()}"
+                            )
+                        }
                     } catch (rejoinEx: Exception) {
                         Log.e("VoiceRoomLifecycle", "host_rejoin_voice_room error for roomId=$roomId", rejoinEx)
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = true,
+                            category = "ROOM_LIFECYCLE",
+                            source = "AuthViewModel.joinRoom",
+                            message = "host_rejoin_voice_room exception",
+                            detail = "roomId=$roomId",
+                            throwable = rejoinEx
+                        )
                     }
 
                     try {
@@ -1281,6 +1471,13 @@ class AuthViewModel : ViewModel() {
                 if (!joinRes.isSuccessful && joinRes.code() != 409) {
                     val err = joinRes.errorBody()?.string().orEmpty()
                     Log.w("AuthViewModel", "joinRoomParticipant failed (${joinRes.code()}): $err; skipping join message")
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = joinRes.code() >= 500,
+                        category = "ROOM_LIFECYCLE",
+                        source = "AuthViewModel.joinRoom",
+                        message = "joinRoomParticipant failed (${joinRes.code()})",
+                        detail = "roomId=$roomId, role=$role, err=$err"
+                    )
                     return@launch
                 }
 
@@ -1339,12 +1536,35 @@ class AuthViewModel : ViewModel() {
                     )
                     if (!msgRes.isSuccessful) {
                         Log.w("AuthViewModel", "System join message rejected (${msgRes.code()})")
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = false,
+                            category = "ROOM_CHAT",
+                            source = "AuthViewModel.joinRoom",
+                            message = "System join message rejected (${msgRes.code()})",
+                            detail = "roomId=$roomId, body=${msgRes.errorBody()?.string().orEmpty()}"
+                        )
                     }
                 } catch (msgEx: Exception) {
                     Log.e("AuthViewModel", "Error sending system join message", msgEx)
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = false,
+                        category = "ROOM_CHAT",
+                        source = "AuthViewModel.joinRoom",
+                        message = "Exception sending system join message",
+                        detail = "roomId=$roomId",
+                        throwable = msgEx
+                    )
                 }
             } catch (e: Exception) {
                 Log.e("AuthViewModel", "Error joining room $roomId in Supabase", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "ROOM_LIFECYCLE",
+                    source = "AuthViewModel.joinRoom",
+                    message = "Exception joining room in Supabase",
+                    detail = "roomId=$roomId, role=$role",
+                    throwable = e
+                )
             }
         }
     }
@@ -1366,8 +1586,25 @@ class AuthViewModel : ViewModel() {
                     body = mapOf("p_room_id" to roomId)
                 )
                 Log.i("VoiceRoomLifecycle", "host_rejoin_voice_room status: ${resp.code()} for roomId=$roomId")
+                if (!resp.isSuccessful) {
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = resp.code() >= 500,
+                        category = "ROOM_LIFECYCLE",
+                        source = "AuthViewModel.hostRejoinVoiceRoom",
+                        message = "host_rejoin_voice_room HTTP ${resp.code()}",
+                        detail = "roomId=$roomId, trigger=$trigger, body=${resp.errorBody()?.string().orEmpty()}"
+                    )
+                }
             } catch (e: Exception) {
                 Log.e("VoiceRoomLifecycle", "host_rejoin_voice_room failed for $roomId", e)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = true,
+                    category = "ROOM_LIFECYCLE",
+                    source = "AuthViewModel.hostRejoinVoiceRoom",
+                    message = "host_rejoin_voice_room exception",
+                    detail = "roomId=$roomId, trigger=$trigger",
+                    throwable = e
+                )
             }
 
             try {
@@ -1410,6 +1647,13 @@ class AuthViewModel : ViewModel() {
         )
         if (isHost && !isExplicitUserLeave) {
             Log.w("VoiceRoomLifecycle", "Suppressed non-user leave_voice_room for host on roomId=$roomId with trigger='$trigger'")
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "ROOM_LIFECYCLE",
+                source = "AuthViewModel.leaveRoom",
+                message = "Suppressed non-user leave_voice_room for host",
+                detail = "roomId=$roomId, trigger=$trigger"
+            )
             return
         }
 
@@ -1491,7 +1735,24 @@ class AuthViewModel : ViewModel() {
                         body = mapOf("p_room_id" to roomId)
                     )
                     Log.i("VoiceRoomLifecycle", "leave_voice_room status: ${leaveRes.code()} for roomId=$roomId")
-                } catch (_: Exception) {
+                    if (!leaveRes.isSuccessful) {
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = false,
+                            category = "ROOM_LIFECYCLE",
+                            source = "AuthViewModel.leaveRoom",
+                            message = "leave_voice_room HTTP ${leaveRes.code()}",
+                            detail = "roomId=$roomId, trigger=$trigger, body=${leaveRes.errorBody()?.string().orEmpty()}"
+                        )
+                    }
+                } catch (rpcEx: Exception) {
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = false,
+                        category = "ROOM_LIFECYCLE",
+                        source = "AuthViewModel.leaveRoom",
+                        message = "leave_voice_room RPC failed, falling back to delete participant",
+                        detail = "roomId=$roomId, trigger=$trigger",
+                        throwable = rpcEx
+                    )
                     try {
                         SupabaseClient.api.leaveRoomParticipant(
                             auth = token,
@@ -1500,6 +1761,14 @@ class AuthViewModel : ViewModel() {
                         )
                     } catch (e: Exception) {
                         Log.e("VoiceRoomLifecycle", "Error leaving room $roomId in Supabase", e)
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = true,
+                            category = "ROOM_LIFECYCLE",
+                            source = "AuthViewModel.leaveRoom",
+                            message = "Fallback leaveRoomParticipant failed",
+                            detail = "roomId=$roomId, trigger=$trigger",
+                            throwable = e
+                        )
                     }
                 }
                 if (ctx != null) {
@@ -1570,7 +1839,25 @@ class AuthViewModel : ViewModel() {
                         body = mapOf("p_room_id" to roomId)
                     )
                     Log.i("VoiceRoomLifecycle", "leave_voice_room status: ${leaveRes.code()} for roomId=$roomId")
-                } catch (_: Exception) {}
+                    if (!leaveRes.isSuccessful) {
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = leaveRes.code() >= 500,
+                            category = "ROOM_LIFECYCLE",
+                            source = "AuthViewModel.hostLeaveRoomOnly",
+                            message = "leave_voice_room HTTP ${leaveRes.code()}",
+                            detail = "roomId=$roomId, trigger=$trigger"
+                        )
+                    }
+                } catch (e: Exception) {
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = false,
+                        category = "ROOM_LIFECYCLE",
+                        source = "AuthViewModel.hostLeaveRoomOnly",
+                        message = "leave_voice_room RPC exception",
+                        detail = "roomId=$roomId, trigger=$trigger",
+                        throwable = e
+                    )
+                }
 
                 try {
                     SupabaseClient.api.updateVoiceRoom(
@@ -1578,7 +1865,16 @@ class AuthViewModel : ViewModel() {
                         idEq = "eq.$roomId",
                         updates = UpdateVoiceRoomRequest(host_left_at = nowIso)
                     )
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = false,
+                        category = "ROOM_LIFECYCLE",
+                        source = "AuthViewModel.hostLeaveRoomOnly",
+                        message = "updateVoiceRoom host_left_at failed",
+                        detail = "roomId=$roomId",
+                        throwable = e
+                    )
+                }
 
                 if (ctx != null) {
                     com.example.repository.AchievementsChestReferralRepository.checkAchievements(ctx.applicationContext)
@@ -1641,11 +1937,29 @@ class AuthViewModel : ViewModel() {
 
                 // Call end_voice_room RPC
                 try {
-                    SupabaseClient.api.endVoiceRoom(
+                    val endRes = SupabaseClient.api.endVoiceRoom(
                         auth = token,
                         body = mapOf("p_room_id" to roomId)
                     )
-                } catch (_: Exception) {}
+                    if (!endRes.isSuccessful) {
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = endRes.code() >= 500,
+                            category = "ROOM_LIFECYCLE",
+                            source = "AuthViewModel.endActiveVoiceRoom",
+                            message = "end_voice_room HTTP ${endRes.code()}",
+                            detail = "roomId=$roomId, body=${endRes.errorBody()?.string().orEmpty()}"
+                        )
+                    }
+                } catch (e: Exception) {
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = false,
+                        category = "ROOM_LIFECYCLE",
+                        source = "AuthViewModel.endActiveVoiceRoom",
+                        message = "end_voice_room RPC exception",
+                        detail = "roomId=$roomId",
+                        throwable = e
+                    )
+                }
 
                 // Explicit fallback update
                 try {
@@ -1658,7 +1972,16 @@ class AuthViewModel : ViewModel() {
                             ended_at = nowIso
                         )
                     )
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = true,
+                        category = "ROOM_LIFECYCLE",
+                        source = "AuthViewModel.endActiveVoiceRoom",
+                        message = "Fallback updateVoiceRoom ended failed",
+                        detail = "roomId=$roomId",
+                        throwable = e
+                    )
+                }
 
                 if (ctx != null) {
                     com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(ctx.applicationContext)

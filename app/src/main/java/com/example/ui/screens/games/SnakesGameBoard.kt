@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -17,14 +18,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -111,89 +116,123 @@ fun SnakesGameBoard(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = boardMaxWidth)
-                .aspectRatio(1f),
+                .aspectRatio(1f)
+                .shadow(12.dp, RoundedCornerShape(if (compactMode) 18.dp else 24.dp), clip = false),
             shape = RoundedCornerShape(if (compactMode) 18.dp else 24.dp),
-            color = funkyColors.glassSurfaceColor(0.90f),
-            border = BorderStroke(1.dp, funkyColors.line)
+            color = Color(0xFF0A241E),
+            border = BorderStroke(1.3.dp, Color(0xFF34D399).copy(alpha = 0.45f))
         ) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(10.dp)
-            ) {
-                val cellW = size.width / 10f
-                val cellH = size.height / 10f
+            Box(modifier = Modifier.fillMaxSize()) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_game_snakes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.16f,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(10.dp)
+                ) {
+                    val cellW = size.width / 10f
+                    val cellH = size.height / 10f
 
-                for (sq in 1..100) {
-                    val center = snakesSquareCenter(sq, cellW, cellH)
-                    val topLeft = Offset(center.x - cellW / 2f, center.y - cellH / 2f)
-                    val isEven = ((sq - 1) / 10 + (sq - 1) % 10) % 2 == 0
-                    val tileColor = when {
-                        sq == 100 -> Color(0xFFBBEF1F).copy(alpha = 0.28f)
-                        sq == 1 -> Color(0xFF38BDF8).copy(alpha = 0.22f)
-                        isEven -> funkyColors.soft.copy(alpha = 0.55f)
-                        else -> funkyColors.bg.copy(alpha = 0.35f)
+                    for (sq in 1..100) {
+                        val center = snakesSquareCenter(sq, cellW, cellH)
+                        val topLeft = Offset(center.x - cellW / 2f, center.y - cellH / 2f)
+                        val tileColor = when {
+                            sq == 100 -> Color(0xFFFACC15).copy(alpha = 0.85f)
+                            sq == 1 -> Color(0xFF38BDF8).copy(alpha = 0.78f)
+                            sq % 4 == 0 -> Color(0xFF10B981).copy(alpha = 0.48f)
+                            sq % 4 == 1 -> Color(0xFF065F46).copy(alpha = 0.56f)
+                            sq % 4 == 2 -> Color(0xFFFEF3C7).copy(alpha = 0.78f)
+                            else -> Color(0xFF0F766E).copy(alpha = 0.52f)
+                        }
+                        val numColor = when {
+                            sq == 100 || sq == 1 -> Color(0xFF090D16)
+                            sq % 4 == 2 -> Color(0xFF1E293B)
+                            else -> Color.White.copy(alpha = 0.90f)
+                        }
+                        drawRoundRect(
+                            color = tileColor,
+                            topLeft = Offset(topLeft.x + 1.dp.toPx(), topLeft.y + 1.dp.toPx()),
+                            size = Size(cellW - 2.dp.toPx(), cellH - 2.dp.toPx()),
+                            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                        )
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.18f),
+                            topLeft = Offset(topLeft.x + 1.dp.toPx(), topLeft.y + 1.dp.toPx()),
+                            size = Size(cellW - 2.dp.toPx(), cellH - 2.dp.toPx()),
+                            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                            style = Stroke(0.6.dp.toPx())
+                        )
+                        drawCellNumber(textMeasurer, sq, topLeft, cellW, numColor)
                     }
-                    drawRoundRect(
-                        color = tileColor,
-                        topLeft = Offset(topLeft.x + 1.dp.toPx(), topLeft.y + 1.dp.toPx()),
-                        size = Size(cellW - 2.dp.toPx(), cellH - 2.dp.toPx()),
-                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                    )
-                    drawCellNumber(textMeasurer, sq, topLeft, cellW, funkyColors.mute)
-                }
 
-                // Visual highlight for active ladder/snake jump
-                val last = state.last
-                if (last != null && last.via != null) {
-                    val jumpFrom = (last.from + last.dice).coerceIn(1, 100)
-                    val pStart = snakesSquareCenter(jumpFrom, cellW, cellH)
-                    val pEnd = snakesSquareCenter(last.to.coerceIn(1, 100), cellW, cellH)
-                    val isLadder = last.via.equals("ladder", ignoreCase = true)
-                    val jumpColor = if (isLadder) Color(0xFF22C55E) else Color(0xFFEF4444)
-                    val path = Path().apply {
-                        moveTo(pStart.x, pStart.y)
-                        quadraticTo(
-                            (pStart.x + pEnd.x) / 2f + if (isLadder) 0f else 18.dp.toPx(),
-                            (pStart.y + pEnd.y) / 2f,
-                            pEnd.x,
-                            pEnd.y
+                    // Visual highlight for active ladder/snake jump
+                    val last = state.last
+                    if (last != null && last.via != null) {
+                        val jumpFrom = (last.from + last.dice).coerceIn(1, 100)
+                        val pStart = snakesSquareCenter(jumpFrom, cellW, cellH)
+                        val pEnd = snakesSquareCenter(last.to.coerceIn(1, 100), cellW, cellH)
+                        val isLadder = last.via.equals("ladder", ignoreCase = true)
+                        val jumpColor = if (isLadder) Color(0xFF4ADE80) else Color(0xFFF87171)
+                        val path = Path().apply {
+                            moveTo(pStart.x, pStart.y)
+                            quadraticTo(
+                                (pStart.x + pEnd.x) / 2f + if (isLadder) 0f else 18.dp.toPx(),
+                                (pStart.y + pEnd.y) / 2f,
+                                pEnd.x,
+                                pEnd.y
+                            )
+                        }
+                        drawPath(
+                            path = path,
+                            color = jumpColor.copy(alpha = 0.30f),
+                            style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                        drawPath(
+                            path = path,
+                            color = jumpColor.copy(alpha = 0.90f),
+                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                         )
                     }
-                    drawPath(
-                        path = path,
-                        color = jumpColor.copy(alpha = 0.72f),
-                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
 
-                // Draw tokens
-                for (seat in 0 until state.n.coerceAtMost(animatedPositions.size)) {
-                    val posVal = animatedPositions[seat].value.coerceIn(1f, 100f)
-                    val sqLow = posVal.toInt().coerceIn(1, 100)
-                    val sqHigh = (sqLow + 1).coerceIn(1, 100)
-                    val frac = posVal - sqLow
-                    val c1 = snakesSquareCenter(sqLow, cellW, cellH)
-                    val c2 = snakesSquareCenter(sqHigh, cellW, cellH)
-                    val cx = c1.x + (c2.x - c1.x) * frac + ((seat % 2) * 2 - 1) * (cellW * 0.14f)
-                    val cy = c1.y + (c2.y - c1.y) * frac + ((seat / 2) * 2 - 1) * (cellH * 0.12f)
-                    val tokenColor = SNAKES_SEAT_COLORS[seat % SNAKES_SEAT_COLORS.size]
-                    drawCircle(
-                        color = Color.Black.copy(alpha = 0.35f),
-                        radius = cellW * 0.24f,
-                        center = Offset(cx, cy + 1.5.dp.toPx())
-                    )
-                    drawCircle(
-                        color = tokenColor,
-                        radius = cellW * 0.22f,
-                        center = Offset(cx, cy)
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = cellW * 0.22f,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 1.6.dp.toPx())
-                    )
+                    // Draw 3D glossy tokens
+                    for (seat in 0 until state.n.coerceAtMost(animatedPositions.size)) {
+                        val posVal = animatedPositions[seat].value.coerceIn(1f, 100f)
+                        val sqLow = posVal.toInt().coerceIn(1, 100)
+                        val sqHigh = (sqLow + 1).coerceIn(1, 100)
+                        val frac = posVal - sqLow
+                        val c1 = snakesSquareCenter(sqLow, cellW, cellH)
+                        val c2 = snakesSquareCenter(sqHigh, cellW, cellH)
+                        val cx = c1.x + (c2.x - c1.x) * frac + ((seat % 2) * 2 - 1) * (cellW * 0.14f)
+                        val cy = c1.y + (c2.y - c1.y) * frac + ((seat / 2) * 2 - 1) * (cellH * 0.12f)
+                        val tokenColor = SNAKES_SEAT_COLORS[seat % SNAKES_SEAT_COLORS.size]
+                        val r = cellW * 0.24f
+                        val center = Offset(cx, cy)
+                        drawCircle(
+                            color = Color.Black.copy(alpha = 0.42f),
+                            radius = r,
+                            center = Offset(cx, cy + 1.8.dp.toPx())
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color.White.copy(alpha = 0.60f), tokenColor, Color.Black.copy(alpha = 0.28f)),
+                                center = center - Offset(r * 0.25f, r * 0.25f),
+                                radius = r * 1.4f
+                            ),
+                            radius = r,
+                            center = center
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = r,
+                            center = center,
+                            style = Stroke(width = 1.6.dp.toPx())
+                        )
+                    }
                 }
             }
         }
@@ -282,9 +321,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCellNumber(
     val result = measurer.measure(
         text = num.toString(),
         style = TextStyle(
-            color = color.copy(alpha = 0.72f),
+            color = color.copy(alpha = 0.90f),
             fontSize = if (cellW < 80f) 7.5.sp else 9.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Bold
         )
     )
     drawText(

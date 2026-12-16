@@ -12,6 +12,7 @@ import com.example.SubmitEmojiSongAnswersRequest
 import com.example.SubmitRoomGameScoreRequest
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
+import com.example.diagnostics.CrashAndErrorReporter
 import com.example.realtime.RealtimeTableEvent
 import com.example.util.ErrorMapper
 import kotlinx.coroutines.CoroutineScope
@@ -178,7 +179,14 @@ object RoomGamesManager {
 
                     if (!resp.isSuccessful) {
                         val errRaw = resp.errorBody()?.string()
-                        ErrorMapper.formatEdgeFailureBreadcrumb("start_room_game", resp.code(), errRaw)
+                        val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("start_room_game", resp.code(), errRaw)
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = resp.code() >= 500,
+                            category = "ROOM_GAME",
+                            source = "RoomGamesManager.startGame",
+                            message = crumb,
+                            detail = "roomId=$roomId gameType=$gameType http=${resp.code()}"
+                        )
                         handleErrorResponse(ctx, roomId, resp.code(), errRaw)
                         _state.update { it.copy(isStartingGame = false) }
                         return@withLock
@@ -187,6 +195,13 @@ object RoomGamesManager {
                     val raw = resp.body()?.string().orEmpty()
                     val payload = parseStartRoomGamePayload(raw)
                     if (payload == null) {
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = true,
+                            category = "ROOM_GAME",
+                            source = "RoomGamesManager.startGame",
+                            message = "Failed to parse start_room_game response",
+                            detail = "roomId=$roomId gameType=$gameType body=${raw.take(260)}"
+                        )
                         _state.update { it.copy(isStartingGame = false) }
                         _notices.tryEmit(RoomGameNotice.ToastMessage("Couldn't start game. Try again"))
                         return@withLock
@@ -222,7 +237,15 @@ object RoomGamesManager {
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    ErrorMapper.formatEdgeFailureBreadcrumb("start_room_game", throwable = e)
+                    val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("start_room_game", throwable = e)
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = !ErrorMapper.isNetworkException(e),
+                        category = "ROOM_GAME",
+                        source = "RoomGamesManager.startGame",
+                        message = crumb,
+                        detail = "roomId=$roomId gameType=$gameType",
+                        throwable = e
+                    )
                     _state.update { it.copy(isStartingGame = false) }
                     _notices.tryEmit(RoomGameNotice.ToastMessage("Network issue starting game. Try again"))
                 }
@@ -276,7 +299,14 @@ object RoomGamesManager {
 
                     if (!resp.isSuccessful) {
                         val errRaw = resp.errorBody()?.string()
-                        ErrorMapper.formatEdgeFailureBreadcrumb("join_room_game", resp.code(), errRaw)
+                        val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("join_room_game", resp.code(), errRaw)
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = resp.code() >= 500,
+                            category = "ROOM_GAME",
+                            source = "RoomGamesManager.joinGame",
+                            message = crumb,
+                            detail = "roomId=$currentRoomId sessionId=$sessionId http=${resp.code()}"
+                        )
                         handleErrorResponse(ctx, currentRoomId, resp.code(), errRaw, sessionId)
                         _state.update { it.copy(isJoiningGame = false) }
                         return@withLock
@@ -285,6 +315,13 @@ object RoomGamesManager {
                     val raw = resp.body()?.string().orEmpty()
                     val joined = parseJoinedRoomGamePayload(raw)
                     if (joined == null || !RoomGameRegistry.isSupported(joined.gameType)) {
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = true,
+                            category = "ROOM_GAME",
+                            source = "RoomGamesManager.joinGame",
+                            message = "Unsupported or unparseable join_room_game payload",
+                            detail = "roomId=$currentRoomId sessionId=$sessionId parsedType=${joined?.gameType} body=${raw.take(260)}"
+                        )
                         _state.update { it.copy(isJoiningGame = false) }
                         _notices.tryEmit(RoomGameNotice.ToastMessage("Couldn't join this game right now"))
                         return@withLock
@@ -330,7 +367,14 @@ object RoomGamesManager {
                         }
                         if (!qResp.isSuccessful) {
                             val errRaw = qResp.errorBody()?.string()
-                            ErrorMapper.formatEdgeFailureBreadcrumb("get_emoji_song_questions", qResp.code(), errRaw)
+                            val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("get_emoji_song_questions", qResp.code(), errRaw)
+                            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                                isError = qResp.code() >= 500,
+                                category = "ROOM_GAME",
+                                source = "RoomGamesManager.emojiQuestions",
+                                message = crumb,
+                                detail = "roomId=$currentRoomId sessionId=${joined.sessionId} http=${qResp.code()}"
+                            )
                             handleErrorResponse(ctx, currentRoomId, qResp.code(), errRaw, joined.sessionId)
                             _state.update { it.copy(isJoiningGame = false) }
                             return@withLock
@@ -338,6 +382,13 @@ object RoomGamesManager {
                         val qRaw = qResp.body()?.string().orEmpty()
                         emojiQuestionsPayload = parseEmojiSongQuestionsPayload(qRaw)
                         if (emojiQuestionsPayload == null || emojiQuestionsPayload.questions.isEmpty()) {
+                            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                                isError = true,
+                                category = "ROOM_GAME",
+                                source = "RoomGamesManager.emojiQuestions",
+                                message = "Empty or invalid emoji song questions payload",
+                                detail = "roomId=$currentRoomId sessionId=${joined.sessionId} len=${qRaw.length}"
+                            )
                             _state.update { it.copy(isJoiningGame = false) }
                             _notices.tryEmit(RoomGameNotice.ToastMessage("Couldn't load song clues. Try again"))
                             return@withLock
@@ -370,7 +421,15 @@ object RoomGamesManager {
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    ErrorMapper.formatEdgeFailureBreadcrumb("join_room_game", throwable = e)
+                    val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("join_room_game", throwable = e)
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = !ErrorMapper.isNetworkException(e),
+                        category = "ROOM_GAME",
+                        source = "RoomGamesManager.joinGame",
+                        message = crumb,
+                        detail = "roomId=$currentRoomId sessionId=$sessionId",
+                        throwable = e
+                    )
                     _state.update { it.copy(isJoiningGame = false) }
                     _notices.tryEmit(RoomGameNotice.ToastMessage("Network issue joining game. Try again"))
                 }
@@ -457,7 +516,14 @@ object RoomGamesManager {
                                 body = SubmitRoomGameScoreRequest(p_session_id = sessionId, p_score = clampedScore)
                             )
                         } else if (!resp.isSuccessful) {
-                            ErrorMapper.formatEdgeFailureBreadcrumb("submit_room_game_score", resp.code(), firstErrRaw)
+                            val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("submit_room_game_score", resp.code(), firstErrRaw)
+                            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                                isError = resp.code() >= 500,
+                                category = "ROOM_GAME",
+                                source = "RoomGamesManager.submitScore",
+                                message = crumb,
+                                detail = "roomId=$roomId sessionId=$sessionId score=$clampedScore http=${resp.code()}"
+                            )
                             handleErrorResponse(ctx, roomId, resp.code(), firstErrRaw, sessionId)
                             _state.update {
                                 it.copy(
@@ -471,7 +537,14 @@ object RoomGamesManager {
 
                     if (!resp.isSuccessful) {
                         val errRaw = resp.errorBody()?.string()
-                        ErrorMapper.formatEdgeFailureBreadcrumb("submit_room_game_score", resp.code(), errRaw)
+                        val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("submit_room_game_score", resp.code(), errRaw)
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = resp.code() >= 500,
+                            category = "ROOM_GAME",
+                            source = "RoomGamesManager.submitScore",
+                            message = crumb,
+                            detail = "roomId=$roomId sessionId=$sessionId retryScore=$clampedScore http=${resp.code()}"
+                        )
                         handleErrorResponse(ctx, roomId, resp.code(), errRaw, sessionId)
                         _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
                         return@withLock
@@ -494,7 +567,15 @@ object RoomGamesManager {
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    ErrorMapper.formatEdgeFailureBreadcrumb("submit_room_game_score", throwable = e)
+                    val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("submit_room_game_score", throwable = e)
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = !ErrorMapper.isNetworkException(e),
+                        category = "ROOM_GAME",
+                        source = "RoomGamesManager.submitScore",
+                        message = crumb,
+                        detail = "roomId=$roomId sessionId=$sessionId score=$clampedScore",
+                        throwable = e
+                    )
                     _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
                     _notices.tryEmit(RoomGameNotice.ToastMessage("Couldn't submit score. Check connection"))
                 }
@@ -582,7 +663,14 @@ object RoomGamesManager {
                             val retryAuth = SupabaseSessionManager.getAuthenticatedBearerToken(ctx) ?: token
                             resp = SupabaseClient.api.submitEmojiSongAnswersRpc(auth = retryAuth, body = reqBody)
                         } else if (!resp.isSuccessful) {
-                            ErrorMapper.formatEdgeFailureBreadcrumb("submit_emoji_song_answers", resp.code(), firstErrRaw)
+                            val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("submit_emoji_song_answers", resp.code(), firstErrRaw)
+                            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                                isError = resp.code() >= 500,
+                                category = "ROOM_GAME",
+                                source = "RoomGamesManager.submitEmoji",
+                                message = crumb,
+                                detail = "roomId=$roomId sessionId=$sessionId count=${dedupedAnswers.size} http=${resp.code()}"
+                            )
                             handleErrorResponse(ctx, roomId, resp.code(), firstErrRaw, sessionId)
                             _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
                             return@withLock
@@ -591,7 +679,14 @@ object RoomGamesManager {
 
                     if (!resp.isSuccessful) {
                         val errRaw = resp.errorBody()?.string()
-                        ErrorMapper.formatEdgeFailureBreadcrumb("submit_emoji_song_answers", resp.code(), errRaw)
+                        val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("submit_emoji_song_answers", resp.code(), errRaw)
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = resp.code() >= 500,
+                            category = "ROOM_GAME",
+                            source = "RoomGamesManager.submitEmoji",
+                            message = crumb,
+                            detail = "roomId=$roomId sessionId=$sessionId count=${dedupedAnswers.size} http=${resp.code()}"
+                        )
                         handleErrorResponse(ctx, roomId, resp.code(), errRaw, sessionId)
                         _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
                         return@withLock
@@ -615,7 +710,15 @@ object RoomGamesManager {
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    ErrorMapper.formatEdgeFailureBreadcrumb("submit_emoji_song_answers", throwable = e)
+                    val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("submit_emoji_song_answers", throwable = e)
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = !ErrorMapper.isNetworkException(e),
+                        category = "ROOM_GAME",
+                        source = "RoomGamesManager.submitEmoji",
+                        message = crumb,
+                        detail = "roomId=$roomId sessionId=$sessionId",
+                        throwable = e
+                    )
                     _state.update { it.copy(isSubmittingScore = false, phase = RoomGamePhase.IDLE) }
                     _notices.tryEmit(RoomGameNotice.ToastMessage("Couldn't submit answers. Check connection"))
                 }
@@ -731,7 +834,14 @@ object RoomGamesManager {
 
             if (!resp.isSuccessful) {
                 val errRaw = resp.errorBody()?.string()
-                ErrorMapper.formatEdgeFailureBreadcrumb("get_room_game_types", resp.code(), errRaw)
+                val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("get_room_game_types", resp.code(), errRaw)
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = resp.code() >= 500,
+                    category = "ROOM_GAME",
+                    source = "RoomGamesManager.loadTypes",
+                    message = crumb,
+                    detail = "http=${resp.code()} showLoading=$showLoading"
+                )
                 _state.update {
                     it.copy(
                         isLoadingGames = false,
@@ -757,7 +867,14 @@ object RoomGamesManager {
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (e: Exception) {
-            ErrorMapper.formatEdgeFailureBreadcrumb("get_room_game_types", throwable = e)
+            val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("get_room_game_types", throwable = e)
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = !ErrorMapper.isNetworkException(e),
+                category = "ROOM_GAME",
+                source = "RoomGamesManager.loadTypes",
+                message = crumb,
+                throwable = e
+            )
             _state.update {
                 it.copy(
                     isLoadingGames = false,
@@ -777,7 +894,17 @@ object RoomGamesManager {
                 roomIdEq = "eq.$roomId"
             )
             updateClockOffsetFromResponse(resp.headers()["Date"])
-            if (!resp.isSuccessful) return
+            if (!resp.isSuccessful) {
+                val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = resp.code() >= 500,
+                    category = "ROOM_GAME",
+                    source = "RoomGamesManager.refreshOpenSession",
+                    message = "Failed to refresh open room game session (HTTP ${resp.code()})",
+                    detail = "roomId=$roomId err=${errRaw.take(200)}"
+                )
+                return
+            }
             val raw = resp.body()?.string().orEmpty()
             val sessions = parseRoomGameSessionsArray(raw) { key -> resolveTitle(key) }
             val open = sessions.firstOrNull { it.status == "open" && RoomGameRegistry.isSupported(it.gameType) }
@@ -796,7 +923,14 @@ object RoomGamesManager {
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.w(TAG, "refreshOpenSessionForRoom failed: ${e.javaClass.simpleName}")
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "ROOM_GAME",
+                source = "RoomGamesManager.refreshOpenSession",
+                message = "refreshOpenSessionForRoom failed (${e.javaClass.simpleName})",
+                detail = "roomId=$roomId",
+                throwable = e
+            )
         }
     }
 
@@ -810,7 +944,16 @@ object RoomGamesManager {
                 idEq = "eq.$sessionId"
             )
             updateClockOffsetFromResponse(resp.headers()["Date"])
-            if (!resp.isSuccessful) return
+            if (!resp.isSuccessful) {
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = false,
+                    category = "ROOM_GAME",
+                    source = "RoomGamesManager.fetchSession",
+                    message = "getRoomGameSessionById non-ok HTTP ${resp.code()}",
+                    detail = "roomId=$expectedRoomId sessionId=$sessionId"
+                )
+                return
+            }
             val raw = resp.body()?.string().orEmpty()
             val session = parseRoomGameSessionsArray(raw) { key -> resolveTitle(key) }.firstOrNull()
             if (session != null && _state.value.activeRoomId == expectedRoomId) {
@@ -818,7 +961,16 @@ object RoomGamesManager {
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "ROOM_GAME",
+                source = "RoomGamesManager.fetchSession",
+                message = "fetchSessionByIdAndApply failed (${e.javaClass.simpleName})",
+                detail = "roomId=$expectedRoomId sessionId=$sessionId",
+                throwable = e
+            )
+        }
     }
 
     private fun applySessionSnapshot(context: Context, session: RoomGameSession) {
@@ -904,7 +1056,17 @@ object RoomGamesManager {
                 auth = token,
                 body = FinalizeRoomGameRequest(p_session_id = session.id)
             )
-            if (!resp.isSuccessful) return false
+            if (!resp.isSuccessful) {
+                val errRaw = runCatching { resp.errorBody()?.string().orEmpty() }.getOrDefault("")
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = resp.code() >= 500,
+                    category = "ROOM_GAME",
+                    source = "RoomGamesManager.finalize",
+                    message = "finalize_room_game failed (HTTP ${resp.code()})",
+                    detail = "roomId=${session.roomId} sessionId=${session.id} err=${errRaw.take(200)}"
+                )
+                return false
+            }
             val raw = resp.body()?.string().orEmpty()
             val payload = parseFinalizeRoomGamePayload(raw) ?: return false
             if (payload.status == "finished" || payload.status == "cancelled") {
@@ -922,7 +1084,15 @@ object RoomGamesManager {
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "ROOM_GAME",
+                source = "RoomGamesManager.finalize",
+                message = "finalize_room_game exception (${e.javaClass.simpleName})",
+                detail = "roomId=${session.roomId} sessionId=${session.id}",
+                throwable = e
+            )
             false
         }
     }
@@ -941,6 +1111,13 @@ object RoomGamesManager {
     ) {
         val code = extractRoomGameErrorCode(errRaw)
         val outcome = mapGameErrorCodeToOutcome(code, httpCode)
+        CrashAndErrorReporter.recordRoomOrGameVerbose(
+            isError = httpCode >= 500 || outcome.requiresReauth || outcome.hideFeature,
+            category = "ROOM_GAME",
+            source = "RoomGamesManager.rpcError",
+            message = "Room game RPC response code=${code ?: "unknown"} http=$httpCode",
+            detail = "roomId=$roomId sessionId=${sessionId.orEmpty()} userMsg=${outcome.userMessage.orEmpty()} raw=${errRaw?.take(220).orEmpty()}"
+        )
         if (outcome.hideFeature) {
             AppFlagsRepository.refreshAsync(context)
         }

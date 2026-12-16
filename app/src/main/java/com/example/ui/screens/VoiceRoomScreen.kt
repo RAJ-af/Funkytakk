@@ -48,7 +48,11 @@ import com.example.ReportMessageSnapshot
 import com.example.ReportSpeakerLogItem
 import com.example.RoomEndSummaryResponse
 import com.example.repository.EncryptedChatRepository
+import com.example.repository.GroupChatRepository
+import com.example.db.LocalGroupConversation
 import com.example.ui.screens.chat.DirectChatScreen
+import com.example.ui.screens.chat.GroupFlowContainer
+import com.example.ui.screens.home.dialogs.CreateGroupBottomSheet
 import com.example.hub.GameHubRepository
 import com.example.hub.HubAck
 import com.example.hub.HubAvailability
@@ -67,12 +71,15 @@ import com.example.ui.screens.voiceroom.GiftAnimationData
 import com.example.ui.screens.voiceroom.GiftAnimationManager
 import com.example.ui.screens.voiceroom.GiftAnimationOverlay
 import com.example.ui.screens.voiceroom.GiftReceiverUser
+import com.example.ui.screens.voiceroom.InRoomFullScreenGameBackdrop
 import com.example.ui.screens.voiceroom.InRoomGameBanner
 import com.example.ui.screens.voiceroom.InRoomGameMiniBar
 import com.example.ui.screens.voiceroom.InRoomGameStage
 import com.example.ui.screens.voiceroom.InRoomGameStatusPill
 import com.example.ui.screens.voiceroom.InRoomInlinePillState
 import com.example.ui.screens.voiceroom.RoomGiftBottomSheet
+import com.example.ui.screens.voiceroom.RoomGroupPickerSheet
+import com.example.ui.screens.voiceroom.VoiceRoomAttachedGroup
 import com.example.ui.screens.voiceroom.YeetalkBottomBar
 import com.example.ui.screens.voiceroom.YeetalkCompactSpeakerStrip
 import com.example.ui.screens.voiceroom.YeetalkDrawerParticipant
@@ -617,6 +624,7 @@ fun VoiceRoomScreen(
                 roomTitle = resolvedRoomTitle
             )
             if (!fgsStarted) {
+                logVoiceRoomDiagnostic(true, "VoiceRoomScreen.mediaProjection", "Screen share foreground service failed to start", "roomId=$activeRoomId")
                 com.example.util.ToastDeduper.showOnce(context, "Couldn't start. Try again")
                 return@rememberLauncherForActivityResult
             }
@@ -628,6 +636,7 @@ fun VoiceRoomScreen(
                 fgsPreStarted = true
             )
         } else if (result.resultCode != Activity.RESULT_CANCELED) {
+            logVoiceRoomDiagnostic(false, "VoiceRoomScreen.mediaProjection", "Screen capture permission denied", "roomId=$activeRoomId, code=${result.resultCode}")
             com.example.util.ToastDeduper.showOnce(context, "Screen capture permission was not granted.")
         }
     }
@@ -731,8 +740,22 @@ fun VoiceRoomScreen(
     var pendingBlockTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var isBlockingUser by remember { mutableStateOf(false) }
 
+    // Voice Room Held Group Chat states
+    var attachedRoomGroup by remember(activeRoomId) { mutableStateOf<VoiceRoomAttachedGroup?>(null) }
+    var showRoomGroupPickerSheet by remember { mutableStateOf(false) }
+    var showCreateRoomGroupSheet by remember { mutableStateOf(false) }
+    var isJoiningAttachedGroup by remember { mutableStateOf(false) }
+    var attachedGroupJoinStatus by remember(activeRoomId) { mutableStateOf<String?>(null) }
+    var activeOpenedGroup by remember { mutableStateOf<LocalGroupConversation?>(null) }
+    val joinedRoomUserGroups by GroupChatRepository.joinedGroups.collectAsState()
+    val allMyUserGroups by GroupChatRepository.allMyGroups.collectAsState()
+    val combinedMyGroups = remember(joinedRoomUserGroups, allMyUserGroups) {
+        (joinedRoomUserGroups + allMyUserGroups).distinctBy { it.id }
+    }
+
     LaunchedEffect(context) {
         EncryptedChatRepository.init(context)
+        GroupChatRepository.syncUserGroups(context)
     }
 
     if (isRoomEnded) {
@@ -975,6 +998,7 @@ fun VoiceRoomScreen(
         RoomGamesManager.dismissGamesPicker()
         if (hubBoardGamesEnabled && activeRoomId.isNotBlank()) {
             if (!isCurrentUserHost) {
+                logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Non-host tapped in-room game", "roomId=$activeRoomId, game=$gameId", category = "ROOM_GAME")
                 inRoomGamePill = InRoomInlinePillState.OnlyHost
             } else {
                 val gameTitle = RoomGameRegistry.titleForHubGame(gameId)
@@ -984,6 +1008,7 @@ fun VoiceRoomScreen(
                     maxPlayers = maxPlayers
                 )
                 if (!GameHubRepository.canPlayRoomBoardGame(gameId)) {
+                    logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Hub not ready; waking up", "roomId=$activeRoomId, game=$gameId, hub=${hubState::class.simpleName}", category = "ROOM_GAME")
                     inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
                     GameHubRepository.reconnectNow()
                 } else {
@@ -1021,27 +1046,33 @@ fun VoiceRoomScreen(
                                                 isInRoomStageExpanded = true
                                                 isInRoomStageMinimized = false
                                             } else {
+                                                logVoiceRoomDiagnostic(false, "VoiceRoomGame.joinExisting", "Failed joining open game", "roomId=$activeRoomId, code=$existingCode, err=${joinAck.error}", category = "ROOM_GAME")
                                                 HubErrorMapper.mapAckError(context, joinAck.error)?.let { msg ->
                                                     com.example.util.ToastDeduper.showOnce(context, msg)
                                                 }
                                             }
                                         }
                                     } else {
+                                        logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Existing game code missing", "roomId=$activeRoomId, game=$gameId, err=${ack.error}", category = "ROOM_GAME")
                                         inRoomGamePill = null
                                     }
                                 }
                                 "not_host" -> {
+                                    logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Server rejected game start: not_host", "roomId=$activeRoomId, game=$gameId", category = "ROOM_GAME")
                                     inRoomGamePill = InRoomInlinePillState.OnlyHost
                                 }
                                 "timeout", "offline", "legacy", "not_ready" -> {
+                                    logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Game hub waking up (${ack.error})", "roomId=$activeRoomId, game=$gameId", category = "ROOM_GAME")
                                     inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
                                     GameHubRepository.reconnectNow()
                                 }
                                 else -> {
                                     if (GameHubRepository.hubState.value !is HubState.Ready) {
+                                        logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Game hub disconnected during createRoom", "roomId=$activeRoomId, game=$gameId, err=${ack.error}", category = "ROOM_GAME")
                                         inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
                                         GameHubRepository.reconnectNow()
                                     } else {
+                                        logVoiceRoomDiagnostic(true, "VoiceRoomGame.start", "createRoom failed: ${ack.error}", "roomId=$activeRoomId, game=$gameId", category = "ROOM_GAME")
                                         inRoomGamePill = null
                                         HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
                                             com.example.util.ToastDeduper.showOnce(context, msg)
@@ -1575,12 +1606,15 @@ fun VoiceRoomScreen(
                         }
                     }
                 } else {
-                    Log.e("VoiceRoomScreen", "[InitialFetch] Failed to fetch room_messages: code=${msgsRes.code()}, error=${msgsRes.errorBody()?.string()}")
+                    val err = msgsRes.errorBody()?.string().orEmpty()
+                    Log.e("VoiceRoomScreen", "[InitialFetch] Failed to fetch room_messages: code=${msgsRes.code()}, error=$err")
+                    logVoiceRoomDiagnostic(msgsRes.code() >= 500, "VoiceRoomScreen.initialFetch", "Failed fetching room_messages (${msgsRes.code()})", "roomId=$activeRoomId, err=$err")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("VoiceRoomScreen", "Error fetching voice room data from Supabase", e)
+                logVoiceRoomDiagnostic(!com.example.util.ErrorMapper.isNetworkException(e), "VoiceRoomScreen.initialFetch", "Error fetching room data", "roomId=$activeRoomId", e)
             }
         }
     }
@@ -1651,6 +1685,23 @@ fun VoiceRoomScreen(
                                 com.example.realtime.VoiceRoomProfileManager.loadParticipantProfile(context, targetUid, viewModel)
                                 if (action == "joined") {
                                     triggerUserEntryAnimation(context, targetUid, targetName)
+                                    val held = attachedRoomGroup
+                                    if (held != null && targetUid != currentUserId && (currentUserId == roomHostId || held.holderUserId == currentUserId)) {
+                                        com.example.realtime.VoiceRoomRealtimeManager.broadcastRoomGroupUpdate(
+                                            roomId = activeRoomId,
+                                            groupId = held.groupId,
+                                            groupName = held.groupName,
+                                            description = held.description,
+                                            avatarUrl = held.avatarUrl,
+                                            inviteCode = held.inviteCode,
+                                            memberCount = held.memberCount,
+                                            approveNewMembers = held.approveNewMembers,
+                                            whoCanAddMembers = held.whoCanAddMembers,
+                                            holderUserId = held.holderUserId,
+                                            holderName = held.holderName,
+                                            action = "attached"
+                                        )
+                                    }
                                 }
                                 val effectiveRole = if (targetUid == roomHostId) "host" else targetRole
                                 withContext(Dispatchers.Main) {
@@ -1832,6 +1883,30 @@ fun VoiceRoomScreen(
                                         GiftAnimationManager.enqueueAnimation(animData, context)
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+                is RealtimeTableEvent.RoomGroupAttachedEvent -> {
+                    if (event.roomId == activeRoomId) {
+                        withContext(Dispatchers.Main) {
+                            if (event.action.equals("removed", ignoreCase = true) || event.groupId.isBlank()) {
+                                attachedRoomGroup = null
+                                attachedGroupJoinStatus = null
+                            } else {
+                                attachedRoomGroup = VoiceRoomAttachedGroup(
+                                    groupId = event.groupId,
+                                    groupName = event.groupName,
+                                    description = event.description,
+                                    avatarUrl = event.avatarUrl,
+                                    inviteCode = event.inviteCode,
+                                    memberCount = event.memberCount,
+                                    approveNewMembers = event.approveNewMembers,
+                                    whoCanAddMembers = event.whoCanAddMembers,
+                                    holderUserId = event.holderUserId,
+                                    holderName = event.holderName
+                                )
+                                attachedGroupJoinStatus = null
                             }
                         }
                     }
@@ -2334,9 +2409,11 @@ fun VoiceRoomScreen(
                                 Toast.makeText(context, "Request to speak sent to host!", Toast.LENGTH_SHORT).show()
                             } else {
                                 Toast.makeText(context, errorMsg ?: "Could not submit speaker request.", Toast.LENGTH_SHORT).show()
+                                logVoiceRoomDiagnostic(false, "VoiceRoomScreen.speakerRequest", "Could not submit speaker request", "roomId=$activeRoomId, err=$errorMsg")
                             }
                         }
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        logVoiceRoomDiagnostic(true, "VoiceRoomScreen.speakerRequest", "Exception sending speaker request", "roomId=$activeRoomId", e)
                         withContext(Dispatchers.Main) {
                             isSpeakerRequestSubmitting = false
                             Toast.makeText(context, "Error sending request to speak", Toast.LENGTH_SHORT).show()
@@ -2442,6 +2519,7 @@ fun VoiceRoomScreen(
                                 Toast.makeText(context, "Screenshot attached successfully", Toast.LENGTH_SHORT).show()
                             }
                         } else {
+                            logVoiceRoomDiagnostic(true, "VoiceRoomScreen.reportScreenshot", "Failed uploading report screenshot", "roomId=$activeRoomId")
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(context, "Failed to upload screenshot. Please check connection.", Toast.LENGTH_SHORT).show()
                             }
@@ -2449,6 +2527,7 @@ fun VoiceRoomScreen(
                     }
                 } catch (e: Exception) {
                     android.util.Log.e("VoiceRoomScreen", "Screenshot upload failed", e)
+                    logVoiceRoomDiagnostic(true, "VoiceRoomScreen.reportScreenshot", "Exception uploading report screenshot", "roomId=$activeRoomId", e)
                     withContext(Dispatchers.Main) {
                         Toast.makeText(context, com.example.util.ErrorMapper.map(e), Toast.LENGTH_SHORT).show()
                     }
@@ -2531,6 +2610,7 @@ fun VoiceRoomScreen(
                                 Toast.makeText(context, "Clip attached successfully", Toast.LENGTH_SHORT).show()
                             }
                         } else {
+                            logVoiceRoomDiagnostic(true, "VoiceRoomScreen.reportClip", "Failed uploading report audio clip", "roomId=$activeRoomId")
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(context, "Failed to upload clip. Please check connection.", Toast.LENGTH_SHORT).show()
                             }
@@ -2538,6 +2618,7 @@ fun VoiceRoomScreen(
                     }
                 } catch (e: Exception) {
                     android.util.Log.e("VoiceRoomScreen", "Clip upload failed", e)
+                    logVoiceRoomDiagnostic(true, "VoiceRoomScreen.reportClip", "Exception uploading report clip", "roomId=$activeRoomId", e)
                     withContext(Dispatchers.Main) {
                         Toast.makeText(context, com.example.util.ErrorMapper.map(e), Toast.LENGTH_SHORT).show()
                     }
@@ -2632,6 +2713,7 @@ fun VoiceRoomScreen(
                             !SupabaseSessionManager.isValidUuid(resolvedUuid) ||
                             !SupabaseSessionManager.isValidUuid(activeRoomId)
                         ) {
+                            logVoiceRoomDiagnostic(false, "VoiceRoomScreen.sendMessage", "Blocked sendMessage: missing auth or valid UUID", "roomId=$activeRoomId")
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(context, "Authentication required to send messages", Toast.LENGTH_SHORT).show()
                             }
@@ -2643,6 +2725,7 @@ fun VoiceRoomScreen(
                             participantsData.isEmpty() ||
                             participantsData.any { it.user_id == resolvedUuid || it.user_id == currentUserId }
                         if (!isParticipantOrHost) {
+                            logVoiceRoomDiagnostic(false, "VoiceRoomScreen.sendMessage", "Blocked sendMessage: user not active room participant", "roomId=$activeRoomId")
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(context, "You must be an active room participant to send messages.", Toast.LENGTH_SHORT).show()
                             }
@@ -2696,6 +2779,7 @@ fun VoiceRoomScreen(
                                 errBody.contains("row-level security", ignoreCase = true) ||
                                 errBody.contains("42501") ||
                                 errBody.contains("muted", ignoreCase = true)
+                            logVoiceRoomDiagnostic(!isRlsOrModerationDenied && code >= 500, "VoiceRoomScreen.sendMessage", "sendRoomMessage HTTP $code", "roomId=$activeRoomId, err=$errBody")
                             withContext(Dispatchers.Main) {
                                 if (isRlsOrModerationDenied) {
                                     Toast.makeText(
@@ -2716,6 +2800,7 @@ fun VoiceRoomScreen(
                         }
                     } catch (e: Exception) {
                         Log.e("VoiceRoomScreen", "Exception in sendRoomMessage", e)
+                        logVoiceRoomDiagnostic(!com.example.util.ErrorMapper.isNetworkException(e), "VoiceRoomScreen.sendMessage", "Exception in sendRoomMessage", "roomId=$activeRoomId", e)
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Network error: message not sent", Toast.LENGTH_SHORT).show()
                         }
@@ -2833,7 +2918,8 @@ fun VoiceRoomScreen(
                 rawTheme
             }
         }
-        val effectiveDarkMode = isRoomDarkMode || isWatchingScreenShare
+        val showFullScreenBoard = isInRoomStageExpanded && hasInRoomBoardGame && activeBoardVroom != null
+        val effectiveDarkMode = isRoomDarkMode || isWatchingScreenShare || showFullScreenBoard
         val swipeFraction = if (isWatchingScreenShare && containerWidthPx > 0f) {
             (hudOffsetPx.value / containerWidthPx).coerceIn(0f, 1f)
         } else {
@@ -2847,6 +2933,11 @@ fun VoiceRoomScreen(
                 remoteScreenTrack = screenShareState.remoteScreenTrack,
                 useFillMode = screenShareUseFillMode,
                 scrimAlphaFraction = 1f - swipeFraction
+            )
+        } else if (showFullScreenBoard) {
+            InRoomFullScreenGameBackdrop(
+                gameId = activeBoardVroom!!.game,
+                modifier = Modifier.fillMaxSize()
             )
         } else {
             if (rawTheme.bgImageResId != null) {
@@ -3506,10 +3597,7 @@ fun VoiceRoomScreen(
                         }
                     }
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                val stageStatus = linkedHubRoom?.status ?: activeBoardVroom?.status ?: "waiting"
-                val isBoardStageLobby = stageStatus.equals("waiting", ignoreCase = true) ||
-                    stageStatus.equals("lobby", ignoreCase = true)
+                Spacer(modifier = Modifier.height(4.dp))
                 InRoomGameStage(
                     vroom = activeBoardVroom,
                     room = linkedHubRoom,
@@ -3620,19 +3708,10 @@ fun VoiceRoomScreen(
                             }
                         }
                     },
-                    modifier = if (isBoardStageLobby) {
-                        Modifier
-                            .fillMaxWidth()
-                            .wrapContentHeight()
-                    } else {
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    }
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 )
-                if (isBoardStageLobby) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
                 CompactGameChatOverlay(recentMessages = renderedMessages)
             } else {
                 SpeakerSeatsGrid(
@@ -3684,16 +3763,36 @@ fun VoiceRoomScreen(
                     )
                 }
 
-                // 3. MINIMAL COMPACT CHAT LOG ROW (flexes cleanly above keyboard without shrinking PFPs)
+                // 3. OPEN ATMOSPHERIC STAGE + CAPPED TRANSLUCENT CHAT LOG AT BOTTOM
                 val speakerIdsSet = remember(speakers) {
                     speakers.map { it.userId }.filter { it.isNotBlank() }.toSet()
                 }
-                Box(
+                val occupiedSpeakerSeatsCount = remember(hostSeat, speakerSeats) {
+                    (listOf(hostSeat) + speakerSeats.filter { it.userId.isBlank() || it.userId != hostSeat.userId }).size
+                }
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentAlignment = Alignment.BottomStart
+                    verticalArrangement = Arrangement.Bottom,
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!isCurrentUserSpeakerOrHost && occupiedSpeakerSeatsCount < 8 && !isWatchingScreenShare && !isImeVisible) {
+                            YeetalkListenerApplyCenterButton(
+                                theme = currentTheme,
+                                isDarkMode = effectiveDarkMode,
+                                isSpeakerRequestPending = isSpeakerRequestPending || mySpeakerRequestStatus == "pending",
+                                isSubmitting = isSpeakerRequestSubmitting,
+                                onClick = handleRequestSpeakerSeat
+                            )
+                        }
+                    }
                     RoomChatPanel(
                         chatListState = chatListState,
                         renderedMessages = renderedMessages,
@@ -3709,6 +3808,9 @@ fun VoiceRoomScreen(
                         onSpeakerRequestPendingChange = { isSpeakerRequestPending = it },
                         activeRoomId = activeRoomId,
                         scope = scope,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 96.dp, max = if (isImeVisible) 160.dp else 224.dp),
                         isOverLiveVideo = isWatchingScreenShare,
                         isCurrentUserSpeakerOrHost = isCurrentUserSpeakerOrHost,
                         isCurrentUserHost = (currentUserId == roomHostId && currentUserId.isNotBlank()),
@@ -3935,7 +4037,10 @@ fun VoiceRoomScreen(
                         hubBoardGamesAvailable = hubBoardGamesEnabled,
                         onStartBoardGameQuick = { gid, maxP ->
                             startInRoomBoardGame(gid, maxP)
-                        }
+                        },
+                        isCurrentUserListener = isListenerInRoom,
+                        isSpeakerRequestPending = isSpeakerRequestPending || mySpeakerRequestStatus == "pending",
+                        onRequestMicClick = handleRequestSpeakerSeat
                     )
                 }
             }
@@ -4055,6 +4160,11 @@ fun VoiceRoomScreen(
         }
     }
 
+    val existingJoinedGroupForAttached = remember(combinedMyGroups, attachedRoomGroup) {
+        val gId = attachedRoomGroup?.groupId ?: return@remember null
+        combinedMyGroups.find { it.id == gId && it.myStatus.equals("joined", ignoreCase = true) && it.tombstoneReason.isNullOrBlank() }
+    }
+
     YeetalkParticipantsSideDrawer(
         visible = showPeopleSheet,
         talkers = drawerTalkers,
@@ -4064,7 +4174,7 @@ fun VoiceRoomScreen(
         isRefreshing = isRefreshingDrawer,
         currentTheme = roomThemes[selectedThemeIndex],
         onDismiss = { showPeopleSheet = false },
-        onAddGroupChatClick = { showInviteFriendSheet = true },
+        onAddGroupChatClick = { showRoomGroupPickerSheet = true },
         onTalkerClick = { talker ->
             if (talker.userId.isNotBlank() && talker.userId != currentUserId) {
                 showPeopleSheet = false
@@ -4094,13 +4204,84 @@ fun VoiceRoomScreen(
         onRespondToSpeakerRequest = { reqId, accept ->
             viewModel?.respondToSpeakerRequest(reqId, accept, context)
         },
-        onRefreshAudience = handleRefreshAudience
+        onRefreshAudience = handleRefreshAudience,
+        attachedGroup = attachedRoomGroup,
+        currentUserId = currentUserId,
+        isGroupJoining = isJoiningAttachedGroup,
+        isUserAlreadyInAttachedGroup = existingJoinedGroupForAttached != null,
+        attachedGroupJoinStatus = attachedGroupJoinStatus,
+        onJoinAttachedGroupClick = {
+            val held = attachedRoomGroup ?: return@YeetalkParticipantsSideDrawer
+            if (held.inviteCode.isBlank()) {
+                Toast.makeText(context, "Invite link unavailable for this group", Toast.LENGTH_SHORT).show()
+            } else if (!isJoiningAttachedGroup) {
+                isJoiningAttachedGroup = true
+                scope.launch {
+                    val res = GroupChatRepository.joinGroupByInvite(context, held.inviteCode)
+                    isJoiningAttachedGroup = false
+                    res.onSuccess { joinedRes ->
+                        attachedGroupJoinStatus = joinedRes.status
+                        GroupChatRepository.syncUserGroups(context)
+                        if (joinedRes.status.equals("joined", ignoreCase = true)) {
+                            val targetGroup = combinedMyGroups.find { it.id == held.groupId } ?: LocalGroupConversation(
+                                id = held.groupId,
+                                name = held.groupName,
+                                description = held.description,
+                                avatarUrl = held.avatarUrl,
+                                memberCount = held.memberCount.coerceAtLeast(1),
+                                approveNewMembers = held.approveNewMembers,
+                                whoCanAddMembers = held.whoCanAddMembers,
+                                myStatus = "joined"
+                            )
+                            Toast.makeText(context, "Joined ${held.groupName}!", Toast.LENGTH_SHORT).show()
+                            showPeopleSheet = false
+                            activeOpenedGroup = targetGroup
+                        } else {
+                            Toast.makeText(context, "Join request sent to ${held.groupName} admins", Toast.LENGTH_SHORT).show()
+                        }
+                    }.onFailure { err ->
+                        Toast.makeText(context, err.message ?: "Could not join group", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        },
+        onOpenAttachedGroupClick = {
+            val held = attachedRoomGroup ?: return@YeetalkParticipantsSideDrawer
+            val targetGroup = existingJoinedGroupForAttached ?: LocalGroupConversation(
+                id = held.groupId,
+                name = held.groupName,
+                description = held.description,
+                avatarUrl = held.avatarUrl,
+                memberCount = held.memberCount.coerceAtLeast(1),
+                approveNewMembers = held.approveNewMembers,
+                whoCanAddMembers = held.whoCanAddMembers,
+                myStatus = "joined"
+            )
+            activeOpenedGroup = targetGroup
+        },
+        onRemoveAttachedGroupClick = {
+            attachedRoomGroup = null
+            attachedGroupJoinStatus = null
+            com.example.realtime.VoiceRoomRealtimeManager.broadcastRoomGroupUpdate(
+                roomId = activeRoomId,
+                groupId = "",
+                groupName = "",
+                description = "",
+                avatarUrl = "",
+                inviteCode = "",
+                memberCount = 1,
+                approveNewMembers = false,
+                whoCanAddMembers = "admins",
+                holderUserId = currentUserId,
+                holderName = currentUserName,
+                action = "removed"
+            )
+        }
     )
 
     if (showInviteFriendSheet) {
         val currentTheme = roomThemes[selectedThemeIndex]
         val displayRoomName = roomTitle.ifBlank { activeRoomTitle.ifBlank { "FunkyTalk Room" } }
-        val displayShortCode = RoomShareHelper.getDisplayRoomCode(activeRoomId, joinCodeState)
         val displayInviteLink = RoomShareHelper.buildDefaultInviteLink(activeRoomId)
         ModalBottomSheet(
             onDismissRequest = { showInviteFriendSheet = false },
@@ -4120,116 +4301,36 @@ fun VoiceRoomScreen(
     }
 
     if (showEditRoomSheet) {
-        val currentTheme = roomThemes[selectedThemeIndex]
-        ModalBottomSheet(
-            onDismissRequest = { showEditRoomSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = currentTheme.startColor,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(vertical = 12.dp)
-                            .width(40.dp)
-                            .height(4.dp)
-                            .background(
-                                if (currentTheme.isDark) Color.White.copy(alpha = 0.3f) else Color(0xFFE5E5EA),
-                                RoundedCornerShape(2.dp)
-                            )
-                    )
-                }
-            }
-        ) {
-            EditRoomBottomSheetContent(
-                roomTitle = roomTitle,
-                onTitleChange = { roomTitle = it },
-                roomTags = roomTags,
-                onTagsChange = { roomTags = it },
-                roomDescription = roomDescription,
-                onDescriptionChange = { roomDescription = it },
-                roomLanguage = roomLanguage,
-                onLanguageChange = { 
-                    roomLanguage = it
-                    roomCountryCode = LanguageData.getFlagCodeForLanguage(it)
-                },
-                roomCountryCode = roomCountryCode,
-                onCountryCodeChange = { roomCountryCode = it },
-                selectedThemeIndex = selectedThemeIndex,
-                onThemeChange = { index ->
-                    selectedThemeIndex = index
-                    isRoomDarkMode = roomThemes[index].isDark
-                },
-                isPrivate = isPrivateRoomState,
-                onPrivateChange = { isPrivateRoomState = it },
-                joinCode = joinCodeState,
-                onJoinCodeChange = { joinCodeState = it },
-                isHost = (roomHostId == currentUserId),
-                onApplyChanges = {
-                    val newTitle = roomTitle
-                    val newDesc = roomDescription
-                    val newLang = roomLanguage
-                    val newCountryCode = LanguageData.resolveFlagCode(newLang, roomCountryCode)
-                    roomCountryCode = newCountryCode
-                    val newTag = roomTags
-                    val newPrivate = isPrivateRoomState
-                    val newCode = joinCodeState
-
-                    // Update active title in ViewModel immediately
-                    viewModel?.updateActiveRoomTitle(newTitle)
-
-                    scope.launch(Dispatchers.IO) {
-                        try {
-                            val token = SupabaseSessionManager.getBearerToken(context)
-                            val request = UpdateVoiceRoomRequest(
-                                title = newTitle,
-                                description = newDesc,
-                                language = newLang,
-                                country_code = newCountryCode,
-                                language_code = newCountryCode,
-                                language_flag = com.example.ui.components.getProgrammingIconUrl(newLang).ifBlank { newCountryCode },
-                                tag = newTag,
-                                is_private = newPrivate,
-                                join_code = if (newPrivate) newCode else null
-                            )
-                            val res = SupabaseClient.api.updateVoiceRoom(
-                                auth = token,
-                                idEq = "eq.$activeRoomId",
-                                updates = request
-                            )
-                            if (res.isSuccessful) {
-                                Log.d("VoiceRoomScreen", "Supabase room updated successfully: $activeRoomId")
-                            } else {
-                                Log.w("VoiceRoomScreen", "Supabase update status: ${res.code()}")
-                            }
-                        } catch (e: Exception) {
-                            Log.e("VoiceRoomScreen", "Supabase update error", e)
-                        }
-
-                        // Broadcast room setting change via WebSocket realtime
-                        try {
-                            VoiceRoomRealtimeManager.broadcastRoomMessage(
-                                roomId = activeRoomId,
-                                message = "Room updated: $newTitle",
-                                userId = currentUserId,
-                                senderName = "System",
-                                senderAvatar = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200",
-                                messageId = "sys_${System.currentTimeMillis()}"
-                            )
-                        } catch (_: Exception) {}
-
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Room settings updated successfully!", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    showEditRoomSheet = false
-                },
-                onDismiss = { showEditRoomSheet = false }
-            )
-        }
+        VoiceRoomEditRoomSheetHost(
+            currentTheme = roomThemes[selectedThemeIndex],
+            roomTitle = roomTitle,
+            onTitleChange = { roomTitle = it },
+            roomTags = roomTags,
+            onTagsChange = { roomTags = it },
+            roomDescription = roomDescription,
+            onDescriptionChange = { roomDescription = it },
+            roomLanguage = roomLanguage,
+            onLanguageChange = {
+                roomLanguage = it
+                roomCountryCode = LanguageData.getFlagCodeForLanguage(it)
+            },
+            roomCountryCode = roomCountryCode,
+            onCountryCodeChange = { roomCountryCode = it },
+            selectedThemeIndex = selectedThemeIndex,
+            onThemeChange = { index ->
+                selectedThemeIndex = index
+                isRoomDarkMode = roomThemes[index].isDark
+            },
+            isPrivate = isPrivateRoomState,
+            onPrivateChange = { isPrivateRoomState = it },
+            joinCode = joinCodeState,
+            onJoinCodeChange = { joinCodeState = it },
+            isHost = (roomHostId == currentUserId),
+            activeRoomId = activeRoomId,
+            currentUserId = currentUserId,
+            viewModel = viewModel,
+            onDismiss = { showEditRoomSheet = false }
+        )
     }
 
     val giftReceiversList = remember(participantsData, supabaseProfiles, roomHostId, hostSeat, speakerSeats, blockedUserIds) {
@@ -4559,6 +4660,7 @@ fun VoiceRoomScreen(
                             val bearerAuth = SupabaseSessionManager.getAuthenticatedBearerToken(context)
                             if (bearerAuth == null || effectiveReporterId.isBlank() || !SupabaseSessionManager.isValidUuid(effectiveReporterId)) {
                                 Log.e("VoiceRoomReport", "Report blocked: No valid Supabase auth UUID or active JWT available")
+                                logVoiceRoomDiagnostic(false, "VoiceRoomReport", "Report blocked: missing Supabase auth session", "roomId=$activeRoomId")
                                 withContext(Dispatchers.Main) {
                                     isSubmittingReport = false
                                     Toast.makeText(context, "Authentication error: Active Supabase session required to submit report. Please log in again.", Toast.LENGTH_LONG).show()
@@ -4615,6 +4717,7 @@ fun VoiceRoomScreen(
                             } else {
                                 val errBody = res.errorBody()?.string() ?: res.message()
                                 Log.e("VoiceRoomReport", "6. Supabase error code=${res.code()}: $errBody")
+                                logVoiceRoomDiagnostic(res.code() >= 500, "VoiceRoomReport", "Report room HTTP ${res.code()}", "roomId=$activeRoomId, err=$errBody")
                                 withContext(Dispatchers.Main) {
                                     isSubmittingReport = false
                                     val errToast = com.example.util.ErrorMapper.mapHttp(res.code(), errBody)
@@ -4623,6 +4726,7 @@ fun VoiceRoomScreen(
                             }
                         } catch (e: Exception) {
                             Log.e("VoiceRoomReport", "Report submission exception", e)
+                            logVoiceRoomDiagnostic(true, "VoiceRoomReport", "Report submission exception", "roomId=$activeRoomId", e)
                             withContext(Dispatchers.Main) {
                                 isSubmittingReport = false
                                 Toast.makeText(context, com.example.util.ErrorMapper.map(e), Toast.LENGTH_SHORT).show()
@@ -4713,234 +4817,28 @@ fun VoiceRoomScreen(
         }
     }
 
-    // 5) Voice Room Person Action Sheet (Modern profile card bottom sheet)
     selectedPersonTarget?.let { target ->
-        val currentTheme = roomThemes[selectedThemeIndex]
-        val isTargetBlocked = blockedUserIds.contains(target.userId)
-        val sheetBg = if (currentTheme.isDark) Color(0xFF0E1320) else Color.White
-        val sheetCardBg = if (currentTheme.isDark) Color.White.copy(alpha = 0.07f) else Color(0xFFF8FAFC)
-        val sheetBorder = if (currentTheme.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
-        val sheetText = if (currentTheme.isDark) Color.White else Color(0xFF0F172A)
-        val sheetMuted = if (currentTheme.isDark) Color.White.copy(alpha = 0.64f) else Color(0xFF64748B)
-
-        ModalBottomSheet(
-            onDismissRequest = { selectedPersonTarget = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = sheetBg,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 22.dp, vertical = 12.dp)
-                    .padding(bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .size(92.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(
-                                        currentTheme.accentColor.copy(alpha = 0.24f),
-                                        Color.Transparent
-                                    )
-                                )
-                            )
-                    )
-                    com.example.ui.components.PresenceAvatar(
-                        avatarUrl = target.imageUrl,
-                        size = 76.dp,
-                        isOnline = true,
-                        countryCode = target.flagCode,
-                        userId = target.userId,
-                        showFlagBadge = true,
-                        enableFrameAnimation = true
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                com.example.store.DecoratedUserName(
-                    userId = target.userId,
-                    name = target.name,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    defaultColor = sheetText
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                val targetLevelInfo = com.example.ui.components.rememberUserLevelInfo(target.userId)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = sheetCardBg,
-                        border = BorderStroke(0.75.dp, sheetBorder)
-                    ) {
-                        Text(
-                            text = target.role.replaceFirstChar { it.uppercase() },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = sheetMuted,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                    if (targetLevelInfo != null) {
-                        Surface(
-                            shape = RoundedCornerShape(100.dp),
-                            color = currentTheme.accentColor.copy(alpha = 0.14f),
-                            border = BorderStroke(0.75.dp, currentTheme.accentColor.copy(alpha = 0.35f))
-                        ) {
-                            Text(
-                                text = "Lv ${targetLevelInfo.level} · ${targetLevelInfo.title}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (currentTheme.isDark) currentTheme.accentColor else Color(0xFF0F172A),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(18.dp))
-
-                if (!isTargetBlocked) {
-                    Surface(
-                        onClick = {
-                            oneToOneChatUser = PrivateChatItem(
-                                target.userId,
-                                target.name,
-                                target.imageUrl,
-                                target.flagCode,
-                                "",
-                                "Now",
-                                0,
-                                true,
-                                false
-                            )
-                            selectedPersonTarget = null
-                            showOneToOneChatSheet = true
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        color = sheetCardBg,
-                        border = BorderStroke(0.8.dp, sheetBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CustomChatBubbleIcon(tint = sheetText, modifier = Modifier.size(19.dp))
-                            Text(
-                                text = "Send Message",
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = sheetText
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Surface(
-                        onClick = {
-                            giftTargetUserId = target.userId
-                            selectedPersonTarget = null
-                            showGiftSheet = true
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFFF59E0B).copy(alpha = if (currentTheme.isDark) 0.14f else 0.12f),
-                        border = BorderStroke(0.8.dp, Color(0xFFF59E0B).copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CustomGiftBoxIcon(tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
-                            Text(
-                                text = "Send Gift",
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (currentTheme.isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-
-                if (isTargetBlocked) {
-                    Surface(
-                        onClick = {
-                            scope.launch {
-                                com.example.repository.BlockRepository.unblockUser(context, target.userId)
-                                    .onSuccess {
-                                        Toast.makeText(context, "${target.name} unblocked", Toast.LENGTH_SHORT).show()
-                                        selectedPersonTarget = null
-                                    }
-                                    .onFailure {
-                                        Toast.makeText(context, it.message ?: "Failed to unblock user.", Toast.LENGTH_SHORT).show()
-                                    }
-                            }
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        color = sheetCardBg,
-                        border = BorderStroke(0.8.dp, sheetBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            FunkyLockIcon(color = sheetText, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = "Unblock",
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = sheetText
-                            )
-                        }
-                    }
-                } else {
-                    Surface(
-                        onClick = { pendingBlockTarget = target.userId to target.name },
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFFEF4444).copy(alpha = if (currentTheme.isDark) 0.14f else 0.09f),
-                        border = BorderStroke(0.8.dp, Color(0xFFEF4444).copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            com.example.ui.components.SoftCloseIcon(size = 16.dp, color = Color(0xFFEF4444))
-                            Text(
-                                text = "Block user",
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFEF4444)
-                            )
-                        }
-                    }
-                }
+        VoiceRoomPersonProfileSheetHost(
+            target = target,
+            currentTheme = roomThemes[selectedThemeIndex],
+            isTargetBlocked = blockedUserIds.contains(target.userId),
+            onDismissSheet = { selectedPersonTarget = null },
+            onStartDirectMessage = { partner ->
+                oneToOneChatUser = partner
+                selectedPersonTarget = null
+                showOneToOneChatSheet = true
+            },
+            onSendGiftClick = { uid ->
+                giftTargetUserId = uid
+                selectedPersonTarget = null
+                showGiftSheet = true
+            },
+            onRequestBlockTarget = { uid, name ->
+                pendingBlockTarget = uid to name
             }
-        }
+        )
     }
 
-    // Block Confirmation Dialog inside Voice Room
     pendingBlockTarget?.let { (targetUid, targetName) ->
         com.example.ui.components.BlockUserConfirmDialog(
             displayName = targetName,
@@ -4983,7 +4881,286 @@ fun VoiceRoomScreen(
     // Entry Animation Overlay (Non-blocking touch overlay for room entrance animations & banner)
     EntryAnimationOverlay()
 
-    // Waiting for others overlay after submitting a party game score / Emoji Song answers
+    VoiceRoomPartyGamesOverlaysHost(
+        activeRoomId = activeRoomId,
+        currentUserId = currentUserId,
+        isCurrentUserHost = isCurrentUserHost,
+        isRoomDarkMode = isRoomDarkMode,
+        appFlagsRoomGamesEnabled = appFlags.roomGamesEnabled,
+        hubBoardGamesEnabled = hubBoardGamesEnabled,
+        hubBoardGamesAvailable = hubBoardGamesAvailable,
+        roomGameState = roomGameState,
+        numberGuessState = numberGuessState,
+        onStartBoardGame = startInRoomBoardGame
+    )
+
+    com.example.ui.screens.voiceroom.VoiceRoomGroupHoldHost(
+        activeRoomId = activeRoomId,
+        currentUserId = currentUserId,
+        currentUserName = currentUserName,
+        currentTheme = roomThemes[selectedThemeIndex],
+        combinedMyGroups = combinedMyGroups,
+        attachedRoomGroup = attachedRoomGroup,
+        showRoomGroupPickerSheet = showRoomGroupPickerSheet,
+        showCreateRoomGroupSheet = showCreateRoomGroupSheet,
+        activeOpenedGroup = activeOpenedGroup,
+        onDismissPicker = { showRoomGroupPickerSheet = false },
+        onOpenCreateGroup = { showCreateRoomGroupSheet = true },
+        onDismissCreateGroup = { showCreateRoomGroupSheet = false },
+        onAttachedGroupUpdated = { attached ->
+            attachedRoomGroup = attached
+            attachedGroupJoinStatus = "joined"
+        },
+        onCloseOpenedGroup = { activeOpenedGroup = null }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoiceRoomPersonProfileSheetHost(
+    target: ModerationTargetUser,
+    currentTheme: RoomTheme,
+    isTargetBlocked: Boolean,
+    onDismissSheet: () -> Unit,
+    onStartDirectMessage: (PrivateChatItem) -> Unit,
+    onSendGiftClick: (String) -> Unit,
+    onRequestBlockTarget: (String, String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sheetBg = if (currentTheme.isDark) Color(0xFF0E1320) else Color.White
+    val sheetCardBg = if (currentTheme.isDark) Color.White.copy(alpha = 0.07f) else Color(0xFFF8FAFC)
+    val sheetBorder = if (currentTheme.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
+    val sheetText = if (currentTheme.isDark) Color.White else Color(0xFF0F172A)
+    val sheetMuted = if (currentTheme.isDark) Color.White.copy(alpha = 0.64f) else Color(0xFF64748B)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismissSheet,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = sheetBg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 12.dp)
+                .padding(bottom = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(
+                                    currentTheme.accentColor.copy(alpha = 0.24f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+                com.example.ui.components.PresenceAvatar(
+                    avatarUrl = target.imageUrl,
+                    size = 76.dp,
+                    isOnline = true,
+                    countryCode = target.flagCode,
+                    userId = target.userId,
+                    showFlagBadge = true,
+                    enableFrameAnimation = true
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            com.example.store.DecoratedUserName(
+                userId = target.userId,
+                name = target.name,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold,
+                defaultColor = sheetText
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            val targetLevelInfo = com.example.ui.components.rememberUserLevelInfo(target.userId)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(100.dp),
+                    color = sheetCardBg,
+                    border = BorderStroke(0.75.dp, sheetBorder)
+                ) {
+                    Text(
+                        text = target.role.replaceFirstChar { it.uppercase() },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = sheetMuted,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                if (targetLevelInfo != null) {
+                    Surface(
+                        shape = RoundedCornerShape(100.dp),
+                        color = currentTheme.accentColor.copy(alpha = 0.14f),
+                        border = BorderStroke(0.75.dp, currentTheme.accentColor.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "Lv ${targetLevelInfo.level} · ${targetLevelInfo.title}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (currentTheme.isDark) currentTheme.accentColor else Color(0xFF0F172A),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+
+            if (!isTargetBlocked) {
+                Surface(
+                    onClick = {
+                        onStartDirectMessage(
+                            PrivateChatItem(
+                                target.userId,
+                                target.name,
+                                target.imageUrl,
+                                target.flagCode,
+                                "",
+                                "Now",
+                                0,
+                                true,
+                                false
+                            )
+                        )
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = sheetCardBg,
+                    border = BorderStroke(0.8.dp, sheetBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CustomChatBubbleIcon(tint = sheetText, modifier = Modifier.size(19.dp))
+                        Text(
+                            text = "Send Message",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = sheetText
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Surface(
+                    onClick = { onSendGiftClick(target.userId) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFFF59E0B).copy(alpha = if (currentTheme.isDark) 0.14f else 0.12f),
+                    border = BorderStroke(0.8.dp, Color(0xFFF59E0B).copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CustomGiftBoxIcon(tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
+                        Text(
+                            text = "Send Gift",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (currentTheme.isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            if (isTargetBlocked) {
+                Surface(
+                    onClick = {
+                        scope.launch {
+                            com.example.repository.BlockRepository.unblockUser(context, target.userId)
+                                .onSuccess {
+                                    Toast.makeText(context, "${target.name} unblocked", Toast.LENGTH_SHORT).show()
+                                    onDismissSheet()
+                                }
+                                .onFailure {
+                                    Toast.makeText(context, it.message ?: "Failed to unblock user.", Toast.LENGTH_SHORT).show()
+                                }
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = sheetCardBg,
+                    border = BorderStroke(0.8.dp, sheetBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        FunkyLockIcon(color = sheetText, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Unblock",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = sheetText
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    onClick = { onRequestBlockTarget(target.userId, target.name) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFFEF4444).copy(alpha = if (currentTheme.isDark) 0.14f else 0.09f),
+                    border = BorderStroke(0.8.dp, Color(0xFFEF4444).copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        com.example.ui.components.SoftCloseIcon(size = 16.dp, color = Color(0xFFEF4444))
+                        Text(
+                            text = "Block user",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFEF4444)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceRoomPartyGamesOverlaysHost(
+    activeRoomId: String,
+    currentUserId: String,
+    isCurrentUserHost: Boolean,
+    isRoomDarkMode: Boolean,
+    appFlagsRoomGamesEnabled: Boolean,
+    hubBoardGamesEnabled: Boolean,
+    hubBoardGamesAvailable: Boolean,
+    roomGameState: com.example.games.RoomGameUiState,
+    numberGuessState: com.example.games.NumberGuessUiState,
+    onStartBoardGame: (String, Int) -> Unit
+) {
+    val context = LocalContext.current
     var isWaitingGameMinimized by remember(roomGameState.submittedSessionId) { mutableStateOf(false) }
     if (roomGameState.phase == RoomGamePhase.WAITING_RESULTS && !isWaitingGameMinimized) {
         Box(
@@ -5005,8 +5182,7 @@ fun VoiceRoomScreen(
         }
     }
 
-    // Host Party Games picker sheet (shows enabled free & premium games with crown badge + Yeetalk board games)
-    if (appFlags.roomGamesEnabled && roomGameState.showGamesPickerSheet && isCurrentUserHost) {
+    if (appFlagsRoomGamesEnabled && roomGameState.showGamesPickerSheet && isCurrentUserHost) {
         RoomGamesPickerSheet(
             games = roomGameState.availableGames,
             isLoading = roomGameState.isLoadingGames,
@@ -5025,12 +5201,11 @@ fun VoiceRoomScreen(
             hubBoardGamesAvailable = hubBoardGamesEnabled,
             isHubBoardReady = hubBoardGamesAvailable,
             onStartBoardGame = { gid, maxP ->
-                startInRoomBoardGame(gid, maxP)
+                onStartBoardGame(gid, maxP)
             }
         )
     }
 
-    // Score-based Party Game Final Result Sheet (Fruit Slice & Emoji Song Guess)
     roomGameState.resultSheetSession?.let { finishedSession ->
         RoomGameResultSheet(
             session = finishedSession,
@@ -5047,7 +5222,6 @@ fun VoiceRoomScreen(
         )
     }
 
-    // Number Guess Result Sheet
     numberGuessState.resultSheetState?.let { finishedNumberGame ->
         NumberGuessResultSheet(
             state = finishedNumberGame,
@@ -5064,7 +5238,6 @@ fun VoiceRoomScreen(
         )
     }
 
-    // Full-screen active Score / Graded Party Game run (Fruit Slice & Emoji Song Guess)
     if (roomGameState.phase == RoomGamePhase.PLAYING) {
         roomGameState.activeRun?.let { run ->
             val registered = RoomGameRegistry.get(run.gameType)
@@ -5085,8 +5258,7 @@ fun VoiceRoomScreen(
         }
     }
 
-    // Full-screen active / spectating Number Guess overlay
-    if (appFlags.roomGamesEnabled && numberGuessState.isOverlayOpen) {
+    if (appFlagsRoomGamesEnabled && numberGuessState.isOverlayOpen) {
         numberGuessState.gameState?.let { liveNumberGame ->
             NumberGuessGameOverlay(
                 gameState = liveNumberGame,
@@ -5104,6 +5276,129 @@ fun VoiceRoomScreen(
                 }
             )
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoiceRoomEditRoomSheetHost(
+    currentTheme: RoomTheme,
+    roomTitle: String,
+    onTitleChange: (String) -> Unit,
+    roomTags: String,
+    onTagsChange: (String) -> Unit,
+    roomDescription: String,
+    onDescriptionChange: (String) -> Unit,
+    roomLanguage: String,
+    onLanguageChange: (String) -> Unit,
+    roomCountryCode: String,
+    onCountryCodeChange: (String) -> Unit,
+    selectedThemeIndex: Int,
+    onThemeChange: (Int) -> Unit,
+    isPrivate: Boolean,
+    onPrivateChange: (Boolean) -> Unit,
+    joinCode: String,
+    onJoinCodeChange: (String) -> Unit,
+    isHost: Boolean,
+    activeRoomId: String,
+    currentUserId: String,
+    viewModel: AuthViewModel?,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = currentTheme.startColor,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(vertical = 12.dp)
+                        .width(40.dp)
+                        .height(4.dp)
+                        .background(
+                            if (currentTheme.isDark) Color.White.copy(alpha = 0.3f) else Color(0xFFE5E5EA),
+                            RoundedCornerShape(2.dp)
+                        )
+                )
+            }
+        }
+    ) {
+        EditRoomBottomSheetContent(
+            roomTitle = roomTitle,
+            onTitleChange = onTitleChange,
+            roomTags = roomTags,
+            onTagsChange = onTagsChange,
+            roomDescription = roomDescription,
+            onDescriptionChange = onDescriptionChange,
+            roomLanguage = roomLanguage,
+            onLanguageChange = onLanguageChange,
+            roomCountryCode = roomCountryCode,
+            onCountryCodeChange = onCountryCodeChange,
+            selectedThemeIndex = selectedThemeIndex,
+            onThemeChange = onThemeChange,
+            isPrivate = isPrivate,
+            onPrivateChange = onPrivateChange,
+            joinCode = joinCode,
+            onJoinCodeChange = onJoinCodeChange,
+            isHost = isHost,
+            onApplyChanges = {
+                val resolvedCountry = LanguageData.resolveFlagCode(roomLanguage, roomCountryCode)
+                onCountryCodeChange(resolvedCountry)
+                viewModel?.updateActiveRoomTitle(roomTitle)
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        val token = SupabaseSessionManager.getBearerToken(context)
+                        val request = UpdateVoiceRoomRequest(
+                            title = roomTitle,
+                            description = roomDescription,
+                            language = roomLanguage,
+                            country_code = resolvedCountry,
+                            language_code = resolvedCountry,
+                            language_flag = com.example.ui.components.getProgrammingIconUrl(roomLanguage).ifBlank { resolvedCountry },
+                            tag = roomTags,
+                            is_private = isPrivate,
+                            join_code = if (isPrivate) joinCode else null
+                        )
+                        val res = SupabaseClient.api.updateVoiceRoom(
+                            auth = token,
+                            idEq = "eq.$activeRoomId",
+                            updates = request
+                        )
+                        if (res.isSuccessful) {
+                            Log.d("VoiceRoomScreen", "Supabase room updated successfully: $activeRoomId")
+                        } else {
+                            Log.w("VoiceRoomScreen", "Supabase update status: ${res.code()}")
+                            logVoiceRoomDiagnostic(res.code() >= 500, "VoiceRoomEditSheet", "Room settings update HTTP ${res.code()}", "roomId=$activeRoomId, body=${res.errorBody()?.string().orEmpty()}")
+                        }
+                    } catch (e: Exception) {
+                        Log.e("VoiceRoomScreen", "Supabase update error", e)
+                        logVoiceRoomDiagnostic(true, "VoiceRoomEditSheet", "Room settings update exception", "roomId=$activeRoomId", e)
+                    }
+                    try {
+                        VoiceRoomRealtimeManager.broadcastRoomMessage(
+                            roomId = activeRoomId,
+                            message = "Room updated: $roomTitle",
+                            userId = currentUserId,
+                            senderName = "System",
+                            senderAvatar = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200",
+                            messageId = "sys_${System.currentTimeMillis()}"
+                        )
+                    } catch (_: Exception) {}
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, "Room settings updated successfully!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                onDismiss()
+            },
+            onDismiss = onDismiss
+        )
     }
 }
 
@@ -8000,4 +8295,23 @@ fun VoiceConnectionBanner(
         }
     }
 }
+
+private fun logVoiceRoomDiagnostic(
+    isError: Boolean,
+    source: String,
+    message: String,
+    detail: String = "",
+    throwable: Throwable? = null,
+    category: String = "VOICE_ROOM"
+) {
+    com.example.diagnostics.CrashAndErrorReporter.recordRoomOrGameVerbose(
+        isError = isError,
+        category = category,
+        source = source,
+        message = message,
+        detail = detail,
+        throwable = throwable
+    )
+}
+
 

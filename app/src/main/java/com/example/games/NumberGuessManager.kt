@@ -8,6 +8,7 @@ import com.example.StartNumberGameRequest
 import com.example.SubmitNumberGuessRequest
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
+import com.example.diagnostics.CrashAndErrorReporter
 import com.example.realtime.RealtimeTableEvent
 import com.example.realtime.VoiceRoomRealtimeManager
 import com.example.util.ErrorMapper
@@ -105,7 +106,14 @@ object NumberGuessManager {
 
                     if (!resp.isSuccessful) {
                         val errRaw = resp.errorBody()?.string()
-                        ErrorMapper.formatEdgeFailureBreadcrumb("start_number_game", resp.code(), errRaw)
+                        val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("start_number_game", resp.code(), errRaw)
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = resp.code() >= 500,
+                            category = "ROOM_GAME",
+                            source = "NumberGuessManager.startGame",
+                            message = crumb,
+                            detail = "roomId=$roomId http=${resp.code()}"
+                        )
                         handleErrorResponse(ctx, roomId, resp.code(), errRaw)
                         _state.update { it.copy(isStarting = false) }
                         return@withLock
@@ -114,6 +122,13 @@ object NumberGuessManager {
                     val raw = resp.body()?.string().orEmpty()
                     val parsed = parseNumberGuessGameState(raw)
                     if (parsed == null) {
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = true,
+                            category = "ROOM_GAME",
+                            source = "NumberGuessManager.startGame",
+                            message = "Failed to parse start_number_game state",
+                            detail = "roomId=$roomId body=${raw.take(260)}"
+                        )
                         _state.update { it.copy(isStarting = false) }
                         _notices.tryEmit(RoomGameNotice.ToastMessage("Couldn't start Number Guess. Try again"))
                         return@withLock
@@ -134,7 +149,15 @@ object NumberGuessManager {
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    ErrorMapper.formatEdgeFailureBreadcrumb("start_number_game", throwable = e)
+                    val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("start_number_game", throwable = e)
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = !ErrorMapper.isNetworkException(e),
+                        category = "ROOM_GAME",
+                        source = "NumberGuessManager.startGame",
+                        message = crumb,
+                        detail = "roomId=$roomId",
+                        throwable = e
+                    )
                     _state.update { it.copy(isStarting = false) }
                     _notices.tryEmit(RoomGameNotice.ToastMessage("Network issue starting game. Try again"))
                 }
@@ -176,7 +199,14 @@ object NumberGuessManager {
 
                     if (!resp.isSuccessful) {
                         val errRaw = resp.errorBody()?.string()
-                        ErrorMapper.formatEdgeFailureBreadcrumb("join_number_game", resp.code(), errRaw)
+                        val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("join_number_game", resp.code(), errRaw)
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = resp.code() >= 500,
+                            category = "ROOM_GAME",
+                            source = "NumberGuessManager.joinGame",
+                            message = crumb,
+                            detail = "roomId=$roomId gameId=$gameId http=${resp.code()}"
+                        )
                         handleErrorResponse(ctx, roomId, resp.code(), errRaw, gameId)
                         _state.update { it.copy(isJoining = false) }
                         return@withLock
@@ -195,7 +225,15 @@ object NumberGuessManager {
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    ErrorMapper.formatEdgeFailureBreadcrumb("join_number_game", throwable = e)
+                    val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("join_number_game", throwable = e)
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = !ErrorMapper.isNetworkException(e),
+                        category = "ROOM_GAME",
+                        source = "NumberGuessManager.joinGame",
+                        message = crumb,
+                        detail = "roomId=$roomId gameId=$gameId",
+                        throwable = e
+                    )
                     _state.update { it.copy(isJoining = false) }
                     _notices.tryEmit(RoomGameNotice.ToastMessage("Network issue joining game. Try again"))
                 }
@@ -239,7 +277,14 @@ object NumberGuessManager {
 
                     if (!resp.isSuccessful) {
                         val errRaw = resp.errorBody()?.string()
-                        ErrorMapper.formatEdgeFailureBreadcrumb("submit_number_guess", resp.code(), errRaw)
+                        val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("submit_number_guess", resp.code(), errRaw)
+                        CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = resp.code() >= 500,
+                            category = "ROOM_GAME",
+                            source = "NumberGuessManager.submitGuess",
+                            message = crumb,
+                            detail = "roomId=$roomId gameId=$gameId guess=$guess http=${resp.code()}"
+                        )
                         handleErrorResponse(ctx, roomId, resp.code(), errRaw, gameId)
                         _state.update { it.copy(isSubmittingGuess = false) }
                         return@withLock
@@ -263,7 +308,15 @@ object NumberGuessManager {
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    ErrorMapper.formatEdgeFailureBreadcrumb("submit_number_guess", throwable = e)
+                    val crumb = ErrorMapper.formatEdgeFailureBreadcrumb("submit_number_guess", throwable = e)
+                    CrashAndErrorReporter.recordRoomOrGameVerbose(
+                        isError = !ErrorMapper.isNetworkException(e),
+                        category = "ROOM_GAME",
+                        source = "NumberGuessManager.submitGuess",
+                        message = crumb,
+                        detail = "roomId=$roomId gameId=$gameId",
+                        throwable = e
+                    )
                     _state.update { it.copy(isSubmittingGuess = false) }
                     _notices.tryEmit(RoomGameNotice.ToastMessage("Couldn't send guess. Check connection"))
                 }
@@ -423,7 +476,14 @@ object NumberGuessManager {
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.w(TAG, "refreshOpenGameForRoom failed: ${e.javaClass.simpleName}")
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "ROOM_GAME",
+                source = "NumberGuessManager.refreshOpenGame",
+                message = "refreshOpenGameForRoom failed (${e.javaClass.simpleName})",
+                detail = "roomId=$roomId",
+                throwable = e
+            )
         }
     }
 
@@ -443,11 +503,28 @@ object NumberGuessManager {
                     val autoOpen = prevStatus != "playing" && parsed.status == "playing"
                     applyGameState(context, parsed, autoOpenIfJoinedAndPlaying = autoOpen)
                 }
+            } else if (!resp.isSuccessful) {
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = resp.code() >= 500,
+                    category = "ROOM_GAME",
+                    source = "NumberGuessManager.fetchGameState",
+                    message = "getNumberGameStateRpc HTTP ${resp.code()}",
+                    detail = "roomId=$expectedRoomId gameId=$gameId"
+                )
             }
             loadAllGuessesForGame(context, gameId, expectedRoomId)
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "ROOM_GAME",
+                source = "NumberGuessManager.fetchGameState",
+                message = "fetchGameStateAndGuesses exception (${e.javaClass.simpleName})",
+                detail = "roomId=$expectedRoomId gameId=$gameId",
+                throwable = e
+            )
+        }
     }
 
     private suspend fun loadAllGuessesForGame(context: Context, gameId: String, expectedRoomId: String) {
@@ -459,7 +536,17 @@ object NumberGuessManager {
                 auth = token,
                 gameIdEq = "eq.$gameId"
             )
-            if (!resp.isSuccessful || _state.value.activeRoomId != expectedRoomId) return
+            if (!resp.isSuccessful) {
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = false,
+                    category = "ROOM_GAME",
+                    source = "NumberGuessManager.loadGuesses",
+                    message = "getNumberGameGuesses HTTP ${resp.code()}",
+                    detail = "roomId=$expectedRoomId gameId=$gameId"
+                )
+                return
+            }
+            if (_state.value.activeRoomId != expectedRoomId) return
             val entries = parseNumberGuessEntriesArrayRaw(resp.body()?.string().orEmpty())
             _state.update {
                 if (it.gameState?.gameId == gameId) {
@@ -468,7 +555,16 @@ object NumberGuessManager {
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "ROOM_GAME",
+                source = "NumberGuessManager.loadGuesses",
+                message = "loadAllGuessesForGame exception (${e.javaClass.simpleName})",
+                detail = "roomId=$expectedRoomId gameId=$gameId",
+                throwable = e
+            )
+        }
     }
 
     private fun applyGameState(
@@ -593,7 +689,17 @@ object NumberGuessManager {
                 auth = token,
                 body = NumberGameIdRequest(p_game_id = gameId)
             )
-            if (!resp.isSuccessful || _state.value.activeRoomId != expectedRoomId) return
+            if (!resp.isSuccessful) {
+                CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = resp.code() >= 500,
+                    category = "ROOM_GAME",
+                    source = "NumberGuessManager.tick",
+                    message = "number_game_tick HTTP ${resp.code()}",
+                    detail = "roomId=$expectedRoomId gameId=$gameId"
+                )
+                return
+            }
+            if (_state.value.activeRoomId != expectedRoomId) return
             val updated = parseNumberGuessGameState(resp.body()?.string().orEmpty()) ?: return
             val prevStatus = _state.value.gameState?.status
             val autoOpen = prevStatus != "playing" && updated.status == "playing"
@@ -601,7 +707,14 @@ object NumberGuessManager {
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.w(TAG, "number_game_tick failed: ${e.javaClass.simpleName}")
+            CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "ROOM_GAME",
+                source = "NumberGuessManager.tick",
+                message = "number_game_tick failed (${e.javaClass.simpleName})",
+                detail = "roomId=$expectedRoomId gameId=$gameId",
+                throwable = e
+            )
         }
     }
 
@@ -619,6 +732,13 @@ object NumberGuessManager {
     ) {
         val code = extractRoomGameErrorCode(errRaw)
         val outcome = mapGameErrorCodeToOutcome(code, httpCode)
+        CrashAndErrorReporter.recordRoomOrGameVerbose(
+            isError = httpCode >= 500 || outcome.requiresReauth || outcome.hideFeature,
+            category = "ROOM_GAME",
+            source = "NumberGuessManager.rpcError",
+            message = "Number Guess RPC code=${code ?: "unknown"} http=$httpCode",
+            detail = "roomId=$roomId gameId=${gameId.orEmpty()} userMsg=${outcome.userMessage.orEmpty()} raw=${errRaw?.take(220).orEmpty()}"
+        )
         if (outcome.hideFeature) {
             AppFlagsRepository.refreshAsync(context)
         }

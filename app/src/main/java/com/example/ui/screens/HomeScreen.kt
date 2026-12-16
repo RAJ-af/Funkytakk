@@ -281,9 +281,7 @@ fun HomeScreen(
                 supabaseProfiles = supabaseProfiles
             ).onSuccess { fresh ->
                 roomsList = fresh.rooms
-                if (fresh.friends.isNotEmpty() || supabaseProfiles.isNotEmpty()) {
-                    activeFriends = fresh.friends
-                }
+                activeFriends = fresh.friends
                 if (currentUserId.isNotBlank() && currentUserId != "guest") {
                     com.example.stories.StoriesNotesRepository.updateFollowingUids(
                         currentUid = currentUserId,
@@ -810,12 +808,18 @@ fun HomeScreen(
                             currentUserName = currentUserProfile.displayName ?: currentUserProfile.username.orEmpty(),
                             currentUserAvatarUrl = currentUserProfile.avatar.orEmpty(),
                             currentUserCountryCode = currentUserProfile.countryCode.orEmpty(),
+                            activeFriendsList = activeFriendsList,
                             storyAuthors = storyAuthors,
                             userNotes = userNotes,
                             hubAvailability = hubAvailability,
                             onOpenStoryViewer = { uid -> activeStoryAuthorUid = uid },
                             onOpenCreateStory = { showCreateStorySheet = true },
                             onOpenNoteEditor = { showNoteEditorSheet = true },
+                            onFriendClick = { friend ->
+                                if (friend.id.isNotBlank()) {
+                                    inspectedFriendProfile = friend
+                                }
+                            },
                             onSelectChat = { chat ->
                                 requireUnlockedVault {
                                     activeChatWindowContact = chat

@@ -11,6 +11,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -39,13 +41,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -104,6 +112,59 @@ object InRoomGameSfx {
                     tg.release()
                 }
             }
+        }
+    }
+}
+
+/**
+ * Full-screen atmospheric Yeetalk-inspired patterned game backdrop rendered behind the header,
+ * compact speaker strip, active lobby/board, and floating chat dock.
+ */
+@Composable
+fun InRoomFullScreenGameBackdrop(
+    gameId: String,
+    modifier: Modifier = Modifier
+) {
+    val cleanId = gameId.trim().lowercase()
+    val tintWash = when (cleanId) {
+        "ludo" -> Color(0xFF0A2438)
+        "snakes" -> Color(0xFF0A2622)
+        "carrom" -> Color(0xFF281312)
+        "xo" -> Color(0xFF141838)
+        else -> Color(0xFF0E1730)
+    }
+    val accentGlow = gameAccentColor(cleanId)
+
+    Box(modifier = modifier) {
+        Image(
+            painter = painterResource(id = R.drawable.img_game_stage_backdrop),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to tintWash.copy(alpha = 0.72f),
+                        0.36f to tintWash.copy(alpha = 0.42f),
+                        0.72f to tintWash.copy(alpha = 0.56f),
+                        1f to Color(0xFF050811).copy(alpha = 0.88f)
+                    )
+                )
+        )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accentGlow.copy(alpha = 0.20f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.40f),
+                    radius = size.height * 0.55f
+                )
+            )
         }
     }
 }
@@ -600,8 +661,8 @@ fun CompactGameChatOverlay(
         lines.forEach { msg ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0x9E090E18),
-                border = BorderStroke(0.65.dp, Color.White.copy(alpha = 0.11f))
+                color = Color(0x52090E18),
+                border = BorderStroke(0.65.dp, Color.White.copy(alpha = 0.13f))
             ) {
                 Text(
                     text = buildAnnotatedString {

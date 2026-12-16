@@ -177,14 +177,9 @@ object HomeFeedLoader {
         val allParticipants = (supaParticipants + liveParticipants).distinctBy { "${it.room_id}_${it.user_id}" }
 
         val followedUserIds = followers.map { it.following_id }.toSet()
-        val derivedFriends = if (supabaseProfiles.isNotEmpty()) {
-            val followedProfiles = supabaseProfiles.filter {
+        val derivedFriends = if (supabaseProfiles.isNotEmpty() && followedUserIds.isNotEmpty()) {
+            val targetProfiles = supabaseProfiles.filter {
                 it.uid != currentUserId && followedUserIds.contains(it.uid)
-            }
-            val targetProfiles = if (followedProfiles.isNotEmpty()) {
-                followedProfiles
-            } else {
-                supabaseProfiles.filter { it.uid != currentUserId }.take(10)
             }
             targetProfiles.map { p ->
                 val pId = p.uid

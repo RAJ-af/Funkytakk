@@ -156,6 +156,13 @@ object GameHubRepository {
 
     private fun attachDomainListeners(s: Socket) {
         s.on("hub:kicked") {
+            com.example.diagnostics.CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "HUB_GAME",
+                source = "GameHubRepository",
+                message = "Hub session kicked (signed in elsewhere)",
+                detail = "watchedRoom=$watchedVoiceRoomId activeGameRoom=${_roomState.value?.code.orEmpty()}"
+            )
             scope.launch {
                 val ctx = HubClient.currentContext()
                 val msg = ctx?.getString(R.string.games_kicked_notice) ?: "Logged in elsewhere"
@@ -166,6 +173,13 @@ object GameHubRepository {
         }
 
         s.on("hub:shutdown") {
+            com.example.diagnostics.CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "HUB_GAME",
+                source = "GameHubRepository",
+                message = "Game Hub restarting (hub:shutdown)",
+                detail = "watchedRoom=$watchedVoiceRoomId activeGameRoom=${_roomState.value?.code.orEmpty()}"
+            )
             val ctx = HubClient.currentContext()
             val msg = ctx?.getString(R.string.games_restarting_notice) ?: "Games restarting, back in a minute"
             _notices.tryEmit(msg)
@@ -210,8 +224,18 @@ object GameHubRepository {
                     .ifBlank { obj.optString("roomId") }
                     .ifBlank { obj.optString("voiceRoomId") }
                 if (watched == null || eventRoomId.isBlank() || eventRoomId == watched) {
-                    if (obj.optBoolean("closed", false) || obj.optString("status") in listOf("none", "closed")) {
+                    val closed = obj.optBoolean("closed", false)
+                    val status = obj.optString("status")
+                    if (closed || status in listOf("none", "closed")) {
                         clearGameSessionState()
+                    } else if (status.isNotBlank()) {
+                        com.example.diagnostics.CrashAndErrorReporter.recordRoomOrGameVerbose(
+                            isError = false,
+                            category = "HUB_GAME",
+                            source = "GameHubRepository",
+                            message = "Unrecognized vroom:game payload",
+                            detail = "watched=$watched status=$status keys=${obj.keys().asSequence().toList().take(12)}"
+                        )
                     }
                     _vroomState.value = null
                 }
@@ -347,7 +371,23 @@ object GameHubRepository {
                 if (vObj != null) {
                     _vroomState.value = HubParsers.parseVroomGameState(vObj)
                 }
+            } else {
+                com.example.diagnostics.CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = false,
+                    category = "HUB_GAME",
+                    source = "GameHubRepository",
+                    message = "vroom:watch failed on reconnect",
+                    detail = "roomId=$activeVoiceRoom role=$activeVoiceRole error=${ack.error}"
+                )
             }
+        } else if (pass.isNullOrBlank()) {
+            com.example.diagnostics.CrashAndErrorReporter.recordRoomOrGameVerbose(
+                isError = false,
+                category = "HUB_PASS",
+                source = "GameHubRepository",
+                message = "Skipped vroom:watch on reconnect because room pass was unavailable",
+                detail = "roomId=$activeVoiceRoom role=$activeVoiceRole"
+            )
         }
     }
 
@@ -391,6 +431,13 @@ object GameHubRepository {
         if (!linkVoiceRoomId.isNullOrBlank() && ctx != null) {
             val pass = fetchVoiceRoomPass(ctx, linkVoiceRoomId, forceRefresh = isWatchedPassExpiringSoon())
             if (pass.isNullOrBlank()) {
+                com.example.diagnostics.CrashAndErrorReporter.recordRoomOrGameVerbose(
+                    isError = false,
+                    category = "HUB_PASS",
+                    source = "GameHubRepository",
+                    message = "createRoom aborted: missing voice room pass",
+                    detail = "game=$game voiceRoomId=$linkVoiceRoomId"
+                )
                 return HubAck(ok = false, error = "not_in_voice_room")
             }
             payload.put("link", linkVoiceRoomId)
@@ -721,6 +768,7 @@ object GameHubRepository {
                     ?: SupabaseSessionManager.getAccessToken(ctx)?.let { "Bearer $it" }
                     ?: run {
                         HubClient.recordRoomPassTelemetry(null, watchedVoiceRole, SystemClock.elapsedRealtime() - startMs, false, "no_session")
+                        HubClient.recordWarning("game-room-pass aborted: no active session", "voiceRoomId=$voiceRoomId role=$watchedVoiceRole")
                         return@withTimeoutOrNull null
                     }
 
@@ -753,6 +801,7 @@ object GameHubRepository {
                     ?: watchedVoiceRole
                 if (pass.isBlank()) {
                     HubClient.recordRoomPassTelemetry(code, roleFromServer, elapsed, false, "missing_pass")
+                    HubClient.recordWarning("game-room-pass response missing pass", "voiceRoomId=$voiceRoomId http=$code")
                     return@withTimeoutOrNull null
                 }
                 val rawExp = json.optLong("exp", 0L)

@@ -258,4 +258,23 @@
     <string name="hub_reconnect_action">Reconnect</string>
     <string name="hub_copy_report_action">Copy report</string>
     <string name="hub_report_copied">Hub report copied</string>
+
+    <!-- Voice Room Group Hold & Direct Join -->
+    <string name="room_group_picker_title">Hold a Group in Room</string>
+    <string name="room_group_picker_subtitle">Pick one of your groups (1+ member) so listeners &amp; speakers can join directly.</string>
+    <string name="room_group_create_min1">Create Group (Min 1 Member)</string>
+    <string name="room_group_direct_join_badge">Direct Join</string>
+    <string name="room_group_approval_badge">Approval Required</string>
+    <string name="room_group_held_by_format">Held by %1$s</string>
+    <string name="room_group_members_format">%1$d member(s)</string>
+    <string name="room_group_join_now">Join Group</string>
+    <string name="room_group_request_join">Request Join</string>
+    <string name="room_group_open_chat">Open Chat</string>
+    <string name="room_group_requested">Requested</string>
+    <string name="room_group_change">Change</string>
+    <string name="room_group_remove">Remove</string>
+    <string name="room_group_empty_title">No groups yet</string>
+    <string name="room_group_empty_sub">Create a group (even with just 1 member) to hold it in this room.</string>
+    <string name="room_game_exit">Exit the game</string>
+    <string name="room_listener_mode_pill">Listening</string>
 </resources>

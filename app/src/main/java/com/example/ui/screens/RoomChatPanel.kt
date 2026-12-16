@@ -139,21 +139,21 @@ fun RoomChatPanel(
 
     val isDarkSurface = isOverLiveVideo || currentTheme.isDark
     val bubbleBg = when {
-        isOverLiveVideo -> Color(0xAA090E18)
-        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0x9E0A0E1A)
-        currentTheme.isDark -> Color(0x94090E1A)
-        else -> Color.White.copy(alpha = 0.86f)
+        isOverLiveVideo -> Color(0x52090E18)
+        currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0x4D0A0E1A)
+        currentTheme.isDark -> Color(0x45090E1A)
+        else -> Color.White.copy(alpha = 0.44f)
     }
     val bubbleBorder = when {
         isOverLiveVideo -> Color.White.copy(alpha = 0.16f)
-        currentTheme.isNeonLuxe && currentTheme.isDark -> Color.White.copy(alpha = 0.13f)
-        currentTheme.isDark -> Color.White.copy(alpha = 0.11f)
-        else -> Color(0xFFE2E8F0)
+        currentTheme.isNeonLuxe && currentTheme.isDark -> Color.White.copy(alpha = 0.14f)
+        currentTheme.isDark -> Color.White.copy(alpha = 0.12f)
+        else -> Color.White.copy(alpha = 0.56f)
     }
-    val giftBg = if (isDarkSurface) Color(0xA6231628) else Color(0xFFFFF1F2).copy(alpha = 0.92f)
-    val giftBorder = if (isDarkSurface) Color(0xFFF472B6).copy(alpha = 0.28f) else Color(0xFFFBCFE8)
+    val giftBg = if (isDarkSurface) Color(0x57231628) else Color(0xFFFFF1F2).copy(alpha = 0.60f)
+    val giftBorder = if (isDarkSurface) Color(0xFFF472B6).copy(alpha = 0.30f) else Color(0xFFFBCFE8).copy(alpha = 0.8f)
     val primaryText = if (isDarkSurface) Color.White else currentTheme.primaryTextColor
-    val secondaryText = if (isDarkSurface) Color.White.copy(alpha = 0.72f) else currentTheme.secondaryTextColor
+    val secondaryText = if (isDarkSurface) Color.White.copy(alpha = 0.78f) else currentTheme.secondaryTextColor
 
     val requestMicAction: () -> Unit = {
         if (isSpeakerRequestPending) {
@@ -251,8 +251,8 @@ fun RoomChatPanel(
         LazyColumn(
             state = chatListState,
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(top = 18.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(top = 18.dp, bottom = 4.dp),
             reverseLayout = true
         ) {
             items(
