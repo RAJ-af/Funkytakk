@@ -1,6 +1,9 @@
 package com.example.ui.screens.chat
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -56,6 +59,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -64,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ActiveUserManager
 import com.example.AppFlagsRepository
+import com.example.R
 import com.example.cloudbackup.BackupKeyManager
 import com.example.cloudbackup.CloudBackupEngine
 import com.example.cloudbackup.CloudBackupError
@@ -73,23 +79,25 @@ import com.example.crypto.BackupCrypto
 import com.example.crypto.DriveBackupEngine
 import com.example.crypto.DriveBackupInfo
 import com.example.crypto.VaultSecurityManager
+import com.example.diagnostics.CrashAndErrorReporter
+import com.example.diagnostics.RestoreDiagnosticLogStore
 import com.example.service.ChatBackupScheduler
-import com.example.service.ChatRestoreWorker
 import com.example.service.RestoreProgressTracker
 import com.example.ui.components.GroupLockIcon
 import com.example.ui.components.SecureWindow
 import com.example.ui.components.Soft3DCloudIcon
 import com.example.ui.components.Soft3DShieldIcon
 import com.example.ui.components.SoftEyeIcon
+import com.example.ui.components.Story3DErrorAlertOrb
 import com.example.ui.theme.LocalFunkyColors
 import com.example.util.BackupProvider
 import com.example.util.ChatBackupPreferencesManager
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.Scope
-import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 private const val RESTORE_PASSWORD_WARNING =
     "You need your backup password to restore. If you forget it, the backup cannot be opened by anyone, including us."
@@ -148,13 +156,18 @@ fun RestoreChatBackupScreen(
     var lockoutSecondsRemaining by remember { mutableIntStateOf(0) }
 
     val restoreState by RestoreProgressTracker.progress.collectAsState()
+    val restoreLogs by RestoreDiagnosticLogStore.logs.collectAsState()
+    var showLiveRestoreLogs by remember { mutableStateOf(false) }
 
     BackHandler(enabled = !restoreState.isRestoring && !isVerifyingPassword && !isStartingFreshBackup) {
         onSkipRestore()
     }
 
     LaunchedEffect(Unit) {
-        if (!RestoreProgressTracker.progress.value.isRestoring) {
+        RestoreDiagnosticLogStore.ensureLoaded(context)
+        if (!RestoreProgressTracker.progress.value.isRestoring &&
+            RestoreProgressTracker.progress.value.error == null
+        ) {
             RestoreProgressTracker.reset()
         }
         AppFlagsRepository.init(context)
@@ -300,43 +313,17 @@ fun RestoreChatBackupScreen(
         }
         ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(context)
         ChatBackupScheduler.updateBackupSchedule(context)
-        ChatRestoreWorker.enqueueRestore(context, vaultPasswordInput, provider)
+        RestoreProgressTracker.startInProcessRestore(context, vaultPasswordInput, provider)
     }
 
     fun startZeroPinCloudRestore() {
-        coroutineScope.launch {
-            isVerifyingPassword = true
-            errorMessage = null
-            RestoreProgressTracker.reset()
-            try {
-                Log.i("FT_RESTORE", "UI startZeroPinCloudRestore clicked")
-                BackupKeyManager.ensureKey(context)
-                ChatBackupPreferencesManager.setHasSkippedRestore(context, false)
-                ChatBackupPreferencesManager.setSelectedProvider(context, BackupProvider.CLOUD_B2)
-                ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(context)
-                ChatBackupScheduler.updateBackupSchedule(context)
-                RestoreProgressTracker.update(2, "Starting Cloud Backup restore...")
-                ChatRestoreWorker.enqueueRestore(context, "", BackupProvider.CLOUD_B2)
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Log.e("FT_RESTORE", "UI startZeroPinCloudRestore failed: ${t.javaClass.simpleName}: ${t.message}", t)
-                val msg = when (t) {
-                    is CloudBackupError.Unauthenticated -> "Session expired. Please sign in again."
-                    is CloudBackupError.RateLimited -> t.message
-                    is CloudBackupError.ServiceUnavailable -> t.message
-                    is CloudBackupError.DecryptionFailed -> t.message
-                    is CloudBackupError.LegacyBackupUnsupported -> t.message
-                    is CloudBackupError.NetworkError -> t.message
-                    is CloudBackupError -> t.message
-                    else -> t.message?.takeIf { it.isNotBlank() } ?: "Backup is temporarily unavailable"
-                }
-                errorMessage = msg
-                RestoreProgressTracker.fail(msg)
-            } finally {
-                isVerifyingPassword = false
-            }
-        }
+        Log.i("FT_RESTORE", "UI startZeroPinCloudRestore clicked -> launching in-process restore with 5m watchdog")
+        errorMessage = null
+        ChatBackupPreferencesManager.setHasSkippedRestore(context, false)
+        ChatBackupPreferencesManager.setSelectedProvider(context, BackupProvider.CLOUD_B2)
+        ChatBackupPreferencesManager.ensureDefaultDailyAutoBackupIfUnset(context)
+        ChatBackupScheduler.updateBackupSchedule(context)
+        RestoreProgressTracker.startInProcessRestore(context, "", BackupProvider.CLOUD_B2)
     }
 
     fun startRestore(provider: BackupProvider, headerJson: String?) {
@@ -515,15 +502,21 @@ fun RestoreChatBackupScreen(
             }
 
             if (restoreState.isRestoring) {
+                val mins = restoreState.elapsedSeconds / 60
+                val secs = restoreState.elapsedSeconds % 60
+                val elapsedFormatted = String.format(Locale.US, "%d:%02d", mins, secs)
+
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = funkyColors.surface,
                     border = BorderStroke(1.dp, funkyColors.line),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("restore_progress_card")
                 ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -545,11 +538,43 @@ fun RestoreChatBackupScreen(
 
                         Text(
                             text = restoreState.statusText,
-                            fontSize = 12.sp,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = funkyColors.ink
+                        )
+
+                        Text(
+                            text = stringResource(R.string.restore_elapsed_watchdog_format, elapsedFormatted),
+                            fontSize = 11.sp,
                             color = funkyColors.mute
                         )
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        TextButton(
+                            onClick = { showLiveRestoreLogs = !showLiveRestoreLogs },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("restore_toggle_live_logs_btn")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (showLiveRestoreLogs) R.string.restore_hide_live_logs else R.string.restore_view_live_logs
+                                ),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = funkyColors.mango
+                            )
+                        }
+
+                        if (showLiveRestoreLogs && restoreLogs.isNotEmpty()) {
+                            RestoreVerboseLogViewer(
+                                logs = restoreLogs,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("restore_live_logs_panel")
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
 
                         Text(
                             text = "You can leave this screen and start using FunkyTalk while restoration finishes in the background.",
@@ -573,6 +598,46 @@ fun RestoreChatBackupScreen(
                         }
                     }
                 }
+            } else if (restoreState.error != null) {
+                RestoreErrorLogBox(
+                    errorMessage = restoreState.error!!,
+                    timedOut = restoreState.timedOut,
+                    logs = restoreLogs,
+                    onCopyLogs = {
+                        val report = RestoreDiagnosticLogStore.buildReportText(context, restoreState.error)
+                        runCatching {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("FunkyTalk Restore Logs", report))
+                        }
+                        Toast.makeText(context, context.getString(R.string.restore_logs_copied), Toast.LENGTH_SHORT).show()
+                    },
+                    onReportError = {
+                        RestoreDiagnosticLogStore.recordFailureAndReport(
+                            context = context,
+                            stage = "user_reported",
+                            errorMessage = restoreState.error ?: "Restore failed",
+                            timedOut = restoreState.timedOut,
+                            lastPercent = restoreState.percent
+                        )
+                        CrashAndErrorReporter.openReportDialog()
+                    },
+                    onRetry = {
+                        errorMessage = null
+                        val lastProv = RestoreProgressTracker.lastProvider()
+                        if (lastProv == BackupProvider.CLOUD_B2 && isCloudZeroPin) {
+                            startZeroPinCloudRestore()
+                        } else if (vaultPasswordInput.isNotBlank()) {
+                            RestoreProgressTracker.startInProcessRestore(context, vaultPasswordInput, lastProv)
+                        } else {
+                            RestoreProgressTracker.reset()
+                        }
+                    },
+                    onSkip = {
+                        RestoreProgressTracker.reset()
+                        ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+                        onSkipRestore()
+                    }
+                )
             } else if (restoreState.isComplete) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -1365,3 +1430,181 @@ private fun ZeroPinRestoreCard(
         }
     }
 }
+
+@Composable
+private fun RestoreVerboseLogViewer(
+    logs: List<String>,
+    modifier: Modifier = Modifier
+) {
+    val funkyColors = LocalFunkyColors.current
+    val scrollState = rememberScrollState()
+    LaunchedEffect(logs.size) {
+        if (scrollState.maxValue > 0) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (funkyColors.isDark) Color(0xFF0A0D14) else Color(0xFF111827),
+        border = BorderStroke(1.dp, funkyColors.line.copy(alpha = 0.65f)),
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 96.dp, max = 196.dp)
+                .verticalScroll(scrollState)
+                .padding(12.dp)
+        ) {
+            val contentText = if (logs.isEmpty()) {
+                "No verbose logs captured yet."
+            } else {
+                logs.joinToString("\n")
+            }
+            Text(
+                text = contentText,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                lineHeight = 14.5.sp,
+                color = Color(0xFFE2E8F0)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RestoreErrorLogBox(
+    errorMessage: String,
+    timedOut: Boolean,
+    logs: List<String>,
+    onCopyLogs: () -> Unit,
+    onReportError: () -> Unit,
+    onRetry: () -> Unit,
+    onSkip: () -> Unit
+) {
+    val funkyColors = LocalFunkyColors.current
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = funkyColors.surface,
+        border = BorderStroke(1.2.dp, funkyColors.danger.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("restore_error_box")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Story3DErrorAlertOrb(size = 44.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(
+                            if (timedOut) R.string.restore_timeout_box_title else R.string.restore_error_box_title
+                        ),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = funkyColors.danger
+                    )
+                    Text(
+                        text = errorMessage,
+                        fontSize = 12.5.sp,
+                        color = funkyColors.ink,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.testTag("restore_error_message")
+                    )
+                }
+            }
+
+            HorizontalDivider(color = funkyColors.line)
+
+            Text(
+                text = stringResource(R.string.restore_logs_heading),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = funkyColors.mute
+            )
+
+            RestoreVerboseLogViewer(
+                logs = logs,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("restore_error_logs_panel")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCopyLogs,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, funkyColors.line),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("restore_copy_logs_btn")
+                ) {
+                    Text(
+                        text = stringResource(R.string.restore_copy_logs_action),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = funkyColors.ink
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onReportError,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, funkyColors.danger.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("restore_report_error_btn")
+                ) {
+                    Text(
+                        text = stringResource(R.string.restore_report_error_action),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = funkyColors.danger
+                    )
+                }
+            }
+
+            Button(
+                onClick = onRetry,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = funkyColors.mango,
+                    contentColor = funkyColors.onMango
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("restore_retry_error_btn")
+            ) {
+                Text(
+                    text = stringResource(R.string.restore_retry_action),
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+
+            OutlinedButton(
+                onClick = onSkip,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, funkyColors.line),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("restore_skip_button")
+            ) {
+                Text("Skip for now", color = funkyColors.mute)
+            }
+        }
+    }
+}
+

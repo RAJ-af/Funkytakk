@@ -268,6 +268,14 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        com.example.stories.StoriesNotesRepository.backgroundUploadNotices.collect { msg ->
+            if (msg.isNotBlank()) {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     LaunchedEffect(currentUserId, supabaseProfiles, retryTrigger) {
         VoiceRoomRealtimeManager.start()
 

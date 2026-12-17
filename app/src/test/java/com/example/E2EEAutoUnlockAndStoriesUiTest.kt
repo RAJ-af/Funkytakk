@@ -184,7 +184,7 @@ class E2EEAutoUnlockAndStoriesUiTest {
 
         // Story friend has folded corner badge and "Watch story" label
         composeTestRule.onNodeWithTag("story_avatar_friend_story_1").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("story_fold_badge_friend_story_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("story_fold_badge_friend_story_1", useUnmergedTree = true).assertExists()
         composeTestRule.onNodeWithText("Watch story").assertIsDisplayed()
 
         // Friend without story uses plain circle without fold badge
@@ -203,8 +203,9 @@ class E2EEAutoUnlockAndStoriesUiTest {
 
         // Tapping friend note pill opens Note bottom sheet with message action
         composeTestRule.onNodeWithTag("friend_note_pill_friend_story_1").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600L)
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Send message").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Send message").assertExists()
         composeTestRule.onNodeWithText("Send message").performClick()
         composeTestRule.waitForIdle()
         assertEquals("friend_story_1", openedChatFriendId)

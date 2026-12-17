@@ -7,6 +7,7 @@ import com.example.BuildConfig
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
 import com.example.crypto.BackupCrypto
+import com.example.diagnostics.RestoreDiagnosticLogStore
 import com.example.util.ChatBackupPreferencesManager
 import com.google.android.gms.auth.blockstore.Blockstore
 import com.google.android.gms.auth.blockstore.DeleteBytesRequest
@@ -18,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -45,6 +47,7 @@ import javax.crypto.spec.SecretKeySpec
 object BackupKeyManager {
     private const val TAG = "BackupKeyManager"
     private const val RESTORE_TAG = "FT_RESTORE"
+    private const val BLOCK_STORE_TIMEOUT_MS = 4_000L
     private const val KEY_LENGTH_BYTES = 32
     private const val KEY_CHECK_INFO = "funkytalk-backup-check"
     private const val KEY_NAME_PREFIX = "ft_backup_key_"
@@ -113,14 +116,32 @@ object BackupKeyManager {
                 val req = RetrieveBytesRequest.Builder()
                     .setKeys(listOf(keyName))
                     .build()
-                val response = client.retrieveBytes(req).await()
+                val response = withTimeoutOrNull(BLOCK_STORE_TIMEOUT_MS) {
+                    client.retrieveBytes(req).await()
+                }
+                if (response == null) {
+                    RestoreDiagnosticLogStore.append(
+                        context,
+                        "KEY_SYNC",
+                        "Block Store read timed out after ${BLOCK_STORE_TIMEOUT_MS}ms; falling back to server escrow"
+                    )
+                    return null
+                }
                 val bytes = response.blockstoreDataMap[keyName]?.bytes
-                Log.i(RESTORE_TAG, "block_store read keyFound=${bytes != null} byteLen=${bytes?.size ?: 0}")
+                RestoreDiagnosticLogStore.append(
+                    context,
+                    "KEY_SYNC",
+                    "block_store read keyFound=${bytes != null} byteLen=${bytes?.size ?: 0}"
+                )
                 if (bytes != null && bytes.size == KEY_LENGTH_BYTES) bytes else null
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                Log.w(RESTORE_TAG, "block_store read skipped: ${t.javaClass.simpleName}: ${t.message}")
+                RestoreDiagnosticLogStore.append(
+                    context,
+                    "KEY_SYNC",
+                    "block_store read skipped (${t.javaClass.simpleName}: ${t.message})"
+                )
                 null
             }
         }
@@ -134,7 +155,17 @@ object BackupKeyManager {
                     .setBytes(keyBytes)
                     .setShouldBackupToCloud(true)
                     .build()
-                client.storeBytes(data).await()
+                val stored = withTimeoutOrNull(BLOCK_STORE_TIMEOUT_MS) {
+                    client.storeBytes(data).await()
+                    true
+                }
+                if (stored == null) {
+                    RestoreDiagnosticLogStore.append(
+                        context,
+                        "KEY_SYNC",
+                        "Block Store write timed out after ${BLOCK_STORE_TIMEOUT_MS}ms; local keystore copy preserved"
+                    )
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -148,7 +179,9 @@ object BackupKeyManager {
                 val req = DeleteBytesRequest.Builder()
                     .setKeys(listOf(keyName))
                     .build()
-                client.deleteBytes(req).await()
+                withTimeoutOrNull(BLOCK_STORE_TIMEOUT_MS) {
+                    client.deleteBytes(req).await()
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -310,6 +343,7 @@ object BackupKeyManager {
     ): ByteArray = withContext(Dispatchers.IO) {
         val uid = resolveUserId(context, userId)
         val bsKeyName = blockStoreKeyName(uid)
+        RestoreDiagnosticLogStore.append(context, "KEY_SYNC", "ensureKey start uidPresent=${uid.isNotBlank()}")
 
         operationMutex.withLock {
             // (a) local Keystore-wrapped copy, (b) else Block Store
@@ -331,8 +365,9 @@ object BackupKeyManager {
 
             val localCheck = candidateKey?.let { computeKeyCheck(it) }
             val serverCheck = status.keyCheck?.trim()?.takeIf { it.isNotEmpty() }
-            Log.i(
-                RESTORE_TAG,
+            RestoreDiagnosticLogStore.append(
+                context,
+                "KEY_SYNC",
                 "ensureKey status exists=${status.exists} keySource=$candidateSource localCheck=${keyCheckPrefix(localCheck)} serverCheck=${keyCheckPrefix(serverCheck)}"
             )
 
@@ -344,20 +379,21 @@ object BackupKeyManager {
                         // Keep Block Store hydrated in case it was cleared or never synced to cloud backup
                         blockStore.writeKey(context, bsKeyName, candidateKey)
                     }
-                    Log.i(RESTORE_TAG, "ensureKey resolved source=$candidateSource keyCheck=${keyCheckPrefix(localCheck)}")
+                    RestoreDiagnosticLogStore.append(context, "KEY_SYNC", "ensureKey resolved source=$candidateSource keyCheck=${keyCheckPrefix(localCheck)}")
                     return@withLock candidateKey
                 }
 
                 // Either missing locally or key_check mismatched -> server key wins
                 if (candidateKey != null) {
-                    Log.w(
-                        RESTORE_TAG,
+                    RestoreDiagnosticLogStore.append(
+                        context,
+                        "KEY_SYNC",
                         "ensureKey mismatch source=$candidateSource localCheck=${keyCheckPrefix(localCheck)} serverCheck=${keyCheckPrefix(serverCheck)}; fetching server key"
                     )
                 }
                 val fetched = fetchVerifiedKeyFromServer(context, server)
                 persistEverywhere(context, uid, bsKeyName, fetched, keyStore, blockStore)
-                Log.i(RESTORE_TAG, "ensureKey resolved source=server keyCheck=${keyCheckPrefix(computeKeyCheck(fetched))}")
+                RestoreDiagnosticLogStore.append(context, "KEY_SYNC", "ensureKey resolved source=server keyCheck=${keyCheckPrefix(computeKeyCheck(fetched))}")
                 return@withLock fetched
             }
 
@@ -372,15 +408,15 @@ object BackupKeyManager {
             when (putResult) {
                 PutResult.Success -> {
                     persistEverywhere(context, uid, bsKeyName, newKey, keyStore, blockStore)
-                    Log.i(RESTORE_TAG, "ensureKey registered new server key keyCheck=${keyCheckPrefix(computeKeyCheck(newKey))}")
+                    RestoreDiagnosticLogStore.append(context, "KEY_SYNC", "ensureKey registered new server key keyCheck=${keyCheckPrefix(computeKeyCheck(newKey))}")
                     newKey
                 }
                 PutResult.KeyExistsDifferent -> {
                     // Another device created a key first; server key wins
-                    Log.w(RESTORE_TAG, "ensureKey put hit 409 key_exists_different; adopting server key")
+                    RestoreDiagnosticLogStore.append(context, "KEY_SYNC", "ensureKey put hit 409 key_exists_different; adopting server key")
                     val fetched = fetchVerifiedKeyFromServer(context, server)
                     persistEverywhere(context, uid, bsKeyName, fetched, keyStore, blockStore)
-                    Log.i(RESTORE_TAG, "ensureKey resolved source=server_409 keyCheck=${keyCheckPrefix(computeKeyCheck(fetched))}")
+                    RestoreDiagnosticLogStore.append(context, "KEY_SYNC", "ensureKey resolved source=server_409 keyCheck=${keyCheckPrefix(computeKeyCheck(fetched))}")
                     fetched
                 }
             }

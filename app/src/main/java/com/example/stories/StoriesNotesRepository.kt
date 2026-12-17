@@ -52,6 +52,17 @@ data class PendingTextStoryOutbox(
     val createdAtMs: Long
 )
 
+data class PendingMediaStoryOutbox(
+    val localId: String,
+    val uid: String,
+    val isVideo: Boolean,
+    val localUriString: String,
+    val stagedFilePath: String? = null,
+    val caption: String = "",
+    val createdAtMs: Long,
+    val lastPendingUpload: StoriesNotesRepository.PendingStoryUpload? = null
+)
+
 /**
  * Pure-Kotlin helper for persistent outbox expiry & JSON serialization (unit-testable on JVM).
  */
@@ -215,6 +226,7 @@ object StoriesNotesRepository {
 
     private val outboxNotes = MutableStateFlow<List<PendingNoteOutbox>>(emptyList())
     private val outboxStories = MutableStateFlow<List<PendingTextStoryOutbox>>(emptyList())
+    private val pendingMediaStories = MutableStateFlow<List<PendingMediaStoryOutbox>>(emptyList())
 
     private val _authors = MutableStateFlow<List<StoryAuthor>>(emptyList())
     val authors: StateFlow<List<StoryAuthor>> = _authors.asStateFlow()
@@ -239,6 +251,9 @@ object StoriesNotesRepository {
 
     private val _storyReactedNotices = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val storyReactedNotices: SharedFlow<String> = _storyReactedNotices.asSharedFlow()
+
+    private val _backgroundUploadNotices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val backgroundUploadNotices: SharedFlow<String> = _backgroundUploadNotices.asSharedFlow()
 
     private var collectorsJob: Job? = null
 
@@ -302,6 +317,7 @@ object StoriesNotesRepository {
         rawNotes.value = emptyList()
         outboxNotes.value = emptyList()
         outboxStories.value = emptyList()
+        pendingMediaStories.value = emptyList()
         _authors.value = emptyList()
         _notes.value = emptyList()
         _unreadReactionCount.value = 0
@@ -399,40 +415,61 @@ object StoriesNotesRepository {
         }
         updateOutboxFlags()
 
-        // Merge pending text stories into self author optimistically
+        // Merge pending text & media stories into self author optimistically
         val baseAuthors = rawAuthors.value.toMutableList()
-        if (selfUid.isNotBlank() && validOutboxStories.isNotEmpty()) {
-            val myOutbox = validOutboxStories.filter { it.uid.isBlank() || it.uid == selfUid }
-            if (myOutbox.isNotEmpty()) {
-                val existingIdx = baseAuthors.indexOfFirst { it.uid == selfUid }
-                val pendingItems = myOutbox.map { s ->
-                    StoryItem(
-                        id = s.localId,
-                        type = "text",
-                        text = s.text,
-                        bg = s.bgIndex,
-                        tsMs = s.createdAtMs,
-                        expMs = s.createdAtMs + StoriesOutboxLogic.OUTBOX_TTL_MS,
-                        seen = false
+        val activePendingMedia = pendingMediaStories.value.filter {
+            it.createdAtMs > 0L && (now - it.createdAtMs) < StoriesOutboxLogic.OUTBOX_TTL_MS
+        }
+        val effectiveSelfUid = selfUid.ifBlank {
+            validOutboxStories.firstOrNull { it.uid.isNotBlank() }?.uid
+                ?: activePendingMedia.firstOrNull { it.uid.isNotBlank() }?.uid.orEmpty()
+        }
+        val myTextOutbox = validOutboxStories.filter { effectiveSelfUid.isBlank() || it.uid.isBlank() || it.uid == effectiveSelfUid }
+        val myMediaOutbox = activePendingMedia.filter { effectiveSelfUid.isBlank() || it.uid.isBlank() || it.uid == effectiveSelfUid }
+        if (effectiveSelfUid.isNotBlank() && (myTextOutbox.isNotEmpty() || myMediaOutbox.isNotEmpty())) {
+            val existingIdx = baseAuthors.indexOfFirst { it.uid == effectiveSelfUid }
+            val pendingTextItems = myTextOutbox.map { s ->
+                StoryItem(
+                    id = s.localId,
+                    type = "text",
+                    text = s.text,
+                    bg = s.bgIndex,
+                    tsMs = s.createdAtMs,
+                    expMs = s.createdAtMs + StoriesOutboxLogic.OUTBOX_TTL_MS,
+                    seen = false
+                )
+            }
+            val pendingMediaItems = myMediaOutbox.map { m ->
+                val displayUrl = m.stagedFilePath?.let { "file://$it" } ?: m.localUriString
+                StoryItem(
+                    id = m.localId,
+                    type = if (m.isVideo) "video" else "image",
+                    url = displayUrl,
+                    caption = m.caption.ifBlank { null },
+                    tsMs = m.createdAtMs,
+                    expMs = m.createdAtMs + StoriesOutboxLogic.OUTBOX_TTL_MS,
+                    seen = false
+                )
+            }
+            val pendingItems = pendingTextItems + pendingMediaItems
+            if (existingIdx >= 0) {
+                val cur = baseAuthors[existingIdx]
+                val mergedItems = cur.items.filterNot { item ->
+                    pendingItems.any { it.id == item.id }
+                } + pendingItems
+                baseAuthors[existingIdx] = cur.copy(items = mergedItems)
+            } else {
+                baseAuthors.add(
+                    0,
+                    StoryAuthor(
+                        uid = effectiveSelfUid,
+                        name = selfDisplayName,
+                        avatar = selfAvatarUrl,
+                        items = pendingItems,
+                        allSeen = false,
+                        latestMs = pendingItems.maxOf { it.tsMs }
                     )
-                }
-                if (existingIdx >= 0) {
-                    val cur = baseAuthors[existingIdx]
-                    val mergedItems = (cur.items.filterNot { item -> myOutbox.any { it.localId == item.id } } + pendingItems)
-                    baseAuthors[existingIdx] = cur.copy(items = mergedItems)
-                } else {
-                    baseAuthors.add(
-                        0,
-                        StoryAuthor(
-                            uid = selfUid,
-                            name = selfDisplayName,
-                            avatar = selfAvatarUrl,
-                            items = pendingItems,
-                            allSeen = false,
-                            latestMs = pendingItems.maxOf { it.tsMs }
-                        )
-                    )
-                }
+                )
             }
         }
 
@@ -454,21 +491,24 @@ object StoriesNotesRepository {
                 }
             }
             .sortedWith(
-                compareBy<StoryAuthor> { it.uid != selfUid }
+                compareBy<StoryAuthor> { it.uid != effectiveSelfUid }
                     .thenBy { it.allSeen }
                     .thenByDescending { it.latestMs }
             )
 
         // Merge pending note into self note optimistically
         val baseNotes = rawNotes.value.toMutableList()
-        val myPendingNote = validOutboxNotes.lastOrNull { it.uid.isBlank() || it.uid == selfUid }
-        if (selfUid.isNotBlank() && myPendingNote != null) {
-            baseNotes.removeAll { it.uid == selfUid }
+        val effectiveSelfNoteUid = selfUid.ifBlank {
+            validOutboxNotes.lastOrNull { it.uid.isNotBlank() }?.uid.orEmpty()
+        }
+        val myPendingNote = validOutboxNotes.lastOrNull { effectiveSelfNoteUid.isBlank() || it.uid.isBlank() || it.uid == effectiveSelfNoteUid }
+        if (effectiveSelfNoteUid.isNotBlank() && myPendingNote != null) {
+            baseNotes.removeAll { it.uid == effectiveSelfNoteUid }
             if (!myPendingNote.isClear) {
                 baseNotes.add(
                     0,
                     UserNote(
-                        uid = selfUid,
+                        uid = effectiveSelfNoteUid,
                         name = selfDisplayName,
                         avatar = selfAvatarUrl,
                         text = myPendingNote.text,
@@ -484,7 +524,7 @@ object StoriesNotesRepository {
             .filterNot { blocked.contains(it.uid) }
             .filter { it.expMs <= 0L || it.expMs > serverNow }
             .sortedWith(
-                compareBy<UserNote> { it.uid != selfUid }
+                compareBy<UserNote> { it.uid != effectiveSelfNoteUid }
                     .thenByDescending { it.tsMs }
             )
 
@@ -497,7 +537,7 @@ object StoriesNotesRepository {
         val activeNotes = StoriesOutboxLogic.pruneExpiredNotes(outboxNotes.value, now)
         val activeStories = StoriesOutboxLogic.pruneExpiredStories(outboxStories.value, now)
         val hasNotes = activeNotes.any { !it.isClear }
-        val hasStories = activeStories.isNotEmpty()
+        val hasStories = activeStories.isNotEmpty() || pendingMediaStories.value.isNotEmpty()
         _hasPendingNoteOutbox.value = hasNotes
         _hasPendingStoryOutbox.value = hasStories
         _hasPendingOutbox.value = activeNotes.isNotEmpty() || hasStories
@@ -511,10 +551,14 @@ object StoriesNotesRepository {
         val now = System.currentTimeMillis()
         var pendingNotes = StoriesOutboxLogic.pruneExpiredNotes(outboxNotes.value, now)
         var pendingStories = StoriesOutboxLogic.pruneExpiredStories(outboxStories.value, now)
-        if (pendingNotes.isEmpty() && pendingStories.isEmpty()) {
-            if (outboxNotes.value.isNotEmpty() || outboxStories.value.isNotEmpty()) {
+        val pendingMedia = pendingMediaStories.value.filter {
+            it.createdAtMs > 0L && (now - it.createdAtMs) < StoriesOutboxLogic.OUTBOX_TTL_MS
+        }
+        if (pendingNotes.isEmpty() && pendingStories.isEmpty() && pendingMedia.isEmpty()) {
+            if (outboxNotes.value.isNotEmpty() || outboxStories.value.isNotEmpty() || pendingMediaStories.value.isNotEmpty()) {
                 outboxNotes.value = emptyList()
                 outboxStories.value = emptyList()
+                pendingMediaStories.value = emptyList()
                 saveOutbox()
                 recomputeVisibleFeeds()
             }
@@ -586,6 +630,41 @@ object StoriesNotesRepository {
             outboxStories.value = remainingStories
         }
 
+        val ctxForMedia = appContext
+        if (ctxForMedia != null && HubClient.hasFeature("stories") && pendingMedia.isNotEmpty()) {
+            for (mediaItem in pendingMedia) {
+                val stagedUri = mediaItem.stagedFilePath?.let { File(it) }?.takeIf { it.exists() }?.let { Uri.fromFile(it) }
+                    ?: runCatching { Uri.parse(mediaItem.localUriString) }.getOrNull()
+                    ?: continue
+                val outcome = postMediaStory(
+                    context = ctxForMedia,
+                    uri = stagedUri,
+                    isVideo = mediaItem.isVideo,
+                    caption = mediaItem.caption,
+                    retryFrom = mediaItem.lastPendingUpload
+                )
+                when (outcome) {
+                    is StoryPostOutcome.Success -> {
+                        pendingMediaStories.value = pendingMediaStories.value.filterNot { it.localId == mediaItem.localId }
+                        mediaItem.stagedFilePath?.let { runCatching { File(it).delete() } }
+                        changed = true
+                    }
+                    is StoryPostOutcome.Failure -> {
+                        if (!outcome.canRetry) {
+                            pendingMediaStories.value = pendingMediaStories.value.filterNot { it.localId == mediaItem.localId }
+                            mediaItem.stagedFilePath?.let { runCatching { File(it).delete() } }
+                            _backgroundUploadNotices.tryEmit(outcome.message)
+                            changed = true
+                        } else if (outcome.pendingUpload != null) {
+                            pendingMediaStories.value = pendingMediaStories.value.map {
+                                if (it.localId == mediaItem.localId) it.copy(lastPendingUpload = outcome.pendingUpload) else it
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (changed) {
             saveOutbox()
             saveCached()
@@ -597,6 +676,135 @@ object StoriesNotesRepository {
             updateOutboxFlags()
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Instant Optimistic Posting (Zero UI Wait, Silent Background Hub Sync)
+    // -----------------------------------------------------------------------
+
+    fun submitNoteFast(text: String, emoji: String): Boolean {
+        val cleanText = text.trim().take(60)
+        val cleanEmoji = emoji.trim()
+        if (cleanText.isEmpty() && cleanEmoji.isEmpty()) return false
+
+        val uid = selfUid.ifBlank { "self" }
+        val now = System.currentTimeMillis()
+        val srvNow = GameHubRepository.currentServerNowMs()
+        val existing = rawNotes.value.firstOrNull { it.uid == uid }
+        val optimistic = UserNote(
+            uid = uid,
+            name = existing?.name ?: selfDisplayName,
+            avatar = existing?.avatar ?: selfAvatarUrl,
+            text = cleanText,
+            emoji = cleanEmoji,
+            tsMs = srvNow,
+            expMs = srvNow + StoriesOutboxLogic.OUTBOX_TTL_MS
+        )
+        rawNotes.value = rawNotes.value.filterNot { it.uid == uid } + optimistic
+        outboxNotes.value = listOf(PendingNoteOutbox(uid = uid, text = cleanText, emoji = cleanEmoji, createdAtMs = now))
+        saveOutbox()
+        saveCached()
+        recomputeVisibleFeeds()
+
+        scope.launch {
+            HubClient.ensureConnected()
+            if (HubClient.state.value is HubState.Ready && HubClient.hasFeature("notes")) {
+                flushOutbox()
+            }
+        }
+        return true
+    }
+
+    fun submitTextStoryFast(text: String, bgIndex: Int): Boolean {
+        val cleanText = text.trim().take(200)
+        if (cleanText.isEmpty()) return false
+
+        val safeBg = bgIndex.coerceIn(0, STORY_GRADIENT_PRESETS.lastIndex)
+        val uid = selfUid.ifBlank { "self" }
+        val now = System.currentTimeMillis()
+        val entry = PendingTextStoryOutbox(
+            localId = "outbox_${UUID.randomUUID()}",
+            uid = uid,
+            text = cleanText,
+            bgIndex = safeBg,
+            createdAtMs = now
+        )
+        outboxStories.value = outboxStories.value + entry
+        saveOutbox()
+        recomputeVisibleFeeds()
+
+        scope.launch {
+            HubClient.ensureConnected()
+            if (HubClient.state.value is HubState.Ready && HubClient.hasFeature("stories")) {
+                flushOutbox()
+            }
+        }
+        return true
+    }
+
+    fun submitMediaStoryFast(
+        context: Context,
+        uri: Uri,
+        isVideo: Boolean,
+        caption: String
+    ): String? {
+        val ctx = context.applicationContext
+        appContext = ctx
+        if (isVideo) {
+            val durMs = extractVideoDurationMs(ctx, uri)
+            if (durMs > MAX_VIDEO_MS) {
+                return localizedStoryErrorMessage(ctx, "video_too_long")
+            }
+        }
+
+        val cleanCaption = caption.trim().take(140)
+        val uid = selfUid.ifBlank { "self" }
+        val localId = "outbox_media_${UUID.randomUUID()}"
+        val now = System.currentTimeMillis()
+        val initialPending = PendingMediaStoryOutbox(
+            localId = localId,
+            uid = uid,
+            isVideo = isVideo,
+            localUriString = uri.toString(),
+            stagedFilePath = null,
+            caption = cleanCaption,
+            createdAtMs = now
+        )
+        pendingMediaStories.value = pendingMediaStories.value + initialPending
+        updateOutboxFlags()
+        recomputeVisibleFeeds()
+
+        scope.launch {
+            val stagedPath = stageUriForBackgroundUpload(ctx, uri, isVideo)
+            if (stagedPath != null) {
+                pendingMediaStories.value = pendingMediaStories.value.map {
+                    if (it.localId == localId) it.copy(stagedFilePath = stagedPath) else it
+                }
+                recomputeVisibleFeeds()
+            }
+
+            if (HubClient.state.value !is HubState.Ready || !HubClient.hasFeature("stories")) {
+                HubClient.reconnectNow()
+                return@launch
+            }
+            flushOutbox()
+        }
+        return null
+    }
+
+    private fun stageUriForBackgroundUpload(ctx: Context, uri: Uri, isVideo: Boolean): String? = runCatching {
+        val dir = File(ctx.cacheDir, "story_stage").apply { mkdirs() }
+        val ext = if (isVideo) "mp4" else "jpg"
+        val dest = File(dir, "stage_${UUID.randomUUID()}.$ext")
+        val input = if (uri.scheme == "file") {
+            uri.path?.let { File(it) }?.takeIf { it.exists() }?.inputStream()
+        } else {
+            ctx.contentResolver.openInputStream(uri)
+        }
+        input?.use { src ->
+            dest.outputStream().use { dst -> src.copyTo(dst) }
+        } ?: return null
+        dest.absolutePath
+    }.getOrNull()
 
     // -----------------------------------------------------------------------
     // Notes API (Optimistic + Outbox)
@@ -1074,6 +1282,7 @@ object StoriesNotesRepository {
         if (storyId.startsWith("outbox_")) {
             outboxMutex.withLock {
                 outboxStories.value = outboxStories.value.filterNot { it.localId == storyId }
+                pendingMediaStories.value = pendingMediaStories.value.filterNot { it.localId == storyId }
                 saveOutbox()
             }
             recomputeVisibleFeeds()

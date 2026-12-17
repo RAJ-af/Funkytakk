@@ -11,6 +11,7 @@ import com.example.db.LocalDmMessageReaction
 import com.example.db.LocalGroupConversation
 import com.example.db.LocalGroupMessage
 import com.example.db.LocalMessageReaction
+import com.example.diagnostics.RestoreDiagnosticLogStore
 import com.example.repository.EncryptedChatRepository
 import com.example.repository.GroupChatRepository
 import com.example.util.ChatBackupPreferencesManager
@@ -533,8 +534,10 @@ object DriveBackupEngine {
                 listOf(ActiveUserManager.requireActiveUid(context))
             }
 
-            onProgress?.invoke(5, "Fetching backup files from Google Drive...")
+            onProgress?.invoke(5, "Connecting to Google Drive...")
+            RestoreDiagnosticLogStore.append(context, "DRIVE_START", "listing Drive appData files candidates=${candidateUids.size}")
             val driveFiles = DriveRestApiClient.listAppDataFiles(context, accountEmail)
+            RestoreDiagnosticLogStore.append(context, "DRIVE_LIST", "listed ${driveFiles.size} Drive files")
 
             val headerFile = driveFiles.find { it.name == HEADER_FILE_NAME }
                 ?: throw IllegalStateException("No backup header found in Google Drive.")
@@ -542,9 +545,11 @@ object DriveBackupEngine {
             val manifestFile = driveFiles.find { it.name == MANIFEST_FILE_NAME }
                 ?: throw IllegalStateException("No backup manifest found in Google Drive.")
 
+            onProgress?.invoke(10, "Downloading backup key header...")
             val headerBytes = DriveRestApiClient.downloadFileContent(context, accountEmail, headerFile.id)
             val headerJson = String(headerBytes, Charsets.UTF_8)
 
+            onProgress?.invoke(14, "Verifying backup password...")
             // 1. Verify UID and unwrap master key BK
             val masterKey = try {
                 BackupCrypto.unwrapMasterKeyForAnyUid(headerJson, vaultPassword, candidateUids)
@@ -569,6 +574,7 @@ object DriveBackupEngine {
                 ?: throw IllegalStateException("Please sign in to restore chats.")
 
             onProgress?.invoke(20, "Decrypting backup manifest...")
+            RestoreDiagnosticLogStore.append(context, "DRIVE_INDEX", "downloading manifest size=${manifestFile.size}")
             val encryptedManifest = DriveRestApiClient.downloadFileContent(context, accountEmail, manifestFile.id)
             val decryptedManifestBytes = BackupCrypto.decryptChunk(encryptedManifest, MANIFEST_FILE_NAME, masterKey)
             val manifest = BackupManifest.fromJson(String(decryptedManifestBytes, Charsets.UTF_8))

@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.BuildConfig
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
+import com.example.diagnostics.RestoreDiagnosticLogStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -168,7 +169,7 @@ object CloudBackupApi {
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        executeEdgeRequest(req, category) { rawBody ->
+        executeEdgeRequest(context, req, category) { rawBody ->
             parseUploadUrlJson(rawBody)
         }
     }
@@ -189,7 +190,7 @@ object CloudBackupApi {
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        executeEdgeRequest(req, "download_url") { rawBody ->
+        executeEdgeRequest(context, req, "download_url") { rawBody ->
             parseDownloadUrlJson(rawBody)
         }
     }
@@ -203,9 +204,13 @@ object CloudBackupApi {
             .get()
             .build()
 
-        executeEdgeRequest(req, "list_backups") { rawBody ->
+        executeEdgeRequest(context, req, "list_backups") { rawBody ->
             parseListBackupsJson(rawBody).also { parsed ->
-                Log.i(RESTORE_TAG, "list-backups ok objects=${parsed.objects.size} totalBytes=${parsed.totalBytes} complete=${parsed.complete}")
+                RestoreDiagnosticLogStore.append(
+                    context,
+                    "CLOUD_API",
+                    "list-backups ok objects=${parsed.objects.size} totalBytes=${parsed.totalBytes} complete=${parsed.complete}"
+                )
             }
         }
     }
@@ -219,7 +224,7 @@ object CloudBackupApi {
             .post("{}".toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        executeEdgeRequest(req, "status") { rawBody ->
+        executeEdgeRequest(context, req, "status") { rawBody ->
             parseStatusJson(rawBody)
         }
     }
@@ -427,20 +432,32 @@ object CloudBackupApi {
     }
 
     private fun <T> executeEdgeRequest(
+        context: Context? = null,
         request: Request,
         operationLabel: String,
         parser: (String) -> T
     ): T {
+        val startedMs = System.currentTimeMillis()
         try {
             edgeClient.newCall(request).execute().use { resp ->
                 val rawBody = resp.body?.string().orEmpty()
+                val elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L)
                 if (!resp.isSuccessful) {
                     val mapped = parseErrorResponse(resp.code, rawBody)
-                    Log.w(RESTORE_TAG, "edge call failed op=$operationLabel http=${resp.code} code=${mapped.code}")
+                    RestoreDiagnosticLogStore.append(
+                        context,
+                        "EDGE_HTTP",
+                        "op=$operationLabel http=${resp.code} code=${mapped.code} elapsedMs=$elapsedMs",
+                        isError = true
+                    )
                     throw mapped
                 }
-                if (operationLabel == "download_url") {
-                    Log.i(RESTORE_TAG, "edge call ok op=download_url http=${resp.code}")
+                if (operationLabel == "download_url" || operationLabel == "list_backups") {
+                    RestoreDiagnosticLogStore.append(
+                        context,
+                        "EDGE_HTTP",
+                        "op=$operationLabel http=${resp.code} elapsedMs=$elapsedMs"
+                    )
                 }
                 return parser(rawBody)
             }
@@ -449,10 +466,23 @@ object CloudBackupApi {
         } catch (e: CloudBackupError) {
             throw e
         } catch (e: IOException) {
-            Log.w(RESTORE_TAG, "edge call network failure op=$operationLabel err=${e.javaClass.simpleName}: ${e.message}")
+            val elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L)
+            RestoreDiagnosticLogStore.append(
+                context,
+                "EDGE_NET",
+                "op=$operationLabel network failure elapsedMs=$elapsedMs",
+                isError = true,
+                throwable = e
+            )
             throw CloudBackupError.NetworkError(e)
         } catch (e: Exception) {
-            Log.w(RESTORE_TAG, "edge call parse failure op=$operationLabel err=${e.javaClass.simpleName}: ${e.message}")
+            RestoreDiagnosticLogStore.append(
+                context,
+                "EDGE_PARSE",
+                "op=$operationLabel parse failure",
+                isError = true,
+                throwable = e
+            )
             throw CloudBackupError.Unknown(null, message = e.message ?: "Unexpected edge error")
         }
     }

@@ -283,4 +283,29 @@
     <string name="room_group_empty_sub">Create a group (even with just 1 member) to hold it in this room.</string>
     <string name="room_game_exit">Exit the game</string>
     <string name="room_listener_mode_pill">Listening</string>
+
+    <!-- Chat Restore Watchdog & Diagnostic Logs Error Box -->
+    <string name="restore_error_box_title">Restore Failed</string>
+    <string name="restore_timeout_box_title">Restore Timed Out (5 min)</string>
+    <string name="restore_logs_heading">Saved Verbose Restore Logs</string>
+    <string name="restore_copy_logs_action">Copy Logs</string>
+    <string name="restore_report_error_action">Report Error</string>
+    <string name="restore_retry_action">Retry</string>
+    <string name="restore_logs_copied">Restore logs copied to clipboard</string>
+    <string name="restore_view_live_logs">View live logs</string>
+    <string name="restore_hide_live_logs">Hide live logs</string>
+    <string name="restore_elapsed_watchdog_format">Elapsed %1$s · 5m timeout watchdog</string>
+
+    <!-- Instagram-style 3D Story & Note Studio -->
+    <string name="note_insta_title">New Note</string>
+    <string name="note_insta_subtitle">Friends you follow can see for 24h</string>
+    <string name="note_insta_placeholder">Share a thought…</string>
+    <string name="story_insta_share_short">Share</string>
+    <string name="story_insta_camera_card">Camera</string>
+    <string name="story_insta_gallery_card">Gallery</string>
+    <string name="story_insta_video_cam_card">Record Video</string>
+    <string name="story_insta_video_gal_card">Video Gallery</string>
+    <string name="story_insta_text_card">Create Aa</string>
+    <string name="story_insta_photo_headline">Share a photo story</string>
+    <string name="story_insta_video_headline">Share a video clip</string>
 </resources>

@@ -37,8 +37,19 @@ class StoryUploader(private val context: Context, private val http: OkHttpClient
 
     suspend fun prepare(uri: Uri): PreparedStory = withContext(Dispatchers.IO) {
         val cr = context.contentResolver
-        val raw = (cr.getType(uri) ?: "").lowercase()
+        val rawFromCr = runCatching { cr.getType(uri) }.getOrNull().orEmpty().lowercase()
+        val ext = uri.toString().substringBefore('?').substringAfterLast('.', "").lowercase()
+        val raw = when {
+            rawFromCr.isNotBlank() -> rawFromCr
+            ext == "mp4" || ext == "m4v" || ext == "vid" -> "video/mp4"
+            ext == "webm" -> "video/webm"
+            ext == "3gp" || ext == "3gpp" -> "video/3gpp"
+            ext == "png" -> "image/png"
+            ext == "webp" -> "image/webp"
+            else -> "image/jpeg"
+        }
         val base = File(context.cacheDir, "story_${System.currentTimeMillis()}")
+        val localFile = if (uri.scheme == "file") uri.path?.let { File(it) }?.takeIf { it.exists() } else null
         if (raw.startsWith("video/")) {
             val mime = when (raw) {
                 "video/mp4", "video/webm", "video/3gpp" -> raw
@@ -46,12 +57,19 @@ class StoryUploader(private val context: Context, private val http: OkHttpClient
                 else -> throw StoryUploadException("unsupported_format", raw)
             }
             val out = File(base.path + ".vid")
-            cr.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } } ?: throw StoryUploadException("read_failed")
+            val stream = localFile?.inputStream() ?: cr.openInputStream(uri)
+                ?: throw StoryUploadException("read_failed")
+            stream.use { input -> out.outputStream().use { input.copyTo(it) } }
             if (out.length() > MAX_VIDEO) { out.delete(); throw StoryUploadException("too_large") }
             PreparedStory(out, "video", mime)
         } else {
             val bmp = try {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, uri)) { dec, info, _ ->
+                val src = if (localFile != null) {
+                    ImageDecoder.createSource(localFile)
+                } else {
+                    ImageDecoder.createSource(cr, uri)
+                }
+                ImageDecoder.decodeBitmap(src) { dec, info, _ ->
                     val longest = max(info.size.width, info.size.height)
                     if (longest > MAX_SIDE) {
                         val s = MAX_SIDE.toFloat() / longest
