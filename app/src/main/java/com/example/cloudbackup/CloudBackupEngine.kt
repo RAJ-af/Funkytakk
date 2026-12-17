@@ -16,6 +16,7 @@ import com.example.db.LocalDmMessageReaction
 import com.example.db.LocalGroupConversation
 import com.example.db.LocalGroupMessage
 import com.example.db.LocalMessageReaction
+import com.example.repository.EncryptedChatRepository
 import com.example.repository.GroupChatRepository
 import com.example.util.ChatBackupPreferencesManager
 import com.example.util.ChatBackupWatermark
@@ -388,7 +389,7 @@ object CloudBackupEngine {
         }
 
         BackupCrypto.saveMasterKeyToKeystore(context, masterKey)
-        val vaultKey = VaultSecurityManager.getVaultKeyForBackgroundBackup(context)
+        val vaultKey = VaultSecurityManager.ensureAutoUnlocked(context)
         if (vaultKey != null) {
             BackupCrypto.saveVaultKeyToKeystore(context, vaultKey)
         }
@@ -566,17 +567,8 @@ object CloudBackupEngine {
             }
         }
 
-        val activeVaultKey = VaultSecurityManager.getVaultKeyForBackgroundBackup(context)
-            ?: if (zeroPinEnabled && !VaultSecurityManager.isVaultConfigured(context)) {
-                // Local chat vault hasn't been initialized yet -> no local encrypted chats to back up yet
-                ChatBackupPreferencesManager.setCloudLastBackupTimestamp(context, System.currentTimeMillis())
-                onProgress?.invoke(100, "Backup complete!")
-                return@withContext true
-            } else if (zeroPinEnabled) {
-                throw IllegalStateException("Please open Chats once to unlock local messages for backup.")
-            } else {
-                throw IllegalStateException("Vault is locked. Password required.")
-            }
+        val activeVaultKey = VaultSecurityManager.ensureAutoUnlocked(context)
+            ?: throw IllegalStateException("Please sign in to back up chats.")
 
         onProgress?.invoke(5, "Checking cloud storage...")
 
@@ -1011,11 +1003,10 @@ object CloudBackupEngine {
                 Log.e(RESTORE_TAG, "pre-manifest ensureKey failed: ${t.javaClass.simpleName}: ${t.message}", t)
                 throw t
             }
-            preResolvedVaultKey = VaultSecurityManager.getVaultKeyForBackgroundBackup(context)
-                ?: VaultSecurityManager.getOrCreateRestoreDbKeyIfUnconfigured(context)
+            preResolvedVaultKey = VaultSecurityManager.ensureAutoUnlocked(context)
                 ?: run {
                     Log.e(RESTORE_TAG, "local DB vault key unavailable before manifest download")
-                    throw IllegalStateException("Please open Chats to unlock your local chat vault before restoring.")
+                    throw IllegalStateException("Please sign in to restore chats.")
                 }
             Log.i(
                 RESTORE_TAG,
@@ -1088,9 +1079,8 @@ object CloudBackupEngine {
                 BackupKeyManager.ensureKey(context, userId)
             }
             activeVaultKey = preResolvedVaultKey ?: (
-                VaultSecurityManager.getVaultKeyForBackgroundBackup(context)
-                    ?: VaultSecurityManager.getOrCreateRestoreDbKeyIfUnconfigured(context)
-                    ?: throw IllegalStateException("Please open Chats to unlock your local chat vault before restoring.")
+                VaultSecurityManager.ensureAutoUnlocked(context)
+                    ?: throw IllegalStateException("Please sign in to restore chats.")
                 )
         } else {
             val headerRaw = envelope.headerJson ?: run {
@@ -1115,12 +1105,8 @@ object CloudBackupEngine {
 
             BackupCrypto.saveMasterKeyToKeystore(context, masterKey)
 
-            activeVaultKey = VaultSecurityManager.getVaultKeyForBackgroundBackup(context)
-                ?: if (!VaultSecurityManager.isVaultConfigured(context)) {
-                    VaultSecurityManager.setupVaultWithPassword(context, vaultPassword).getOrThrow()
-                } else {
-                    VaultSecurityManager.unlockWithPassword(context, vaultPassword).getOrThrow()
-                }
+            activeVaultKey = VaultSecurityManager.ensureAutoUnlocked(context)
+                ?: throw IllegalStateException("Please sign in to restore chats.")
         }
 
         onProgress?.invoke(18, "Decrypting backup index...")
@@ -1360,6 +1346,9 @@ object CloudBackupEngine {
         ChatBackupPreferencesManager.saveChatWatermarks(context, restoredWatermarks)
         ChatBackupPreferencesManager.setCloudLastBackupTimestamp(context, manifest.updatedAt)
         ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
+
+        EncryptedChatRepository.init(context)
+        GroupChatRepository.init(context)
 
         Log.i(
             RESTORE_TAG,

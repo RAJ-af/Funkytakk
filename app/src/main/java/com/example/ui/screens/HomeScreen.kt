@@ -400,27 +400,9 @@ fun HomeScreen(
     val pendingChatTarget by com.example.service.PushNotificationManager.pendingChatNavigation.collectAsState()
     val vaultStatus by com.example.crypto.VaultSecurityManager.vaultStatus.collectAsState()
 
-    var showVaultGateDialog by remember { mutableStateOf(false) }
-    var pendingPostUnlockAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-    LaunchedEffect(vaultStatus) {
-        if (vaultStatus == com.example.crypto.VaultStatus.UNLOCKED && showVaultGateDialog) {
-            showVaultGateDialog = false
-            val action = pendingPostUnlockAction
-            pendingPostUnlockAction = null
-            action?.invoke()
-        }
-    }
-
     fun requireUnlockedVault(action: () -> Unit) {
-        if (!com.example.crypto.VaultSecurityManager.isVaultLocked() &&
-            vaultStatus == com.example.crypto.VaultStatus.UNLOCKED
-        ) {
-            action()
-        } else {
-            pendingPostUnlockAction = action
-            showVaultGateDialog = true
-        }
+        com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(context)
+        action()
     }
 
     fun startDirectChat(userId: String, name: String, avatarUrl: String, flagCode: String) {
@@ -476,14 +458,7 @@ fun HomeScreen(
         // Always switch to the Chats tab first
         activeTab = "chats"
 
-        // If the vault is locked (or not configured), keep chat overlays closed so the Vault unlock screen is displayed first
-        if (com.example.crypto.VaultSecurityManager.isVaultLocked() ||
-            vaultStatus != com.example.crypto.VaultStatus.UNLOCKED
-        ) {
-            activeChatWindowContact = null
-            activeGroupChat = null
-            return@LaunchedEffect
-        }
+        com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(context)
 
         // Vault is unlocked -> ensure repositories are initialized and drain inbox before resolving target chat
         try {
@@ -1049,7 +1024,6 @@ fun HomeScreen(
             showJoinCodeDialog ||
             showCreateRoomBottomSheet ||
             showLogoutDialog ||
-            showVaultGateDialog ||
             pendingInviteCode != null ||
             inspectedFriendProfile != null ||
             inspectedLeaderboardEntry != null ||
@@ -1076,10 +1050,6 @@ fun HomeScreen(
                 }
                 showCreateRoomBottomSheet -> showCreateRoomBottomSheet = false
                 showLogoutDialog -> showLogoutDialog = false
-                showVaultGateDialog -> {
-                    showVaultGateDialog = false
-                    pendingPostUnlockAction = null
-                }
                 pendingInviteCode != null -> {
                     com.example.repository.GroupChatRepository.setPendingInviteCode(null)
                     context.getSharedPreferences("funky_talk_prefs", android.content.Context.MODE_PRIVATE)
@@ -1104,15 +1074,6 @@ fun HomeScreen(
                 activeTab != "home" && !insideGameRoom -> activeTab = "home"
             }
         }
-    }
-
-    if (showVaultGateDialog) {
-        com.example.ui.screens.chat.VaultManagementDialogs(
-            onDismissRequest = {
-                showVaultGateDialog = false
-                pendingPostUnlockAction = null
-            }
-        )
     }
 
     val isAccountSuspended = myModerationStatus?.action_type == "suspend" &&

@@ -212,6 +212,12 @@
     <string name="story_note_prompt_short">Note…</string>
     <string name="story_add_note_chip">+ Note</string>
     <string name="story_add_story_chip">+ Story</string>
+    <string name="story_watch_label">Watch story</string>
+    <string name="story_note_label">Note</string>
+    <string name="note_reader_message_action">Send message</string>
+    <string name="note_reader_watch_story_action">Watch story</string>
+    <string name="cd_story_watch_format">Watch %1$s\u2019s story</string>
+    <string name="cd_note_from_format">Note from %1$s</string>
 
     <!-- In-Room Board Games (Yeetalk Style) -->
     <string name="room_board_games_header">Board games</string>

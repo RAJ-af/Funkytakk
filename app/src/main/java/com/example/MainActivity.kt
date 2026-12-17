@@ -873,7 +873,20 @@ class MainActivity : FragmentActivity() {
                                             "onboarding_complete" to true
                                         ),
                                         onSuccess = {
-                                            currentScreen = "onboarding_chat_vault"
+                                            com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(applicationContext)
+                                            lifecycleScope.launch {
+                                                try {
+                                                    com.example.data.StartupPrefsStore.markOnboardingDone(
+                                                        applicationContext,
+                                                        SupabaseSessionManager.getUserId(applicationContext)
+                                                    )
+                                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                    throw ce
+                                                } catch (t: Throwable) {
+                                                    android.util.Log.w("MainActivity", "markOnboardingDone failed: ${t.javaClass.simpleName}")
+                                                }
+                                            }
+                                            currentScreen = "home"
                                         }
                                     )
                                 },
@@ -881,26 +894,19 @@ class MainActivity : FragmentActivity() {
                                     currentScreen = "onboarding_learning_language"
                                 }
                             )
-                            "onboarding_chat_vault" -> OnboardingChatVaultScreen(
-                                onComplete = {
-                                    lifecycleScope.launch {
-                                        try {
-                                            com.example.data.StartupPrefsStore.markOnboardingDone(
-                                                applicationContext,
-                                                SupabaseSessionManager.getUserId(applicationContext)
-                                            )
-                                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                                            throw ce
-                                        } catch (t: Throwable) {
-                                            android.util.Log.w("MainActivity", "markOnboardingDone failed: ${t.javaClass.simpleName}")
-                                        }
-                                    }
-                                    currentScreen = "home"
-                                },
-                                onBack = {
-                                    currentScreen = "onboarding_hobbies"
+                            "onboarding_chat_vault" -> LaunchedEffect(Unit) {
+                                com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(applicationContext)
+                                try {
+                                    com.example.data.StartupPrefsStore.markOnboardingDone(
+                                        applicationContext,
+                                        SupabaseSessionManager.getUserId(applicationContext)
+                                    )
+                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
                                 }
-                            )
+                                currentScreen = "home"
+                            }
                             "home" -> HomeScreen(
                                 viewModel = authViewModel,
                                 onLogoutSuccess = {

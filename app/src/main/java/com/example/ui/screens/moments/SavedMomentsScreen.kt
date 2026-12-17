@@ -143,7 +143,7 @@ fun SavedMomentsScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Saved moments are stored encrypted only on this phone using your Vault key. Uninstalling the app or losing your Vault password will lock or erase them.",
+                        text = "Saved moments are stored encrypted on this device automatically.",
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
                         color = funkyColors.ink
@@ -153,72 +153,11 @@ fun SavedMomentsScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            if (VaultSecurityManager.isVaultLocked() || vaultStatus != VaultStatus.UNLOCKED) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = funkyColors.surface,
-                        border = BorderStroke(1.dp, funkyColors.line),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 420.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(58.dp)
-                                    .clip(CircleShape)
-                                    .background(funkyColors.mango.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = null,
-                                    tint = funkyColors.mango,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                            Text(
-                                text = if (vaultStatus == VaultStatus.NOT_CONFIGURED) "Set Up Vault to Save Moments" else "Vault Locked",
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = funkyColors.ink
-                            )
-                            Text(
-                                text = "Unlock your encrypted Vault to view or manage your saved moments on this device.",
-                                fontSize = 13.sp,
-                                color = funkyColors.mute
-                            )
-                            Button(
-                                onClick = { showVaultDialog = true },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = funkyColors.mango,
-                                    contentColor = funkyColors.onMango
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("saved_moments_unlock_button")
-                            ) {
-                                Text(
-                                    text = if (vaultStatus == VaultStatus.NOT_CONFIGURED) "Set Vault Password" else "Unlock Vault",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            } else if (savedMoments.isEmpty()) {
+            LaunchedEffect(Unit) {
+                VaultSecurityManager.ensureAutoUnlocked(context)
+                SavedMomentsStore.loadIfUnlocked(context)
+            }
+            if (savedMoments.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -282,12 +221,6 @@ fun SavedMomentsScreen(
                 }
             }
         }
-    }
-
-    if (showVaultDialog) {
-        VaultManagementDialogs(
-            onDismissRequest = { showVaultDialog = false }
-        )
     }
 
     activeMomentId?.let { targetId ->

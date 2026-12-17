@@ -2,6 +2,8 @@ package com.example.crypto
 
 import android.content.Context
 import android.util.Log
+import com.example.ActiveUserManager
+import com.example.cloudbackup.CloudBackupEngine
 import com.example.db.EncryptedChatDatabase
 import com.example.db.LocalDmConversation
 import com.example.db.LocalDmMessage
@@ -9,9 +11,10 @@ import com.example.db.LocalDmMessageReaction
 import com.example.db.LocalGroupConversation
 import com.example.db.LocalGroupMessage
 import com.example.db.LocalMessageReaction
+import com.example.repository.EncryptedChatRepository
+import com.example.repository.GroupChatRepository
 import com.example.util.ChatBackupPreferencesManager
 import com.example.util.DriveRestApiClient
-import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -109,11 +112,10 @@ object DriveBackupEngine {
             val accountEmail = ChatBackupPreferencesManager.getDriveAccountName(context)
                 ?: throw IllegalStateException("No Google Account selected for Drive Backup.")
 
-            val firebaseUid = FirebaseAuth.getInstance().currentUser?.uid
-                ?: throw IllegalStateException("User not logged in.")
+            ActiveUserManager.requireActiveUid(context)
 
-            val activeVaultKey = VaultSecurityManager.getVaultKeyForBackgroundBackup(context)
-                ?: throw IllegalStateException("Vault is locked. Password required.")
+            val activeVaultKey = VaultSecurityManager.ensureAutoUnlocked(context)
+                ?: throw IllegalStateException("Please sign in to back up chats.")
 
             onProgress?.invoke(5, "Checking Google Drive storage...")
 
@@ -443,8 +445,9 @@ object DriveBackupEngine {
         accountEmail: String,
         vaultPassword: String
     ): ByteArray = withContext(Dispatchers.IO) {
-        val firebaseUid = FirebaseAuth.getInstance().currentUser?.uid
-            ?: throw IllegalStateException("User not logged in.")
+        val candidateUids = CloudBackupEngine.resolveCandidateUids(context)
+        val headerUid = candidateUids.firstOrNull()
+            ?: ActiveUserManager.requireActiveUid(context)
 
         val existingDriveFiles = DriveRestApiClient.listAppDataFiles(context, accountEmail)
         val headerFile = existingDriveFiles.find { it.name == HEADER_FILE_NAME }
@@ -454,13 +457,17 @@ object DriveBackupEngine {
             val headerBytes = DriveRestApiClient.downloadFileContent(context, accountEmail, headerFile.id)
             val headerJson = String(headerBytes, Charsets.UTF_8)
             masterKey = try {
-                BackupCrypto.unwrapMasterKey(headerJson, vaultPassword, firebaseUid)
+                BackupCrypto.unwrapMasterKeyForAnyUid(headerJson, vaultPassword, candidateUids)
+            } catch (e: IllegalArgumentException) {
+                if (e.message?.contains("another FunkyTalk account", ignoreCase = true) == true) throw e
+                throw IllegalArgumentException("Wrong password")
             } catch (e: Exception) {
+                if (e.message?.contains("another FunkyTalk account", ignoreCase = true) == true) throw e
                 throw IllegalArgumentException("Wrong password")
             }
         } else {
             masterKey = BackupCrypto.loadMasterKeyFromKeystore(context) ?: BackupCrypto.generateMasterKey()
-            val headerObj = BackupCrypto.wrapMasterKey(masterKey, vaultPassword, firebaseUid)
+            val headerObj = BackupCrypto.wrapMasterKey(masterKey, vaultPassword, headerUid)
             val headerBytes = headerObj.toJson().toByteArray(Charsets.UTF_8)
             DriveRestApiClient.uploadSmallFile(
                 context = context,
@@ -472,7 +479,7 @@ object DriveBackupEngine {
         }
 
         BackupCrypto.saveMasterKeyToKeystore(context, masterKey)
-        val vaultKey = VaultSecurityManager.getVaultKeyForBackgroundBackup(context)
+        val vaultKey = VaultSecurityManager.ensureAutoUnlocked(context)
         if (vaultKey != null) {
             BackupCrypto.saveVaultKeyToKeystore(context, vaultKey)
         }
@@ -522,8 +529,9 @@ object DriveBackupEngine {
             val accountEmail = ChatBackupPreferencesManager.getDriveAccountName(context)
                 ?: throw IllegalStateException("No Google Account selected.")
 
-            val firebaseUid = FirebaseAuth.getInstance().currentUser?.uid
-                ?: throw IllegalStateException("User not logged in.")
+            val candidateUids = CloudBackupEngine.resolveCandidateUids(context).ifEmpty {
+                listOf(ActiveUserManager.requireActiveUid(context))
+            }
 
             onProgress?.invoke(5, "Fetching backup files from Google Drive...")
             val driveFiles = DriveRestApiClient.listAppDataFiles(context, accountEmail)
@@ -539,7 +547,7 @@ object DriveBackupEngine {
 
             // 1. Verify UID and unwrap master key BK
             val masterKey = try {
-                BackupCrypto.unwrapMasterKey(headerJson, vaultPassword, firebaseUid)
+                BackupCrypto.unwrapMasterKeyForAnyUid(headerJson, vaultPassword, candidateUids)
             } catch (e: IllegalArgumentException) {
                 if (e.message?.contains("another FunkyTalk account", ignoreCase = true) == true) {
                     throw e
@@ -557,13 +565,8 @@ object DriveBackupEngine {
 
             BackupCrypto.saveMasterKeyToKeystore(context, masterKey)
 
-            // Ensure local vault is configured / unlocked with this password
-            val activeVaultKey = if (!VaultSecurityManager.isVaultConfigured(context)) {
-                VaultSecurityManager.setupVaultWithPassword(context, vaultPassword).getOrThrow()
-            } else {
-                VaultSecurityManager.getActiveVaultKey()
-                    ?: VaultSecurityManager.unlockWithPassword(context, vaultPassword).getOrThrow()
-            }
+            val activeVaultKey = VaultSecurityManager.ensureAutoUnlocked(context)
+                ?: throw IllegalStateException("Please sign in to restore chats.")
 
             onProgress?.invoke(20, "Decrypting backup manifest...")
             val encryptedManifest = DriveRestApiClient.downloadFileContent(context, accountEmail, manifestFile.id)
@@ -780,6 +783,8 @@ object DriveBackupEngine {
                 }
             }
 
+            EncryptedChatRepository.init(context)
+            GroupChatRepository.init(context)
             ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
             onProgress?.invoke(100, "Restore complete!")
             true
@@ -796,8 +801,10 @@ object DriveBackupEngine {
     ): Boolean = withContext(Dispatchers.IO) {
         val accountEmail = ChatBackupPreferencesManager.getDriveAccountName(context)
             ?: throw IllegalStateException("Google Drive not connected.")
-        val firebaseUid = FirebaseAuth.getInstance().currentUser?.uid
-            ?: throw IllegalStateException("User not logged in.")
+        val candidateUids = CloudBackupEngine.resolveCandidateUids(context).ifEmpty {
+            listOf(ActiveUserManager.requireActiveUid(context))
+        }
+        val headerUid = candidateUids.first()
 
         val driveFiles = DriveRestApiClient.listAppDataFiles(context, accountEmail)
         val headerFile = driveFiles.find { it.name == HEADER_FILE_NAME }
@@ -806,8 +813,8 @@ object DriveBackupEngine {
         val headerBytes = DriveRestApiClient.downloadFileContent(context, accountEmail, headerFile.id)
         val headerJson = String(headerBytes, Charsets.UTF_8)
 
-        val masterKey = BackupCrypto.unwrapMasterKey(headerJson, oldPassword, firebaseUid)
-        val newHeader = BackupCrypto.wrapMasterKey(masterKey, newPassword, firebaseUid)
+        val masterKey = BackupCrypto.unwrapMasterKeyForAnyUid(headerJson, oldPassword, candidateUids)
+        val newHeader = BackupCrypto.wrapMasterKey(masterKey, newPassword, headerUid)
         val newHeaderBytes = newHeader.toJson().toByteArray(Charsets.UTF_8)
 
         DriveRestApiClient.deleteFile(context, accountEmail, headerFile.id)

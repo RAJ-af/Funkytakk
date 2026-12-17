@@ -550,10 +550,6 @@ fun UserProfileFeedScreen(
         }
     }
 
-    var showVaultGateDialog by remember { mutableStateOf(false) }
-    var pendingWaveGreeting by remember { mutableStateOf<String?>(null) }
-    val vaultStatus by com.example.crypto.VaultSecurityManager.vaultStatus.collectAsState()
-
     BackHandler(
         enabled = activeFullPost == null &&
             activeFollowerUserId == null &&
@@ -561,8 +557,7 @@ fun UserProfileFeedScreen(
             !showWaveDialog &&
             !showSendGiftSheet &&
             !showReportDialog &&
-            !showBlockConfirmDialog &&
-            !showVaultGateDialog
+            !showBlockConfirmDialog
     ) {
         onBack()
     }
@@ -573,17 +568,10 @@ fun UserProfileFeedScreen(
             onStartChat()
             return
         }
-        if (com.example.crypto.VaultSecurityManager.isVaultLocked() ||
-            vaultStatus != com.example.crypto.VaultStatus.UNLOCKED
-        ) {
-            showWaveDialog = false
-            pendingWaveGreeting = greetingMessage
-            showVaultGateDialog = true
-            return
-        }
         isSendingHi = true
         coroutineScope.launch {
             try {
+                com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(context)
                 val greeting = greetingMessage.ifBlank { "👋 Hi!" }
                 EncryptedChatRepository.init(context)
                 val ready = EncryptedChatRepository.checkRecipientKeyStatus(context, userId)
@@ -621,16 +609,6 @@ fun UserProfileFeedScreen(
         }
     }
 
-    LaunchedEffect(vaultStatus) {
-        if (vaultStatus == com.example.crypto.VaultStatus.UNLOCKED && showVaultGateDialog) {
-            showVaultGateDialog = false
-            val pending = pendingWaveGreeting
-            pendingWaveGreeting = null
-            if (pending != null) {
-                handleSendWave(pending)
-            }
-        }
-    }
 
     // Languages parsing
     val parsedNative = remember(currentNativeLanguages, nativeLanguages) {
@@ -2209,14 +2187,6 @@ fun UserProfileFeedScreen(
             )
         }
 
-        if (showVaultGateDialog) {
-            com.example.ui.screens.chat.VaultManagementDialogs(
-                onDismissRequest = {
-                    showVaultGateDialog = false
-                    pendingWaveGreeting = null
-                }
-            )
-        }
 
         if (showBlockConfirmDialog) {
             BlockUserConfirmDialog(

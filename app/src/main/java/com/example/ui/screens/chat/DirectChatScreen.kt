@@ -233,27 +233,10 @@ fun DirectChatScreen(
     }
 
     val vaultStatus by com.example.crypto.VaultSecurityManager.vaultStatus.collectAsState()
-    var showVaultGateDialog by remember { mutableStateOf(false) }
-    var pendingVaultAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     fun ensureVaultUnlocked(action: () -> Unit) {
-        if (!com.example.crypto.VaultSecurityManager.isVaultLocked() &&
-            vaultStatus == com.example.crypto.VaultStatus.UNLOCKED
-        ) {
-            action()
-        } else {
-            pendingVaultAction = action
-            showVaultGateDialog = true
-        }
-    }
-
-    LaunchedEffect(vaultStatus) {
-        if (vaultStatus == com.example.crypto.VaultStatus.UNLOCKED && showVaultGateDialog) {
-            showVaultGateDialog = false
-            val action = pendingVaultAction
-            pendingVaultAction = null
-            action?.invoke()
-        }
+        com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(context)
+        action()
     }
 
     val listState = rememberLazyListState()
@@ -451,13 +434,8 @@ fun DirectChatScreen(
         }
     }
 
-    LaunchedEffect(partnerUserId, vaultStatus) {
-        if (com.example.crypto.VaultSecurityManager.isVaultLocked() ||
-            vaultStatus != com.example.crypto.VaultStatus.UNLOCKED
-        ) {
-            showVaultGateDialog = true
-            return@LaunchedEffect
-        }
+    LaunchedEffect(partnerUserId) {
+        com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(context)
         try {
             EncryptedChatRepository.init(context)
             currentUserId = SupabaseSessionManager.getUserId(context) ?: ""
@@ -482,7 +460,8 @@ fun DirectChatScreen(
     }
 
     LaunchedEffect(conversationId, vaultStatus) {
-        if (conversationId.isNotBlank() && vaultStatus == com.example.crypto.VaultStatus.UNLOCKED) {
+        com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(context)
+        if (conversationId.isNotBlank()) {
             launch {
                 EncryptedChatRepository.getMessagesFlow(conversationId).collect { msgs ->
                     rawMessages = msgs
@@ -781,9 +760,6 @@ fun DirectChatScreen(
                 selectedMessageIds.clear()
             } else if (selectedMessageForMenu != null) {
                 selectedMessageForMenu = null
-            } else if (showVaultGateDialog) {
-                showVaultGateDialog = false
-                pendingVaultAction = null
             } else {
                 onBack()
             }
@@ -2452,17 +2428,6 @@ fun DirectChatScreen(
             )
         }
 
-        if (showVaultGateDialog || vaultStatus != com.example.crypto.VaultStatus.UNLOCKED) {
-            VaultManagementDialogs(
-                onDismissRequest = {
-                    showVaultGateDialog = false
-                    pendingVaultAction = null
-                    if (com.example.crypto.VaultSecurityManager.isVaultLocked()) {
-                        onBack()
-                    }
-                }
-            )
-        }
 
         if (showBlockConfirmDialog) {
             BlockUserConfirmDialog(

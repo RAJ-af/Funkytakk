@@ -305,7 +305,11 @@ fun ChatsTabContent(
         matchesSearch && matchesFilter
     }
 
-    val isVaultUnlocked = vaultStatus == VaultStatus.UNLOCKED
+    LaunchedEffect(Unit) {
+        VaultSecurityManager.ensureAutoUnlocked(context)
+    }
+
+    val isVaultUnlocked = true
 
     LaunchedEffect(
         showCreateGroupSheet,
@@ -337,9 +341,7 @@ fun ChatsTabContent(
         val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
         LazyColumn(
             state = chatListState,
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(if (isVaultUnlocked) 0.dp else 22.dp),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp)
         ) {
             // Top App Header with Brand/Minimal Title and Options Menu Button
@@ -713,37 +715,6 @@ fun ChatsTabContent(
                                     onOpenSupportChat(null)
                                 }
                             )
-
-                            // 7. Vault Lock option
-                            if (isVaultUnlocked) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(30.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isDark) funkyColors.danger.copy(alpha = 0.18f) else Color(0xFFFEE2E2)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                SoftLockIcon(size = 16.dp, isUnlocked = false)
-                                            }
-                                            Spacer(modifier = Modifier.width(10.dp))
-                                            Text(
-                                                text = "Lock chats vault",
-                                                color = funkyColors.danger,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        showOptionsMenu = false
-                                        VaultSecurityManager.lock()
-                                        Toast.makeText(context, "Chats locked.", Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                            }
 
                             HorizontalDivider(color = funkyColors.line, thickness = 1.dp)
 
@@ -1840,30 +1811,6 @@ fun ChatsTabContent(
             )
         }
 
-        // --- 2. BLUR GLASS OVERLAY & MODERN PASSWORD POPUP (When Vault is Locked / Not Configured) ---
-        AnimatedVisibility(
-            visible = !isVaultUnlocked,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.25f))
-                    .clickable(enabled = true, onClick = {}), // intercepts touch
-                contentAlignment = Alignment.Center
-            ) {
-                when (vaultStatus) {
-                    VaultStatus.NOT_CONFIGURED -> {
-                        ModernSetupPasswordCard()
-                    }
-                    VaultStatus.LOCKED -> {
-                        ModernUnlockPasswordCard()
-                    }
-                    VaultStatus.UNLOCKED -> {}
-                }
-            }
-        }
 
         // --- 4. ARCHIVED CHATS MODAL SHEET ---
         if (showArchivedChatsSheet) {

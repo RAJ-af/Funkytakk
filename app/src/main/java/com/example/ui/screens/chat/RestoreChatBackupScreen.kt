@@ -114,8 +114,6 @@ fun RestoreChatBackupScreen(
             else initialProvider ?: BackupProvider.CLOUD_B2
         )
     }
-    val isCloudZeroPin = cloudEnabled && zeroPinEnabled && selectedProvider == BackupProvider.CLOUD_B2
-
     // Cloud Backup (B2) probe state
     var flagsReady by remember { mutableStateOf(cloudEnabled && zeroPinEnabled) }
     var isCheckingCloud by remember { mutableStateOf(false) }
@@ -123,6 +121,10 @@ fun RestoreChatBackupScreen(
     var noCloudBackupFound by remember { mutableStateOf(false) }
     var isLegacyUnsupportedBackup by remember { mutableStateOf(false) }
     var cloudProbeError by remember { mutableStateOf<String?>(null) }
+
+    val isCloudZeroPin = cloudEnabled &&
+        (zeroPinEnabled || cloudSummary?.keyScheme == CloudBackupEngine.KEY_SCHEME_BACKUP_KEY_V1) &&
+        selectedProvider == BackupProvider.CLOUD_B2
 
     // Google Drive probe state
     var googleAccountName by remember {
@@ -138,7 +140,6 @@ fun RestoreChatBackupScreen(
     var isVerifyingPassword by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    var pendingLocalVaultResetRestore by remember { mutableStateOf<Pair<BackupProvider, ByteArray>?>(null) }
     var showForgotBackupResetDialog by remember { mutableStateOf(false) }
     var showFreshBackupConfirmDialog by remember { mutableStateOf(false) }
     var isStartingFreshBackup by remember { mutableStateOf(false) }
@@ -376,17 +377,9 @@ fun RestoreChatBackupScreen(
                     throw IllegalArgumentException("Wrong password or damaged backup")
                 }
 
-                BackupCrypto.saveMasterKeyToKeystore(context, masterKey)
-                val localVaultReady = if (!VaultSecurityManager.isVaultConfigured(context)) {
-                    VaultSecurityManager.setupVaultWithPassword(context, vaultPasswordInput).isSuccess
-                } else if (VaultSecurityManager.getVaultKeyForBackgroundBackup(context) != null) {
-                    true
-                } else {
-                    VaultSecurityManager.unlockWithPassword(context, vaultPasswordInput).isSuccess
-                }
-
-                if (!localVaultReady) {
-                    pendingLocalVaultResetRestore = provider to masterKey
+                val localKey = VaultSecurityManager.ensureAutoUnlocked(context)
+                if (localKey == null) {
+                    errorMessage = "Please sign in to restore chats."
                     return@launch
                 }
 
@@ -697,7 +690,7 @@ fun RestoreChatBackupScreen(
                         }
                     }
                 } else if (cloudSummary != null) {
-                    if (zeroPinEnabled) {
+                    if (zeroPinEnabled || cloudSummary!!.keyScheme == CloudBackupEngine.KEY_SCHEME_BACKUP_KEY_V1) {
                         ZeroPinRestoreCard(
                             headline = "Backup found: ${cloudSummary!!.dateString}, ${cloudSummary!!.sizeString}",
                             subline = "FunkyTalk Cloud Backup",
@@ -987,71 +980,20 @@ fun RestoreChatBackupScreen(
             }
         }
 
-        val resetPair = pendingLocalVaultResetRestore
-        if (resetPair != null) {
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { pendingLocalVaultResetRestore = null },
-                containerColor = funkyColors.surface,
-                title = {
-                    Text(
-                        text = "Reset Local Chat Lock?",
-                        fontWeight = FontWeight.Bold,
-                        color = funkyColors.ink
-                    )
-                },
-                text = {
-                    Text(
-                        text = "Your backup password is correct, but the local chat lock on this device uses an older password. Reset local lock and restore your cloud backup with this password?",
-                        fontSize = 13.sp,
-                        color = funkyColors.mute,
-                        lineHeight = 18.sp
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            val (provider, masterKey) = resetPair
-                            pendingLocalVaultResetRestore = null
-                            coroutineScope.launch {
-                                isVerifyingPassword = true
-                                try {
-                                    VaultSecurityManager.resetVault(context)
-                                    VaultSecurityManager.setupVaultWithPassword(context, vaultPasswordInput).getOrThrow()
-                                    enqueueValidatedRestore(provider, masterKey)
-                                } catch (e: Exception) {
-                                    errorMessage = "Could not reset local chat lock: ${e.message}"
-                                } finally {
-                                    isVerifyingPassword = false
-                                }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = funkyColors.mango)
-                    ) {
-                        Text("Reset & Restore", color = funkyColors.onMango, fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { pendingLocalVaultResetRestore = null }) {
-                        Text("Cancel", color = funkyColors.mute)
-                    }
-                }
-            )
-        }
-
         if (showForgotBackupResetDialog) {
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { showForgotBackupResetDialog = false },
                 containerColor = funkyColors.surface,
                 title = {
                     Text(
-                        text = "Reset Chat Vault?",
+                        text = "Skip Backup Restore?",
                         fontWeight = FontWeight.Bold,
                         color = funkyColors.danger
                     )
                 },
                 text = {
                     Text(
-                        text = "If you cannot remember your backup password, resetting starts fresh on this device. Your cloud backup file is not deleted if you remember it later.",
+                        text = "If you cannot remember your backup password, you can skip restoring for now and start fresh on this device. Your cloud backup file is not deleted.",
                         fontSize = 13.sp,
                         color = funkyColors.mute,
                         lineHeight = 18.sp
@@ -1061,13 +1003,15 @@ fun RestoreChatBackupScreen(
                     Button(
                         onClick = {
                             showForgotBackupResetDialog = false
-                            VaultSecurityManager.resetVault(context)
+                            BackupCrypto.clearMasterKeyFromKeystore(context)
+                            ChatBackupPreferencesManager.setCachedVaultPassword(context, null)
+                            VaultSecurityManager.ensureAutoUnlocked(context)
                             ChatBackupPreferencesManager.setHasSkippedRestore(context, true)
                             onSkipRestore()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = funkyColors.danger)
                     ) {
-                        Text("Reset & Start Fresh", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Start Fresh", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {

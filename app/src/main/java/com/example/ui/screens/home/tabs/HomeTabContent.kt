@@ -158,6 +158,7 @@ fun HomeTabContent(
             FollowedStoriesAndPresenceRow(
                 currentUserId = currentUserProfile.uid,
                 currentUserAvatarUrl = currentUserProfile.avatar,
+                currentUserCountryCode = currentUserProfile.countryCode ?: "",
                 activeFriendsList = activeFriendsList,
                 authors = storyAuthors,
                 notes = userNotes,

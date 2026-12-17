@@ -215,12 +215,10 @@ object StartupPrefsStore {
         val appCtx = context.applicationContext
         if (ChatBackupPreferencesManager.hasSkippedRestore(appCtx)) return@withContext false
 
-        val isVaultConfigured = com.example.crypto.VaultSecurityManager.isVaultConfigured(appCtx)
-        val localChatsEmpty = if (!isVaultConfigured) {
+        val activeKey = com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(appCtx)
+        val localChatsEmpty = if (activeKey == null) {
             true
         } else {
-            val activeKey = com.example.crypto.VaultSecurityManager.getVaultKeyForBackgroundBackup(appCtx)
-                ?: return@withContext false
             try {
                 val db = com.example.db.EncryptedChatDatabase.getInstance(appCtx, activeKey)
                 db.conversationDao().getAllConversationsList().isEmpty() &&

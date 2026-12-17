@@ -46,18 +46,10 @@ import kotlinx.coroutines.launch
 fun VaultManagementDialogs(
     onDismissRequest: () -> Unit = {}
 ) {
-    val vaultStatus by VaultSecurityManager.vaultStatus.collectAsState()
-
-    when (vaultStatus) {
-        VaultStatus.NOT_CONFIGURED -> {
-            VaultSetupDialog(onDismiss = onDismissRequest)
-        }
-        VaultStatus.LOCKED -> {
-            VaultUnlockDialog(onDismiss = onDismissRequest)
-        }
-        VaultStatus.UNLOCKED -> {
-            // Unlocked and ready
-        }
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        VaultSecurityManager.ensureAutoUnlocked(context)
+        onDismissRequest()
     }
 }
 

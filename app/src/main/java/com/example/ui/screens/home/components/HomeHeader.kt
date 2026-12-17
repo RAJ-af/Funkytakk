@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,7 +30,6 @@ import androidx.compose.ui.unit.sp
 import com.example.NotificationsManager
 import com.example.ui.components.FunkyHeartIcon
 import com.example.ui.components.FunkyHomeIcon
-import com.example.ui.components.FunkyLockIcon
 import com.example.ui.theme.LocalFunkyColors
 import com.example.ui.theme.LocalUiExperiments
 
@@ -284,9 +284,11 @@ fun HomeHeader(
                         .then(if (isModern) Modifier else Modifier.border(1.dp, funkyColors.line, iconShape)),
                     contentAlignment = Alignment.Center
                 ) {
-                    FunkyLockIcon(
-                        color = if (isOnline) funkyColors.ink else funkyColors.mute,
-                        modifier = Modifier.size(if (isModern) 17.dp else 18.dp)
+                    Icon(
+                        imageVector = Icons.Outlined.VpnKey,
+                        contentDescription = null,
+                        tint = if (isOnline) funkyColors.ink else funkyColors.mute,
+                        modifier = Modifier.size(if (isModern) 18.dp else 19.dp)
                     )
                 }
             }

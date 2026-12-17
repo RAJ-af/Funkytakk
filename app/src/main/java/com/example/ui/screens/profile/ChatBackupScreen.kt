@@ -95,6 +95,7 @@ import com.example.AppFlagsRepository
 import com.example.cloudbackup.BackupKeyManager
 import com.example.cloudbackup.CloudBackupEngine
 import com.example.cloudbackup.CloudBackupError
+import com.example.cloudbackup.CloudBackupProbeResult
 import com.example.crypto.BackupCrypto
 import com.example.crypto.DriveBackupEngine
 import com.example.crypto.VaultSecurityManager
@@ -1539,12 +1540,72 @@ fun ChatBackupScreen(
         }
     }
 
-    // Dialog: Protect your backup (First-Time Setup or Vault unlock for Cloud / Drive)
+    // Dialog: Protect your backup (Enter existing backup password or create a new backup password)
     val setupProvider = passwordDialogProvider
     if (setupProvider != null) {
-        val hasVaultConfigured = remember(setupProvider) { VaultSecurityManager.isVaultConfigured(context) }
+        var isCheckingRemoteHeader by remember(setupProvider, driveAccountName) { mutableStateOf(true) }
+        var hasRemoteBackupHeader by remember(setupProvider, driveAccountName) { mutableStateOf(false) }
 
-        if (hasVaultConfigured) {
+        LaunchedEffect(setupProvider, driveAccountName) {
+            isCheckingRemoteHeader = true
+            hasRemoteBackupHeader = try {
+                if (setupProvider == BackupProvider.GOOGLE_DRIVE) {
+                    val email = driveAccountName.orEmpty()
+                    email.isNotBlank() && DriveBackupEngine.hasBackupHeaderOnDrive(context, email)
+                } else {
+                    when (val res = CloudBackupEngine.probeCloudBackup(context)) {
+                        is CloudBackupProbeResult.Found -> !res.summary.headerJson.isNullOrBlank()
+                        else -> false
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                false
+            }
+            isCheckingRemoteHeader = false
+        }
+
+        if (isCheckingRemoteHeader) {
+            AlertDialog(
+                onDismissRequest = {
+                    passwordDialogProvider = null
+                    pendingActionAfterPasswordSetup = null
+                },
+                containerColor = funkyColors.surface,
+                titleContentColor = funkyColors.ink,
+                textContentColor = funkyColors.ink,
+                title = { Text("Checking backup status", fontWeight = FontWeight.Bold, color = funkyColors.ink) },
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.5.dp,
+                            color = funkyColors.mango
+                        )
+                        Text(
+                            text = "Checking encrypted backup header...",
+                            fontSize = 13.sp,
+                            color = funkyColors.mute
+                        )
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            passwordDialogProvider = null
+                            pendingActionAfterPasswordSetup = null
+                        }
+                    ) {
+                        Text("Cancel", color = funkyColors.mute)
+                    }
+                }
+            )
+        } else if (hasRemoteBackupHeader) {
             var enteredPassword by remember { mutableStateOf("") }
             var isPasswordVisible by remember { mutableStateOf(false) }
             var isVerifying by remember { mutableStateOf(false) }
@@ -1624,11 +1685,7 @@ fun ChatBackupScreen(
                                 isVerifying = true
                                 dialogError = null
                                 try {
-                                    val unlockResult = VaultSecurityManager.unlockWithPassword(context, enteredPassword)
-                                    if (unlockResult.isFailure) {
-                                        dialogError = "Wrong password"
-                                        return@launch
-                                    }
+                                    VaultSecurityManager.ensureAutoUnlocked(context)
                                     if (setupProvider == BackupProvider.CLOUD_B2) {
                                         CloudBackupEngine.initializeCloudBackupHeader(context, enteredPassword)
                                         ChatBackupPreferencesManager.setShownCloudPasswordWarning(context, true)
@@ -1850,13 +1907,7 @@ fun ChatBackupScreen(
                                 isSubmitting = true
                                 dialogError = null
                                 try {
-                                    val setupResult = VaultSecurityManager.setupVaultWithPassword(context, newPassword)
-                                    if (setupResult.isFailure) {
-                                        val setupErr = setupResult.exceptionOrNull()
-                                        dialogError = setupErr?.let { mapCloudBackupInitError(it) }
-                                            ?: "Could not create backup password. Please try again."
-                                        return@launch
-                                    }
+                                    VaultSecurityManager.ensureAutoUnlocked(context)
                                     if (setupProvider == BackupProvider.CLOUD_B2) {
                                         CloudBackupEngine.initializeCloudBackupHeader(context, newPassword)
                                         ChatBackupPreferencesManager.setShownCloudPasswordWarning(context, true)

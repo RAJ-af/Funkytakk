@@ -283,8 +283,8 @@ fun GroupChatScreen(
     val vaultStatus by com.example.crypto.VaultSecurityManager.vaultStatus.collectAsState()
 
     // Observe messages and reactions
-    LaunchedEffect(group.id, vaultStatus) {
-        if (vaultStatus != com.example.crypto.VaultStatus.UNLOCKED) return@LaunchedEffect
+    LaunchedEffect(group.id) {
+        com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(context)
         com.example.service.PushNotificationManager.cancelNotificationForChat(context, groupId = group.id)
         GroupChatRepository.markGroupRead(group.id)
         currentUserId = SupabaseSessionManager.getUserId(context) ?: ""
@@ -1935,15 +1935,6 @@ fun GroupChatScreen(
             )
         }
 
-        if (vaultStatus != com.example.crypto.VaultStatus.UNLOCKED) {
-            VaultManagementDialogs(
-                onDismissRequest = {
-                    if (com.example.crypto.VaultSecurityManager.isVaultLocked()) {
-                        onBack()
-                    }
-                }
-            )
-        }
         if (inspectedMemberProfile != null) {
             val (uid, name, avatar) = inspectedMemberProfile!!
             Dialog(

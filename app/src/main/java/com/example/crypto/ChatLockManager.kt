@@ -140,19 +140,13 @@ object ChatLockManager {
     }
 
     fun isChatLockEnabled(context: Context, uid: String? = ActiveUserManager.getActiveUid(context)): Boolean {
-        val resolvedUid = uid ?: return true
-        return getPrefs(context, resolvedUid).getBoolean(PREF_LOCK_ENABLED, true)
+        return false
     }
 
     fun setChatLockEnabled(context: Context, enabled: Boolean) {
         val uid = ActiveUserManager.getActiveUid(context) ?: return
-        getPrefs(context, uid).edit().putBoolean(PREF_LOCK_ENABLED, enabled).apply()
-        if (!enabled && !is14DayPasswordExpired(context, uid)) {
-            val existingKey = VaultSecurityManager.getInMemoryVaultKey() ?: unwrapRememberedVaultKey(context, uid)
-            if (existingKey != null) {
-                VaultSecurityManager.commitUnlockedVaultKey(context, existingKey, uid, markActive = true)
-            }
-        }
+        getPrefs(context, uid).edit().putBoolean(PREF_LOCK_ENABLED, false).apply()
+        VaultSecurityManager.ensureAutoUnlocked(context, uid)
         refreshState(context, uid)
     }
 
@@ -192,16 +186,16 @@ object ChatLockManager {
     }
 
     fun is14DayPasswordExpired(context: Context, uid: String? = ActiveUserManager.getActiveUid(context)): Boolean {
-        val resolvedUid = uid ?: return true
-        val lastCheck = getPrefs(context, resolvedUid).getLong(PREF_LAST_PASSWORD_WALL_MS, 0L)
-        if (lastCheck <= 0L) return true
-        val elapsed = System.currentTimeMillis() - lastCheck
-        return elapsed < 0L || elapsed >= PASSWORD_MAX_AGE_MS
+        return false
     }
 
     fun hasRememberedVaultKey(context: Context, uid: String? = ActiveUserManager.getActiveUid(context)): Boolean {
         val resolvedUid = uid ?: return false
         return !getPrefs(context, resolvedUid).getString(PREF_WRAPPED_VAULT_KEY, null).isNullOrBlank()
+    }
+
+    internal fun tryUnwrapLegacyRememberedKey(context: Context, uid: String): ByteArray? {
+        return unwrapRememberedVaultKey(context, uid)
     }
 
     /**
@@ -231,106 +225,15 @@ object ChatLockManager {
         refreshState(context, uid)
     }
 
-    /**
-     * Evaluates whether cold start or foreground resume can silently restore the remembered Keystore key
-     * within the user's chosen "Ask again" window (or when Lock Chats is OFF), without weakening the 14-day rule.
-     *
-     * Returns unwrapped vaultKey if silent unlock is permitted; null if UI unlock is required.
-     */
     fun trySilentUnlockOnStartOrInit(context: Context, uid: String): ByteArray? {
-        if (!VaultSecurityManager.isVaultConfigured(context)) return null
-        val prefs = getPrefs(context, uid)
-        if (is14DayPasswordExpired(context, uid)) {
-            refreshState(context, uid)
-            return null
-        }
-        if (checkAndMarkBiometricChanges(context, uid)) {
-            refreshState(context, uid)
-            return null
-        }
-
-        val wrappedKey = unwrapRememberedVaultKey(context, uid) ?: run {
-            refreshState(context, uid)
-            return null
-        }
-
-        val lockEnabled = prefs.getBoolean(PREF_LOCK_ENABLED, true)
-        if (!lockEnabled) {
-            markUnlockedTimestamp(context, uid)
-            refreshState(context, uid)
-            return wrappedKey
-        }
-
-        val mode = LockAskAgainMode.fromPref(prefs.getString(PREF_ASK_AGAIN_MODE, null))
-        if (mode == LockAskAgainMode.EVERY_TIME) {
-            wrappedKey.fill(0)
-            refreshState(context, uid)
-            return null
-        }
-
-        val savedBoot = prefs.getInt(PREF_LAST_BOOT_COUNT, -1)
-        val currentBoot = readBootCount(context)
-        val lastActiveElapsed = prefs.getLong(PREF_LAST_ACTIVE_ELAPSED_MS, -1L)
-        val nowElapsed = SystemClock.elapsedRealtime()
-
-        val sameBoot = savedBoot >= 0 && currentBoot >= 0 && savedBoot == currentBoot
-        if (sameBoot && lastActiveElapsed > 0L && nowElapsed >= lastActiveElapsed) {
-            val awayMs = nowElapsed - lastActiveElapsed
-            if (awayMs < mode.timeoutMs) {
-                markUnlockedTimestamp(context, uid)
-                refreshState(context, uid)
-                return wrappedKey
-            }
-        }
-
-        wrappedKey.fill(0)
+        val key = VaultSecurityManager.ensureAutoUnlocked(context, uid)
         refreshState(context, uid)
-        return null
+        return key
     }
 
     fun onAppForegrounded(context: Context) {
         val uid = ActiveUserManager.getActiveUid(context) ?: return
-        if (!VaultSecurityManager.isVaultConfigured(context)) {
-            refreshState(context, uid)
-            return
-        }
-
-        if (is14DayPasswordExpired(context, uid) || checkAndMarkBiometricChanges(context, uid)) {
-            VaultSecurityManager.lock()
-            refreshState(context, uid)
-            return
-        }
-
-        val lockEnabled = isChatLockEnabled(context, uid)
-        if (!lockEnabled) {
-            if (!VaultSecurityManager.isUnlocked()) {
-                val restored = unwrapRememberedVaultKey(context, uid)
-                if (restored != null) {
-                    VaultSecurityManager.commitUnlockedVaultKey(context, restored, uid, markActive = true)
-                }
-            }
-            refreshState(context, uid)
-            return
-        }
-
-        val prefs = getPrefs(context, uid)
-        val mode = getAskAgainMode(context, uid)
-        val lastElapsed = prefs.getLong(PREF_LAST_ACTIVE_ELAPSED_MS, -1L)
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val awayMs = if (lastElapsed > 0L && nowElapsed >= lastElapsed) {
-            nowElapsed - lastElapsed
-        } else {
-            Long.MAX_VALUE
-        }
-
-        val shouldLock = when (mode) {
-            LockAskAgainMode.EVERY_TIME -> lastElapsed > 0L
-            LockAskAgainMode.AFTER_5_MIN, LockAskAgainMode.AFTER_1_HOUR -> awayMs >= mode.timeoutMs
-        }
-
-        if (shouldLock && VaultSecurityManager.isUnlocked()) {
-            VaultSecurityManager.lock()
-        }
+        VaultSecurityManager.ensureAutoUnlocked(context, uid)
         refreshState(context, uid)
     }
 
@@ -355,16 +258,8 @@ object ChatLockManager {
     fun prepareLevel1Unlock(context: Context): Result<ByteArray> {
         val uid = ActiveUserManager.getActiveUid(context)
             ?: return Result.failure(IllegalStateException("No active account"))
-        if (is14DayPasswordExpired(context, uid)) {
-            refreshState(context, uid)
-            return Result.failure(IllegalStateException("14-day vault password verification is required"))
-        }
-        if (checkAndMarkBiometricChanges(context, uid)) {
-            refreshState(context, uid)
-            return Result.failure(IllegalStateException("Biometrics changed on this device. Please verify your vault password."))
-        }
-        val unwrapped = unwrapRememberedVaultKey(context, uid)
-            ?: return Result.failure(IllegalStateException("No remembered vault key available. Please verify your vault password."))
+        val unwrapped = VaultSecurityManager.ensureAutoUnlocked(context, uid)
+            ?: return Result.failure(IllegalStateException("Could not unlock local E2EE key."))
         return Result.success(unwrapped)
     }
 
@@ -374,10 +269,6 @@ object ChatLockManager {
         refreshState(context, uid)
     }
 
-    /**
-     * Unlocks VaultSecurityManager using the Keystore-wrapped vault key after Level 1 (Biometric/PIN)
-     * succeeds. Rejects if 14-day password check is due or biometrics changed.
-     */
     fun unlockWithKeystoreAfterLevel1(context: Context): Result<ByteArray> {
         val prepared = prepareLevel1Unlock(context)
         prepared.onSuccess { key ->
@@ -387,47 +278,22 @@ object ChatLockManager {
     }
 
     fun resolveUnlockRequirement(context: Context, uid: String? = ActiveUserManager.getActiveUid(context)): UnlockRequirement {
-        if (!VaultSecurityManager.isVaultConfigured(context)) {
-            return UnlockRequirement.SETUP_REQUIRED
-        }
-        if (VaultSecurityManager.isUnlocked()) {
-            return UnlockRequirement.ALREADY_UNLOCKED
-        }
-        val resolvedUid = uid ?: return UnlockRequirement.LEVEL_2_VAULT_PASSWORD
-        if (is14DayPasswordExpired(context, resolvedUid)) {
-            return UnlockRequirement.LEVEL_2_VAULT_PASSWORD
-        }
-        if (!hasRememberedVaultKey(context, resolvedUid)) {
-            return UnlockRequirement.LEVEL_2_VAULT_PASSWORD
-        }
-        if (checkAndMarkBiometricChanges(context, resolvedUid)) {
-            return UnlockRequirement.LEVEL_2_VAULT_PASSWORD
-        }
-        if (!hasScreenLockOrBiometric(context)) {
-            return UnlockRequirement.LEVEL_2_VAULT_PASSWORD
-        }
-        return if (isChatLockEnabled(context, resolvedUid)) {
-            UnlockRequirement.LEVEL_1_BIOMETRIC_OR_DEVICE_CREDENTIAL
-        } else {
-            UnlockRequirement.LEVEL_2_VAULT_PASSWORD
-        }
+        return if (uid.isNullOrBlank()) UnlockRequirement.SETUP_REQUIRED else UnlockRequirement.ALREADY_UNLOCKED
     }
 
     fun refreshState(context: Context, uid: String? = ActiveUserManager.getActiveUid(context)) {
         val resolvedUid = uid
         val prefs = resolvedUid?.let { getPrefs(context, it) }
-        val expired = resolvedUid?.let { is14DayPasswordExpired(context, it) } ?: true
-        val bioChanged = prefs?.getBoolean(PREF_BIO_CHANGED_FLAG, false) ?: false
         val requirement = resolveUnlockRequirement(context, resolvedUid)
         _uiState.value = ChatLockUiState(
-            isChatLockEnabled = prefs?.getBoolean(PREF_LOCK_ENABLED, true) ?: true,
+            isChatLockEnabled = false,
             askAgainMode = LockAskAgainMode.fromPref(prefs?.getString(PREF_ASK_AGAIN_MODE, null)),
             lastPasswordCheckWallMs = prefs?.getLong(PREF_LAST_PASSWORD_WALL_MS, 0L) ?: 0L,
-            is14DayPasswordExpired = expired,
+            is14DayPasswordExpired = false,
             hasRememberedKey = resolvedUid?.let { hasRememberedVaultKey(context, it) } ?: false,
             hasScreenLockOrBiometric = hasScreenLockOrBiometric(context),
             hasStrongBiometric = hasStrongBiometric(context),
-            biometricEnrollmentChanged = bioChanged,
+            biometricEnrollmentChanged = false,
             requirement = requirement
         )
     }

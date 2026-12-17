@@ -2591,31 +2591,11 @@ fun MomentsV2FeedViewerDialog(
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val vaultStatus by VaultSecurityManager.vaultStatus.collectAsState()
     val savedIds by SavedMomentsStore.savedIds.collectAsState()
-    var showVaultGateDialog by remember { mutableStateOf(false) }
-    var pendingBookmarkMoment by remember { mutableStateOf<MomentDto?>(null) }
 
-    LaunchedEffect(vaultStatus) {
-        if (vaultStatus == VaultStatus.UNLOCKED) {
-            SavedMomentsStore.loadIfUnlocked(context)
-            val pending = pendingBookmarkMoment
-            if (pending != null) {
-                pendingBookmarkMoment = null
-                showVaultGateDialog = false
-                val nextState = SavedMomentsStore.toggleSave(context, pending)
-                if (nextState != null) {
-                    onBookmarkToggled(pending.id, nextState)
-                    Toast.makeText(
-                        context,
-                        if (nextState) "Saved to encrypted bookmarks" else "Removed from Saved Moments",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            } else {
-                showVaultGateDialog = false
-            }
-        }
+    LaunchedEffect(Unit) {
+        VaultSecurityManager.ensureAutoUnlocked(context)
+        SavedMomentsStore.loadIfUnlocked(context)
     }
 
     val blockedUserIds by com.example.repository.BlockRepository.blockedUserIds.collectAsState()
@@ -2725,7 +2705,6 @@ fun MomentsV2FeedViewerDialog(
                 activeVideoUrl != null ||
                 previewImagesState != null ||
                 reportingMoment != null ||
-                showVaultGateDialog ||
                 showTopMenu
 
             VerticalPager(
@@ -2830,25 +2809,21 @@ fun MomentsV2FeedViewerDialog(
                         }
                     },
                     onToggleBookmark = {
-                        if (VaultSecurityManager.isVaultLocked() || vaultStatus != VaultStatus.UNLOCKED) {
-                            pendingBookmarkMoment = moment
-                            showVaultGateDialog = true
+                        VaultSecurityManager.ensureAutoUnlocked(context)
+                        val nextState = SavedMomentsStore.toggleSave(context, moment)
+                        if (nextState != null) {
+                            onBookmarkToggled(moment.id, nextState)
+                            Toast.makeText(
+                                context,
+                                if (nextState) "Saved to encrypted bookmarks" else "Removed from Saved Moments",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         } else {
-                            val nextState = SavedMomentsStore.toggleSave(context, moment)
-                            if (nextState != null) {
-                                onBookmarkToggled(moment.id, nextState)
-                                Toast.makeText(
-                                    context,
-                                    if (nextState) "Saved to encrypted bookmarks" else "Removed from Saved Moments",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    "Could not update saved moment.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            Toast.makeText(
+                                context,
+                                "Could not update saved moment.",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
                     onShare = {
@@ -3120,12 +3095,4 @@ fun MomentsV2FeedViewerDialog(
         )
     }
 
-    if (showVaultGateDialog) {
-        VaultManagementDialogs(
-            onDismissRequest = {
-                showVaultGateDialog = false
-                pendingBookmarkMoment = null
-            }
-        )
-    }
 }

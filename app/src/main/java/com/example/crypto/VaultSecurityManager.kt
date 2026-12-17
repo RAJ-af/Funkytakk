@@ -145,86 +145,93 @@ object VaultSecurityManager {
     }
 
     /**
-     * Strictly returns the unlocked in-memory vault key during foreground chat usage,
-     * never silently bypassing [ChatLockManager] lock policies.
+     * Automatically provisions or restores the per-user 32-byte SQLCipher key from Android Keystore
+     * (migrating any legacy remembered ChatLockManager key seamlessly so existing chats remain readable)
+     * and marks the vault UNLOCKED without user-facing password lock gates.
+     */
+    @Synchronized
+    fun ensureAutoUnlocked(context: Context, explicitUid: String? = null): ByteArray? {
+        val appCtx = context.applicationContext
+        val uid = explicitUid?.takeIf { it.isNotBlank() } ?: resolveUid(appCtx) ?: return null
+
+        val inMemory = activeVaultKey
+        if (inMemory != null && activeKeyUid == uid && inMemory.size == 32) {
+            if (_vaultStatus.value != VaultStatus.UNLOCKED) {
+                _vaultStatus.value = VaultStatus.UNLOCKED
+            }
+            return inMemory
+        }
+
+        if (activeKeyUid != null && activeKeyUid != uid) {
+            activeVaultKey?.fill(0)
+            activeVaultKey = null
+            activeKeyUid = null
+            com.example.data.SavedMomentsStore.clearMemoryCache()
+        }
+
+        val resolvedKey = BackupCrypto.loadVaultKeyFromKeystore(appCtx, uid)?.takeIf { it.size == 32 }
+            ?: ChatLockManager.tryUnwrapLegacyRememberedKey(appCtx, uid)?.takeIf { it.size == 32 }?.also { legacy ->
+                BackupCrypto.saveVaultKeyToKeystore(appCtx, legacy, uid)
+            }
+            ?: ByteArray(32).also { SecureRandom().nextBytes(it) }.also { freshKey ->
+                BackupCrypto.saveVaultKeyToKeystore(appCtx, freshKey, uid)
+            }
+
+        val prefs = getPrefsForUid(appCtx, uid)
+        if (!prefs.getBoolean(PREF_IS_CONFIGURED, false)) {
+            prefs.edit().putBoolean(PREF_IS_CONFIGURED, true).apply()
+        }
+
+        activeVaultKey = resolvedKey
+        activeKeyUid = uid
+        _vaultStatus.value = VaultStatus.UNLOCKED
+        ChatLockManager.markUnlockedTimestamp(appCtx, uid)
+        return resolvedKey
+    }
+
+    /**
+     * Returns the unlocked 32-byte SQLCipher key for the active user, auto-unlocking from
+     * Android Keystore when a valid [context] is available.
      */
     fun getActiveVaultKey(context: Context? = null): ByteArray? {
         val currentUid = resolveUid(context)
-        if (activeVaultKey != null) {
+        val inMemory = activeVaultKey
+        if (inMemory != null) {
             if (currentUid == null || activeKeyUid == currentUid) {
-                return activeVaultKey
+                return inMemory
             }
             lock()
+        }
+        if (context != null && currentUid != null) {
+            return ensureAutoUnlocked(context, currentUid)
         }
         return null
     }
 
     /**
-     * Used exclusively by unattended background WorkManager backup jobs (`DriveBackupEngine`)
-     * so scheduled backups can run when the foreground vault is locked.
+     * Used by background WorkManager backup jobs and UI backup triggers.
      */
     fun getVaultKeyForBackgroundBackup(context: Context): ByteArray? {
-        getActiveVaultKey(context)?.let { return it }
-        val uid = resolveUid(context) ?: return null
-        return BackupCrypto.loadVaultKeyFromKeystore(context, uid)
+        return getActiveVaultKey(context) ?: ensureAutoUnlocked(context)
     }
 
     /**
-     * Provides a 32-byte SQLCipher DB key during Zero-PIN cloud restore on a brand new device
-     * before the user has configured their local chat lock password. Leaves [isVaultConfigured] false
-     * so local chat password setup still runs normally later and adopts this same DB key.
+     * Provides a 32-byte SQLCipher DB key during restore on any device.
      */
     fun getOrCreateRestoreDbKeyIfUnconfigured(context: Context): ByteArray? {
-        getVaultKeyForBackgroundBackup(context)?.let { return it }
-        val uid = resolveUid(context)
-        if (uid == null) {
-            Log.e("FT_RESTORE", "getOrCreateRestoreDbKeyIfUnconfigured: activeUid is null")
-            return null
-        }
-        if (isVaultConfigured(context)) {
-            Log.w("FT_RESTORE", "getOrCreateRestoreDbKeyIfUnconfigured: vault already configured & locked for uid present")
-            return null
-        }
-        val freshKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        BackupCrypto.saveVaultKeyToKeystore(context, freshKey, uid)
-        Log.i("FT_RESTORE", "getOrCreateRestoreDbKeyIfUnconfigured: generated fresh local SQLCipher key")
-        return freshKey
+        return ensureAutoUnlocked(context)
     }
 
     fun init(context: Context) {
-        val uid = resolveUid(context)
+        val appCtx = context.applicationContext
+        val uid = resolveUid(appCtx)
         if (uid == null) {
             lock()
-            ChatLockManager.refreshState(context, null)
+            ChatLockManager.refreshState(appCtx, null)
             return
         }
-        if (activeKeyUid != null && activeKeyUid != uid) {
-            lock()
-        }
-        if (!isVaultConfigured(context)) {
-            activeVaultKey?.fill(0)
-            activeVaultKey = null
-            activeKeyUid = null
-            _vaultStatus.value = VaultStatus.NOT_CONFIGURED
-            ChatLockManager.refreshState(context, uid)
-        } else if (activeVaultKey != null && activeKeyUid == uid) {
-            if (ChatLockManager.is14DayPasswordExpired(context, uid)) {
-                lock()
-            } else {
-                _vaultStatus.value = VaultStatus.UNLOCKED
-            }
-            ChatLockManager.refreshState(context, uid)
-        } else {
-            val silentKey = ChatLockManager.trySilentUnlockOnStartOrInit(context, uid)
-            if (silentKey != null) {
-                activeVaultKey = silentKey
-                activeKeyUid = uid
-                _vaultStatus.value = VaultStatus.UNLOCKED
-            } else {
-                _vaultStatus.value = VaultStatus.LOCKED
-            }
-            ChatLockManager.refreshState(context, uid)
-        }
+        ensureAutoUnlocked(appCtx, uid)
+        ChatLockManager.refreshState(appCtx, uid)
     }
 
     /**

@@ -128,19 +128,19 @@ class ChatRestoreWorker(
                 .onFailure { Log.w(RESTORE_TAG, "worker flags refresh skipped: ${it.javaClass.simpleName}: ${it.message}") }
         }
         val zeroPinCloudRestore = sourceProvider == BackupProvider.CLOUD_B2 &&
-            AppFlagsRepository.flags.value.cloudBackupEnabled &&
-            AppFlagsRepository.flags.value.zeroPinBackupEnabled
+            AppFlagsRepository.flags.value.cloudBackupEnabled
 
         val vaultPassword = inputData.getString(KEY_VAULT_PASSWORD)
             ?: ChatBackupPreferencesManager.getCachedVaultPassword(appContext)
 
         if (!zeroPinCloudRestore && vaultPassword.isNullOrBlank()) {
-            Log.e(RESTORE_TAG, "worker abort: missing vault password for non-zero-pin restore")
-            RestoreProgressTracker.fail("Vault password is required to decrypt backup.")
-            return Result.failure(workDataOf(KEY_ERROR to "Missing vault password"))
+            Log.e(RESTORE_TAG, "worker abort: missing vault password for restore")
+            RestoreProgressTracker.fail("Backup password is required to decrypt backup.")
+            return Result.failure(workDataOf(KEY_ERROR to "Missing backup password"))
         }
 
         return try {
+            com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(appContext)
             try {
                 setForeground(createForegroundInfo(0))
             } catch (ce: CancellationException) {

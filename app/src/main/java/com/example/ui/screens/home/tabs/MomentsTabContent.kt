@@ -73,30 +73,11 @@ fun MomentsTabContent(
     val coroutineScope = rememberCoroutineScope()
     val funkyColors = LocalFunkyColors.current
     val isAppDark = LocalAppDarkTheme.current
-    val vaultStatus by com.example.crypto.VaultSecurityManager.vaultStatus.collectAsState()
     val bookmarkedIds by com.example.data.SavedMomentsStore.savedIds.collectAsState()
-    var showVaultGateDialog by remember { mutableStateOf(false) }
-    var pendingBookmarkMoment by remember { mutableStateOf<MomentDto?>(null) }
 
-    LaunchedEffect(vaultStatus) {
-        if (vaultStatus == com.example.crypto.VaultStatus.UNLOCKED) {
-            com.example.data.SavedMomentsStore.loadIfUnlocked(context)
-            val pending = pendingBookmarkMoment
-            if (pending != null) {
-                pendingBookmarkMoment = null
-                showVaultGateDialog = false
-                val savedNow = com.example.data.SavedMomentsStore.toggleSave(context, pending)
-                if (savedNow != null) {
-                    Toast.makeText(
-                        context,
-                        if (savedNow) "Saved to encrypted bookmarks" else "Removed from Saved Moments",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            } else {
-                showVaultGateDialog = false
-            }
-        }
+    LaunchedEffect(Unit) {
+        com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(context)
+        com.example.data.SavedMomentsStore.loadIfUnlocked(context)
     }
 
     val isOnline by com.example.ui.components.AppNetworkManager.isOnline.collectAsState()
@@ -164,8 +145,7 @@ fun MomentsTabContent(
             !showSavedMomentsScreen &&
             inspectedAuthor == null &&
             !showCommentsSheet &&
-            reportingMoment == null &&
-            !showVaultGateDialog
+            reportingMoment == null
     ) {
         isClearScreenMode = false
     }
@@ -329,8 +309,7 @@ fun MomentsTabContent(
         showSavedMomentsScreen ||
         inspectedAuthor != null ||
         reportingMoment != null ||
-        activeVideoUrl != null ||
-        showVaultGateDialog
+        activeVideoUrl != null
 
     LaunchedEffect(verticalPagerState.currentPage, visibleFeedItems.size, selectedTab) {
         val count = visibleFeedItems.size
@@ -536,26 +515,20 @@ fun MomentsTabContent(
                             },
                             onToggleLike = { performToggleLike(moment) },
                             onToggleBookmark = {
-                                if (com.example.crypto.VaultSecurityManager.isVaultLocked() ||
-                                    vaultStatus != com.example.crypto.VaultStatus.UNLOCKED
-                                ) {
-                                    pendingBookmarkMoment = moment
-                                    showVaultGateDialog = true
+                                com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(context)
+                                val savedNow = com.example.data.SavedMomentsStore.toggleSave(context, moment)
+                                if (savedNow != null) {
+                                    Toast.makeText(
+                                        context,
+                                        if (savedNow) "Saved to encrypted bookmarks" else "Removed from Saved Moments",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 } else {
-                                    val savedNow = com.example.data.SavedMomentsStore.toggleSave(context, moment)
-                                    if (savedNow != null) {
-                                        Toast.makeText(
-                                            context,
-                                            if (savedNow) "Saved to encrypted bookmarks" else "Removed from Saved Moments",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            "Could not update saved moment.",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
+                                    Toast.makeText(
+                                        context,
+                                        "Could not update saved moment.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             },
                             onShare = {
@@ -1049,14 +1022,6 @@ fun MomentsTabContent(
         )
     }
 
-    if (showVaultGateDialog) {
-        com.example.ui.screens.chat.VaultManagementDialogs(
-            onDismissRequest = {
-                showVaultGateDialog = false
-                pendingBookmarkMoment = null
-            }
-        )
-    }
 
     if (showSavedMomentsScreen) {
         com.example.ui.screens.moments.SavedMomentsScreen(
