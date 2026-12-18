@@ -857,25 +857,10 @@ fun LevelUpCelebrationOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(accentColor, funkyColors.secondaryAccent)
-                                    )
-                                )
-                                .border(2.dp, Color.White.copy(alpha = 0.65f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Lv ${result.status.level}",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Color.White
-                            )
-                        }
+                        RoyalLevelBadge(
+                            level = result.status.level,
+                            badgeWidth = 104.dp
+                        )
 
                         Text(
                             text = "Level Up!",
@@ -991,27 +976,18 @@ fun ProfileLevelCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = "Level",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = funkyColors.mute
+                    RoyalLevelBadge(
+                        level = status.level,
+                        badgeWidth = 52.dp
                     )
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = accentColor.copy(alpha = if (funkyColors.isDark) 0.16f else 0.14f),
-                        border = BorderStroke(0.8.dp, readableAccent.copy(alpha = 0.38f))
-                    ) {
-                        Text(
-                            text = "Lv ${status.level} · ${status.title}",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (funkyColors.isDark) funkyColors.ink else readableAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.5.dp)
-                        )
-                    }
+                    Text(
+                        text = status.title,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (funkyColors.isDark) funkyColors.ink else readableAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))

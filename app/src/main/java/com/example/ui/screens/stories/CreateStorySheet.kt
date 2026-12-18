@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -52,7 +54,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -215,13 +219,23 @@ fun CreateStorySheet(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { win ->
+                WindowCompat.setDecorFitsSystemWindows(win, false)
+                @Suppress("DEPRECATION")
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+            }
+        }
         BackHandler(enabled = true, onBack = onDismiss)
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(StudioBg)
         ) {
+            val isCompactViewport = maxHeight < 660.dp
+
             // Ambient 3D Studio Lighting Orbs
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
@@ -254,8 +268,8 @@ fun CreateStorySheet(
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp, vertical = if (isCompactViewport) 6.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isCompactViewport) 8.dp else 10.dp)
             ) {
                 // Pinned Instagram Top Bar: Close | Title | Top glossy Share Pill (ZERO "Connecting" text)
                 Row(
@@ -398,6 +412,7 @@ fun CreateStorySheet(
                             if (photoUri == null) {
                                 Insta3DPickerStage(
                                     isVideo = false,
+                                    isCompact = isCompactViewport,
                                     headline = stringResource(R.string.story_insta_photo_headline),
                                     subtitle = stringResource(R.string.story_option_gallery),
                                     cameraLabel = stringResource(R.string.story_insta_camera_card),
@@ -436,11 +451,13 @@ fun CreateStorySheet(
                             }
                         }
 
-                        StoryCaptionInput(
-                            caption = caption,
-                            accentColor = funkyColors.mango,
-                            onCaptionChange = { caption = it }
-                        )
+                        if (photoUri != null) {
+                            StoryCaptionInput(
+                                caption = caption,
+                                accentColor = funkyColors.mango,
+                                onCaptionChange = { caption = it }
+                            )
+                        }
 
                         if (inlineNotice != null) {
                             StoryInlineAlertBanner(message = inlineNotice!!)
@@ -465,6 +482,7 @@ fun CreateStorySheet(
                             if (videoUri == null) {
                                 Insta3DPickerStage(
                                     isVideo = true,
+                                    isCompact = isCompactViewport,
                                     headline = stringResource(R.string.story_insta_video_headline),
                                     subtitle = stringResource(R.string.story_video_too_long),
                                     cameraLabel = stringResource(R.string.story_insta_video_cam_card),
@@ -504,11 +522,13 @@ fun CreateStorySheet(
                             }
                         }
 
-                        StoryCaptionInput(
-                            caption = caption,
-                            accentColor = funkyColors.mango,
-                            onCaptionChange = { caption = it }
-                        )
+                        if (videoUri != null) {
+                            StoryCaptionInput(
+                                caption = caption,
+                                accentColor = funkyColors.mango,
+                                onCaptionChange = { caption = it }
+                            )
+                        }
 
                         if (inlineNotice != null) {
                             StoryInlineAlertBanner(message = inlineNotice!!)
@@ -644,6 +664,7 @@ fun CreateStorySheet(
 @Composable
 private fun Insta3DPickerStage(
     isVideo: Boolean,
+    isCompact: Boolean,
     headline: String,
     subtitle: String,
     cameraLabel: String,
@@ -664,21 +685,21 @@ private fun Insta3DPickerStage(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = 18.dp, vertical = if (isCompact) 12.dp else 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             if (isVideo) {
-                Story3DVideoReelOrb(size = 76.dp)
+                Story3DVideoReelOrb(size = if (isCompact) 54.dp else 70.dp)
             } else {
-                Story3DCameraOrb(size = 76.dp)
+                Story3DCameraOrb(size = if (isCompact) 54.dp else 70.dp)
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(if (isCompact) 8.dp else 12.dp))
 
             Text(
                 text = headline,
-                fontSize = 18.sp,
+                fontSize = if (isCompact) 16.sp else 18.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
                 textAlign = TextAlign.Center
@@ -686,13 +707,13 @@ private fun Insta3DPickerStage(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color.White.copy(alpha = 0.64f),
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(if (isCompact) 14.dp else 20.dp))
 
             // Two 3D Glass Tile Cards (Instagram-style Gallery / Camera grid)
             Row(
@@ -702,7 +723,7 @@ private fun Insta3DPickerStage(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 112.dp)
+                        .heightIn(min = if (isCompact) 92.dp else 108.dp)
                         .shadow(8.dp, RoundedCornerShape(22.dp))
                         .clip(RoundedCornerShape(22.dp))
                         .background(
@@ -737,7 +758,7 @@ private fun Insta3DPickerStage(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 112.dp)
+                        .heightIn(min = if (isCompact) 92.dp else 108.dp)
                         .shadow(8.dp, RoundedCornerShape(22.dp))
                         .clip(RoundedCornerShape(22.dp))
                         .background(

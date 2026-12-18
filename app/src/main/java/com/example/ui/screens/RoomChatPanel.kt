@@ -141,13 +141,13 @@ fun RoomChatPanel(
     val bubbleBg = when {
         isOverLiveVideo -> Color(0x52090E18)
         currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0x4D0A0E1A)
-        currentTheme.isDark -> Color(0x45090E1A)
+        currentTheme.isDark -> Color(0x3D080E1C)
         else -> Color.White.copy(alpha = 0.44f)
     }
     val bubbleBorder = when {
         isOverLiveVideo -> Color.White.copy(alpha = 0.16f)
         currentTheme.isNeonLuxe && currentTheme.isDark -> Color.White.copy(alpha = 0.14f)
-        currentTheme.isDark -> Color.White.copy(alpha = 0.12f)
+        currentTheme.isDark -> Color.White.copy(alpha = 0.10f)
         else -> Color.White.copy(alpha = 0.56f)
     }
     val giftBg = if (isDarkSurface) Color(0x57231628) else Color(0xFFFFF1F2).copy(alpha = 0.60f)

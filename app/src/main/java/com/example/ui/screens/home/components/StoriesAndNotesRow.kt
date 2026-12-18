@@ -83,19 +83,15 @@ import com.example.stories.StoriesNotesRepository
 import com.example.stories.StoryAuthor
 import com.example.stories.UserNote
 import com.example.ui.components.CircleFlag
+import com.example.ui.components.CircularPageFoldShape
 import com.example.ui.components.FunkyPlusIcon
+import com.example.ui.components.StoryPageFoldOverlay
+import com.example.ui.components.StoryWatchPink
 import com.example.ui.components.UserAvatarImage
 import com.example.ui.screens.home.models.FollowedFriend
 import com.example.ui.theme.LocalAppDarkTheme
 import com.example.ui.theme.LocalFunkyColors
 import kotlinx.coroutines.launch
-
-private val WatchStoryPink = Color(0xFFFF3D87)
-private val FoldPinkLight = Color(0xFFFFB8D7)
-private val FoldPinkMid = Color(0xFFFF599A)
-private val FoldPinkDeep = Color(0xFFFF1E6E)
-private val FoldPinkSeenLight = Color(0xFFF9A8D4)
-private val FoldPinkSeenDeep = Color(0xFFDB2777)
 
 private data class UnifiedFriendStripItem(
     val uid: String,
@@ -109,35 +105,6 @@ private data class UnifiedFriendStripItem(
     val hasStory: Boolean get() = storyAuthor != null && storyAuthor.items.isNotEmpty()
     val hasUnseenStory: Boolean get() = hasStory && storyAuthor?.allSeen == false
     val hasNote: Boolean get() = note != null && (note.text.isNotBlank() || note.emoji.isNotBlank())
-}
-
-/**
- * Circular avatar shape with an authentic top-right diagonal corner cut-off
- * so the background shows cleanly behind the folded pink dog-ear flap.
- */
-private class CircularPageFoldShape(
-    private val cutFraction: Float = 0.36f
-) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density
-    ): Outline {
-        val circlePath = Path().apply {
-            addOval(Rect(0f, 0f, size.width, size.height))
-        }
-        val foldSize = size.width * cutFraction
-        val cutTriangle = Path().apply {
-            moveTo(size.width - foldSize, 0f)
-            lineTo(size.width, 0f)
-            lineTo(size.width, foldSize)
-            close()
-        }
-        val result = Path().apply {
-            op(circlePath, cutTriangle, PathOperation.Difference)
-        }
-        return Outline.Generic(result)
-    }
 }
 
 /**
@@ -290,7 +257,7 @@ fun FollowedStoriesAndPresenceRow(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (onlineCount > 0) {
                     Box(
@@ -336,6 +303,60 @@ fun FollowedStoriesAndPresenceRow(
                             fontWeight = FontWeight.Bold,
                             color = funkyColors.ink,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // Small right-corner + button to post Story or Note cleanly
+                var showHeaderAddMenu by remember { mutableStateOf(false) }
+                val headerAddCd = stringResource(R.string.cd_friends_strip_add)
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(funkyColors.mango.copy(alpha = 0.16f))
+                            .border(1.dp, funkyColors.mango.copy(alpha = 0.45f), CircleShape)
+                            .testTag("friends_strip_add_button")
+                            .clickable { showHeaderAddMenu = true }
+                            .semantics { contentDescription = headerAddCd },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        FunkyPlusIcon(
+                            color = funkyColors.inkAccent,
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 2.4f
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showHeaderAddMenu,
+                        onDismissRequest = { showHeaderAddMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.friends_add_story_option),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            onClick = {
+                                showHeaderAddMenu = false
+                                onOpenCreateStory()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (ownNote != null) stringResource(R.string.story_menu_edit_note)
+                                    else stringResource(R.string.friends_add_note_option),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            onClick = {
+                                showHeaderAddMenu = false
+                                onOpenNoteEditor()
+                            }
                         )
                     }
                 }
@@ -506,7 +527,7 @@ private fun SelfStoryNoteTile(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(width = 76.dp, height = 84.dp),
+            modifier = Modifier.size(width = 76.dp, height = 92.dp),
             contentAlignment = Alignment.BottomCenter
         ) {
             // Circular avatar (folded top-right corner when self has an active story)
@@ -530,38 +551,14 @@ private fun SelfStoryNoteTile(
                         .testTag("your_story_avatar")
                 )
 
-                // Country / globe badge subtly placed on bottom-start if set, keeping bottom-end for + button
-                if (countryCode.isNotBlank() && !countryCode.equals("un", ignoreCase = true)) {
-                    FlagOrGlobeBadge(
-                        flagCode = countryCode,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .offset(x = (-2).dp, y = 2.dp)
-                    )
-                }
-
-                // Bottom-right + story badge
-                Box(
+                // Country / globe badge strictly pinned to BottomEnd (RIGHT side)
+                FlagOrGlobeBadge(
+                    flagCode = countryCode,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .offset(x = 3.dp, y = 3.dp)
-                        .zIndex(6f)
-                        .minimumInteractiveComponentSize()
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(funkyColors.mango)
-                        .border(2.dp, funkyColors.bg, CircleShape)
-                        .clickable { onOpenCreateStory() }
-                        .semantics { contentDescription = addStoryCd }
-                        .testTag("your_story_add_badge"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    FunkyPlusIcon(
-                        color = funkyColors.onMango,
-                        modifier = Modifier.size(11.dp),
-                        strokeWidth = 2.4f
-                    )
-                }
+                        .offset(x = 2.dp, y = 2.dp)
+                        .testTag("your_story_flag_badge")
+                )
             }
 
             // Floating Thought-Bubble Note pill at top-left so sharing/editing a note is 1 tap
@@ -648,7 +645,7 @@ private fun SelfStoryNoteTile(
                     text = stringResource(R.string.story_watch_label),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = WatchStoryPink,
+                    color = StoryWatchPink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -678,7 +675,7 @@ private fun FollowedFriendStoryNoteTile(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(width = 76.dp, height = 84.dp),
+            modifier = Modifier.size(width = 76.dp, height = 92.dp),
             contentAlignment = Alignment.BottomCenter
         ) {
             Box(
@@ -770,7 +767,7 @@ private fun FollowedFriendStoryNoteTile(
                     text = stringResource(R.string.story_watch_label),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = WatchStoryPink,
+                    color = StoryWatchPink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -807,7 +804,7 @@ private fun StoryCircularAvatarCore(
         Brush.sweepGradient(listOf(Color(0xFFBBEF1F), Color(0xFFF59E0B), Color(0xFFBBEF1F)))
     }
     val ringColor = when {
-        hasUnseenStory -> WatchStoryPink.copy(alpha = 0.85f)
+        hasUnseenStory -> StoryWatchPink.copy(alpha = 0.85f)
         hasStory -> funkyColors.line.copy(alpha = 0.9f)
         else -> funkyColors.line.copy(alpha = 0.65f)
     }
@@ -835,73 +832,12 @@ private fun StoryCircularAvatarCore(
 
         // Top-right 3D pink folded-corner ("dog-ear") flap overlay when user has an active story
         if (hasStory) {
-            val topColor = if (hasUnseenStory) FoldPinkLight else FoldPinkSeenLight
-            val midColor = if (hasUnseenStory) FoldPinkMid else FoldPinkSeenLight
-            val tipColor = if (hasUnseenStory) FoldPinkDeep else FoldPinkSeenDeep
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(4f)
-                    .then(if (foldBadgeTestTag != null) Modifier.testTag(foldBadgeTestTag) else Modifier)
-            ) {
-                val w = size.width
-                val h = size.height
-                val foldSize = w * cutFraction
-                val leftX = w - foldSize
-                val bottomY = foldSize
-
-                val circleClip = Path().apply {
-                    addOval(Rect(0f, 0f, w, h))
-                }
-                val flapPath = Path().apply {
-                    moveTo(leftX, 0f)
-                    lineTo(leftX, bottomY)
-                    lineTo(w, bottomY)
-                    close()
-                }
-                val shadowPath = Path().apply {
-                    val sx = leftX - 2.2.dp.toPx()
-                    val sy = bottomY + 2.8.dp.toPx()
-                    moveTo(leftX - 1.dp.toPx(), 1.dp.toPx())
-                    lineTo(sx, sy)
-                    lineTo(w, bottomY + 2.8.dp.toPx())
-                    lineTo(w, bottomY)
-                    close()
-                }
-
-                // Cast soft underside shadow onto the circular photo beneath the folded flap
-                clipPath(circleClip) {
-                    drawPath(
-                        path = shadowPath,
-                        color = Color.Black.copy(alpha = 0.34f)
-                    )
-                }
-
-                // Draw the bright pink folded corner flap with diagonal sheen gradient
-                drawPath(
-                    path = flapPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(topColor, midColor, tipColor),
-                        start = Offset(w - foldSize * 0.35f, foldSize * 0.35f),
-                        end = Offset(leftX, bottomY)
-                    )
-                )
-
-                // Crisp specular highlight along the fold crease + subtle dark inner corner edge
-                drawLine(
-                    color = Color.White.copy(alpha = 0.55f),
-                    start = Offset(leftX, 0.6.dp.toPx()),
-                    end = Offset(w - 0.6.dp.toPx(), bottomY),
-                    strokeWidth = 1.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                drawPath(
-                    path = flapPath,
-                    color = Color.Black.copy(alpha = 0.14f),
-                    style = Stroke(width = 0.6.dp.toPx(), join = StrokeJoin.Round)
-                )
-            }
+            StoryPageFoldOverlay(
+                hasUnseenStory = hasUnseenStory,
+                cutFraction = cutFraction,
+                foldBadgeTestTag = foldBadgeTestTag,
+                modifier = Modifier.zIndex(4f)
+            )
         }
     }
 }
@@ -987,7 +923,7 @@ private fun NoteThoughtPill(
         isDark -> Color(0xFF27223B)
         else -> funkyColors.surface
     }
-    val borderColor = if (isPlaceholder) funkyColors.line else WatchStoryPink.copy(alpha = 0.38f)
+    val borderColor = if (isPlaceholder) funkyColors.line else StoryWatchPink.copy(alpha = 0.38f)
 
     Column(
         modifier = modifier
@@ -1113,7 +1049,7 @@ private fun FriendNoteDetailSheet(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = funkyColors.soft,
-                border = BorderStroke(1.dp, WatchStoryPink.copy(alpha = 0.25f)),
+                border = BorderStroke(1.dp, StoryWatchPink.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -1146,14 +1082,14 @@ private fun FriendNoteDetailSheet(
                     OutlinedButton(
                         onClick = onWatchStory,
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, WatchStoryPink.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, StoryWatchPink.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
                             text = stringResource(R.string.note_reader_watch_story_action),
-                            color = WatchStoryPink,
+                            color = StoryWatchPink,
                             fontWeight = FontWeight.Bold
                         )
                     }

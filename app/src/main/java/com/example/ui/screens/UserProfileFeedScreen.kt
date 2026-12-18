@@ -692,7 +692,8 @@ fun UserProfileFeedScreen(
                     else storyAuthors.firstOrNull { it.uid == userId && it.items.isNotEmpty() }
                 }
                 val hasActiveStory = targetStoryAuthor != null
-                val storyRingPadding = if (hasActiveStory) 5.dp else 0.dp
+                val hasUnseenStory = hasActiveStory && (targetStoryAuthor?.allSeen == false)
+                val storyRingPadding = 0.dp
                 val ringBoxSize = avatarOuterSize + storyRingPadding * 2
                 val coverHeight = 185.dp
                 val headerBoxHeight = coverHeight + ringBoxSize * 0.60f
@@ -732,7 +733,7 @@ fun UserProfileFeedScreen(
                         )
                     }
 
-                    // Circular Avatar with Frame & Bottom-End Photo-Anchored Flag + optional outside story ring
+                    // Circular Avatar with Frame, Bottom-End Country Flag & Top-Right Page-Fold Story Flap
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -741,52 +742,27 @@ fun UserProfileFeedScreen(
                             .then(
                                 if (hasActiveStory) {
                                     Modifier
-                                        .clip(CircleShape)
                                         .clickable { activeStoryAuthorUid = targetStoryAuthor?.uid }
                                         .testTag("user_profile_avatar_story_trigger")
                                 } else Modifier
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (hasActiveStory) {
-                            val allSeen = targetStoryAuthor?.allSeen == true
-                            Canvas(modifier = Modifier.matchParentSize()) {
-                                val strokePx = 3.dp.toPx()
-                                val ringBrush: Brush = if (allSeen) {
-                                    SolidColor(com.example.ui.stories.StoryStyle.seenRing)
-                                } else {
-                                    Brush.sweepGradient(
-                                        listOf(
-                                            com.example.ui.stories.StoryStyle.lime,
-                                            com.example.ui.stories.StoryStyle.orange,
-                                            com.example.ui.stories.StoryStyle.lime
-                                        )
-                                    )
-                                }
-                                drawCircle(
-                                    brush = ringBrush,
-                                    radius = size.minDimension / 2f - strokePx / 2f,
-                                    style = Stroke(width = strokePx)
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier.padding(storyRingPadding),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            com.example.ui.components.PresenceAvatar(
-                                avatarUrl = currentAvatarUrl,
-                                size = avatarPhotoSize,
-                                isSpeaking = false,
-                                isOnline = isOnline,
-                                countryCode = currentCountryCode,
-                                userId = userId,
-                                frameConfig = targetFrameConfig,
-                                showFlagBadge = true,
-                                enableFrameAnimation = true,
-                                reserveOuterSpace = true
-                            )
-                        }
+                        com.example.ui.components.PresenceAvatar(
+                            avatarUrl = currentAvatarUrl,
+                            size = avatarPhotoSize,
+                            isSpeaking = false,
+                            isOnline = isOnline,
+                            countryCode = currentCountryCode,
+                            userId = userId,
+                            frameConfig = targetFrameConfig,
+                            showFlagBadge = true,
+                            enableFrameAnimation = true,
+                            reserveOuterSpace = true,
+                            hasActiveStory = hasActiveStory,
+                            hasUnseenStory = hasUnseenStory,
+                            storyFoldTestTag = "story_fold_badge_user_profile"
+                        )
                     }
 
                     // Floating Frosted Round Buttons Row (Back, Share, Menu)
@@ -1024,7 +1000,9 @@ fun UserProfileFeedScreen(
                 ) {
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Row: Name, Verified/Badges & Online Pill
+                    val targetLevelInfo = com.example.ui.components.rememberUserLevelInfo(userId)
+
+                    // Row: Name, Verified/Royal Level Badge & Online Pill
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1040,6 +1018,13 @@ fun UserProfileFeedScreen(
 
                         if (isVerified) {
                             ProfileVerifiedBadge(modifier = Modifier.size(18.dp))
+                        }
+
+                        if (targetLevelInfo != null) {
+                            com.example.ui.components.RoyalLevelBadge(
+                                level = targetLevelInfo.level,
+                                badgeWidth = 54.dp
+                            )
                         }
 
                         // Profile Badges
@@ -1080,7 +1065,6 @@ fun UserProfileFeedScreen(
                     Spacer(modifier = Modifier.height(2.dp))
 
                     // Handle: @username + server level title
-                    val targetLevelInfo = com.example.ui.components.rememberUserLevelInfo(userId)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1091,9 +1075,9 @@ fun UserProfileFeedScreen(
                             color = funkyColors.mute,
                             fontWeight = FontWeight.Medium
                         )
-                        if (targetLevelInfo != null) {
+                        if (targetLevelInfo != null && targetLevelInfo.title.isNotBlank()) {
                             Text(
-                                text = "· Lv ${targetLevelInfo.level} ${targetLevelInfo.title}",
+                                text = "· ${targetLevelInfo.title}",
                                 fontSize = 12.5.sp,
                                 color = funkyColors.mute,
                                 fontWeight = FontWeight.SemiBold,

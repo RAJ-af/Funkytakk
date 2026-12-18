@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -58,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -170,7 +172,9 @@ fun InRoomFullScreenGameBackdrop(
 }
 
 /**
- * Compact single-row speaker & mic-seat strip shown above the expanded Yeetalk board game stage.
+ * Exact Yeetalk compact speaker & Apply strip shown above the in-room game stage:
+ * Left circular Apply/Mic button with micro label + compact 40dp avatars with bottom-right flags,
+ * golden circle (1) for seat 1, and transparent bold numbers 2..N for other seats.
  */
 @Composable
 fun YeetalkCompactSpeakerStrip(
@@ -186,86 +190,25 @@ fun YeetalkCompactSpeakerStrip(
     LazyRow(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .padding(vertical = 2.dp)
             .testTag("yeetalk_compact_speaker_strip"),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
     ) {
-        items(speakers, key = { it.userId.ifBlank { it.name } }) { speaker ->
-            val speakingActive = speaker.isSpeaking && !speaker.isMuted && !speaker.isHostAway
-            val ringColor = when {
-                speakingActive -> Color(0xFFBBEF1F)
-                speaker.isHost -> Color(0xFFFBBF24).copy(alpha = 0.72f)
-                else -> Color.White.copy(alpha = 0.18f)
-            }
-            val desc = speaker.name.ifBlank { "Speaker" }
-            Row(
-                modifier = Modifier
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(19.dp))
-                    .background(Color(0xB8090E18))
-                    .border(0.9.dp, ringColor, RoundedCornerShape(19.dp))
-                    .clickable { onSpeakerClick(speaker) }
-                    .padding(start = 5.dp, end = 10.dp)
-                    .semantics { contentDescription = desc },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(contentAlignment = Alignment.BottomEnd) {
-                    PresenceAvatar(
-                        avatarUrl = speaker.imageUrl,
-                        size = 28.dp,
-                        isSpeaking = speakingActive,
-                        isOnline = !speaker.isHostAway,
-                        countryCode = null,
-                        userId = speaker.userId,
-                        showFlagBadge = false,
-                        enableFrameAnimation = false
-                    )
-                    if (speaker.isMuted || speaker.isHostAway) {
-                        Box(
-                            modifier = Modifier
-                                .size(11.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF090E18))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFEF4444))
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = speaker.name,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.94f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(56.dp)
-                )
-            }
-        }
-
         if (onQuickMicAction != null) {
             item(key = "quick_mic_seat_chip") {
                 val chipBg = when {
-                    isListener && isSpeakerRequestPending -> Color(0xFFF59E0B).copy(alpha = 0.22f)
-                    isListener -> Color(0xB8090E18)
-                    isMicOn -> Color(0xFF10B981).copy(alpha = 0.22f)
-                    else -> Color(0xFFEF4444).copy(alpha = 0.18f)
+                    isListener && isSpeakerRequestPending -> Color(0xFFF59E0B).copy(alpha = 0.24f)
+                    isListener -> Color(0x4D090E1A)
+                    isMicOn -> Color(0xFF10B981).copy(alpha = 0.26f)
+                    else -> Color(0x4D090E1A)
                 }
                 val chipBorder = when {
                     isListener && isSpeakerRequestPending -> Color(0xFFFBBF24).copy(alpha = 0.65f)
-                    isListener -> Color.White.copy(alpha = 0.20f)
-                    isMicOn -> Color(0xFF34D399).copy(alpha = 0.65f)
-                    else -> Color(0xFFF87171).copy(alpha = 0.55f)
+                    isListener -> Color.White.copy(alpha = 0.16f)
+                    isMicOn -> Color(0xFF34D399).copy(alpha = 0.72f)
+                    else -> Color.White.copy(alpha = 0.18f)
                 }
                 val chipTint = when {
                     isListener && isSpeakerRequestPending -> Color(0xFFFBBF24)
@@ -275,40 +218,128 @@ fun YeetalkCompactSpeakerStrip(
                 }
                 val chipLabel = when {
                     isListener && isSpeakerRequestPending -> stringResource(R.string.room_requested_seat)
-                    isListener -> stringResource(R.string.room_apply_seat)
+                    isListener -> stringResource(R.string.room_game_apply_label)
                     isMicOn -> "Mic On"
                     else -> "Muted"
                 }
-                Row(
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .background(chipBg)
-                        .border(0.9.dp, chipBorder, RoundedCornerShape(19.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onQuickMicAction() }
-                        .padding(horizontal = 11.dp)
-                        .testTag("yeetalk_compact_mic_chip"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        .padding(horizontal = 2.dp)
+                        .testTag("yeetalk_compact_mic_chip")
                 ) {
-                    when {
-                        isListener && isSpeakerRequestPending -> {
-                            CustomPendingHourglassIcon(tint = chipTint, modifier = Modifier.size(13.dp))
-                        }
-                        isListener -> {
-                            CustomRaisedHandIcon(tint = chipTint, modifier = Modifier.size(13.dp))
-                        }
-                        else -> {
-                            CustomMicIcon(tint = chipTint, isMuted = !isMicOn, modifier = Modifier.size(13.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(chipBg)
+                            .border(0.85.dp, chipBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            isListener && isSpeakerRequestPending -> {
+                                CustomPendingHourglassIcon(tint = chipTint, modifier = Modifier.size(16.dp))
+                            }
+                            else -> {
+                                CustomMicIcon(
+                                    tint = chipTint,
+                                    isMuted = !isListener && !isMicOn,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = chipLabel,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = chipTint,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.88f),
                         maxLines = 1
                     )
+                }
+            }
+        }
+
+        items(speakers.size, key = { idx ->
+            val sp = speakers[idx]
+            sp.userId.ifBlank { "${sp.name}_$idx" }
+        }) { idx ->
+            val speaker = speakers[idx]
+            val seatNumber = idx + 1
+            val speakingActive = speaker.isSpeaking && !speaker.isMuted && !speaker.isHostAway
+            val desc = speaker.name.ifBlank { "Speaker" }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onSpeakerClick(speaker) }
+                    .padding(horizontal = 2.dp)
+                    .semantics { contentDescription = desc }
+                    .testTag("yeetalk_compact_speaker_${seatNumber}")
+            ) {
+                PresenceAvatar(
+                    avatarUrl = speaker.imageUrl,
+                    size = 40.dp,
+                    isSpeaking = speakingActive,
+                    isOnline = !speaker.isHostAway,
+                    countryCode = speaker.flagCode.ifBlank { null },
+                    userId = speaker.userId,
+                    showFlagBadge = true,
+                    enableFrameAnimation = false
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    if (seatNumber == 1 || speaker.isHost) {
+                        Box(
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clip(CircleShape)
+                                .background(if (speakingActive) Color(0xFFBBEF1F) else Color(0xFFF5C518)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "1",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF1E1B18),
+                                lineHeight = 9.sp
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "$seatNumber",
+                            style = TextStyle(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (speakingActive) Color(0xFFBBEF1F) else Color.White.copy(alpha = 0.90f),
+                                shadow = Shadow(Color(0xB3000000), Offset(0f, 1f), 2f)
+                            )
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = speaker.name,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(46.dp)
+                    )
+                    if (speaker.isMuted || speaker.isHostAway) {
+                        Spacer(modifier = Modifier.width(2.dp))
+                        CustomMicIcon(
+                            tint = Color.White.copy(alpha = 0.80f),
+                            isMuted = true,
+                            modifier = Modifier.size(9.dp)
+                        )
+                    }
                 }
             }
         }

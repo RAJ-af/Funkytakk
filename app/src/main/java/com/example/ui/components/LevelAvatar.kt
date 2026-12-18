@@ -129,42 +129,9 @@ fun LevelAvatar(
 
         content()
 
-        // Tiny round level badge at bottom-right corner (Lv 2+)
-        if (showLevelBadge && level >= 2) {
-            val badgeDiameter = when {
-                avatarSize <= 32.dp -> 14.dp
-                avatarSize <= 48.dp -> 17.dp
-                avatarSize <= 66.dp -> 19.dp
-                else -> 21.dp
-            }
-            val fontSize = when {
-                avatarSize <= 32.dp -> 8.sp
-                avatarSize <= 48.dp -> 9.sp
-                avatarSize <= 66.dp -> 10.sp
-                else -> 11.sp
-            }
-            val badgeFill = glowColor ?: funkyColors.mango
-            val badgeInk = contrastInkFor(badgeFill)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = badgeOffsetX, y = badgeOffsetY)
-                    .zIndex(8f)
-                    .size(badgeDiameter)
-                    .clip(CircleShape)
-                    .background(badgeFill)
-                    .border(1.5.dp, funkyColors.surface, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "$level",
-                    fontSize = fontSize,
-                    fontWeight = FontWeight.Black,
-                    color = badgeInk,
-                    lineHeight = fontSize,
-                    maxLines = 1
-                )
-            }
-        }
+        // Circular corner level badges removed per design specification;
+        // level emblems are rendered inline next to usernames via RoyalLevelBadge.
+        @Suppress("UNUSED_VARIABLE")
+        val unusedKeepCompat = showLevelBadge
     }
 }

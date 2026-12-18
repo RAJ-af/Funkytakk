@@ -1,5 +1,6 @@
 package com.example.ui.screens.stories
 
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -34,6 +36,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.hub.GameHubRepository
@@ -92,14 +96,23 @@ fun NoteEditorSheet(
             )
         }
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { win ->
+                WindowCompat.setDecorFitsSystemWindows(win, false)
+                @Suppress("DEPRECATION")
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Instagram-Style Pinned Top Header: Close | New Note | 3D Share Pill (NEVER off-screen!)
             Row(
@@ -222,7 +235,7 @@ fun NoteEditorSheet(
                             color = Color.White.copy(alpha = if (funkyColors.isDark) 0.12f else 0.6f),
                             shape = RoundedCornerShape(24.dp)
                         )
-                        .padding(vertical = 18.dp, horizontal = 16.dp),
+                        .padding(vertical = 12.dp, horizontal = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -289,7 +302,7 @@ fun NoteEditorSheet(
                         // Glowing 3D Avatar Ring
                         Box(
                             modifier = Modifier
-                                .size(76.dp)
+                                .size(64.dp)
                                 .shadow(10.dp, CircleShape, ambientColor = funkyColors.mango.copy(alpha = 0.45f))
                                 .clip(CircleShape)
                                 .background(

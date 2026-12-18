@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -113,7 +114,8 @@ object FramedAvatar {
         frame: FrameConfig?,
         modifier: Modifier = Modifier,
         enableAnimation: Boolean = true,
-        contentDescription: String? = "User Avatar"
+        contentDescription: String? = "User Avatar",
+        avatarClipShape: Shape = CircleShape
     ) {
         val context = LocalContext.current
         val density = LocalDensity.current
@@ -183,7 +185,7 @@ object FramedAvatar {
                     modifier = Modifier
                         .size(avatarSize)
                         .zIndex(1f)
-                        .clip(CircleShape),
+                        .clip(avatarClipShape),
                     contentScale = ContentScale.Crop
                 )
 
@@ -199,14 +201,14 @@ object FramedAvatar {
                     )
                 }
             } else {
-                // Avatar photo is ALWAYS exactly avatarSize, centred, circular.
+                // Avatar photo is ALWAYS exactly avatarSize, centred, clipped to avatarClipShape.
                 UserAvatarImage(
                     avatarUrl = avatarUrl,
                     contentDescription = contentDescription,
                     modifier = Modifier
                         .size(avatarSize)
                         .zIndex(1f)
-                        .clip(CircleShape),
+                        .clip(avatarClipShape),
                     contentScale = ContentScale.Crop
                 )
 

@@ -58,6 +58,9 @@ fun PresenceAvatar(
     showFlagBadge: Boolean = false,
     reserveOuterSpace: Boolean = true,
     showLevelOverlay: Boolean = true,
+    hasActiveStory: Boolean = false,
+    hasUnseenStory: Boolean = false,
+    storyFoldTestTag: String? = null,
     onClick: (() -> Unit)? = null
 ) {
     val finalCountryCode = (flagCountryCode ?: countryCode)?.trim()?.ifBlank { null }
@@ -66,8 +69,9 @@ fun PresenceAvatar(
         isOnline -> "Online"
         else -> "Offline"
     }
-    val userLevelInfo = if (showLevelOverlay) rememberUserLevelInfo(userId) else null
-    val hasLevelBadge = showLevelOverlay && (userLevelInfo?.level ?: 1) >= 2
+    val avatarShape = remember(hasActiveStory) {
+        if (hasActiveStory) CircularPageFoldShape(0.36f) else CircleShape
+    }
 
     // Resolve equipped avatar frame for this user (or fallback safely without crashing)
     val userCosmeticsMap by com.example.store.CosmeticsManager.userCosmeticsMap.collectAsState()
@@ -144,6 +148,7 @@ fun PresenceAvatar(
                 frame = effectiveFrame,
                 enableAnimation = enableFrameAnimation,
                 contentDescription = effectiveStatus,
+                avatarClipShape = avatarShape,
                 modifier = Modifier.zIndex(1f)
             )
 
@@ -153,18 +158,29 @@ fun PresenceAvatar(
                     modifier = Modifier
                         .size(size)
                         .zIndex(2f)
-                        .border(2.5.dp, Color(0xFF10B981), CircleShape)
+                        .border(2.5.dp, Color(0xFF10B981), avatarShape)
                 )
             }
 
-            // Country Flag Badge Overlay; moves to BottomStart when Lv 2+ occupies BottomEnd
+            // Story top-right pink folded dog-ear corner flap
+            if (hasActiveStory) {
+                StoryPageFoldOverlay(
+                    hasUnseenStory = hasUnseenStory,
+                    foldBadgeTestTag = storyFoldTestTag,
+                    modifier = Modifier
+                        .size(size)
+                        .zIndex(5f)
+                )
+            }
+
+            // Country Flag Badge Overlay: strictly pinned to BottomEnd (RIGHT side)
             if (showFlagBadge && !finalCountryCode.isNullOrBlank()) {
                 val flagBadgeSize = (size.value * 0.32f).dp.coerceAtLeast(15.dp)
                 val surfaceColor = com.example.ui.theme.LocalFunkyColors.current.surface
                 Box(
                     modifier = Modifier
-                        .align(if (hasLevelBadge) Alignment.BottomStart else Alignment.BottomEnd)
-                        .offset(x = if (hasLevelBadge) (-2).dp else 2.dp, y = 2.dp)
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 2.dp, y = 2.dp)
                         .zIndex(6f)
                         .size(flagBadgeSize)
                         .background(surfaceColor, CircleShape)

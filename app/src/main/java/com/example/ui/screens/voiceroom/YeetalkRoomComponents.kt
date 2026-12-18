@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -161,21 +162,23 @@ fun YeetalkRoomTopHeader(
     onTitleClick: () -> Unit,
     onToolsClick: () -> Unit,
     onPeopleCountClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    heatCount: Int = 0,
+    onHotRankingClick: () -> Unit = onToolsClick
 ) {
     val pillBg = when {
         currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xBD090E18)
         currentTheme.isNeonLuxe -> currentTheme.cardBgColor
-        currentTheme.isDark -> Color(0xB8090E1A)
+        currentTheme.isDark -> Color(0x73060B18)
         else -> Color.White.copy(alpha = 0.88f)
     }
     val pillBorder = when {
         currentTheme.isNeonLuxe -> currentTheme.cardBorderColor
-        currentTheme.isDark -> Color.White.copy(alpha = 0.14f)
+        currentTheme.isDark -> Color.White.copy(alpha = 0.10f)
         else -> Color(0xFFE2E8F0)
     }
-    val textColor = currentTheme.primaryTextColor
-    val subTextColor = currentTheme.secondaryTextColor
+    val textColor = if (currentTheme.isDark) Color.White else currentTheme.primaryTextColor
+    val subTextColor = if (currentTheme.isDark) Color.White.copy(alpha = 0.68f) else currentTheme.secondaryTextColor
 
     val liveTransition = rememberInfiniteTransition(label = "roomLiveDot")
     val liveDotAlpha by liveTransition.animateFloat(
@@ -195,11 +198,11 @@ fun YeetalkRoomTopHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left frosted capsule
+        // Left frosted capsule matching Yeetalk: < | Title + ID:code | Briefcase
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = pillBg,
-            border = BorderStroke(0.85.dp, pillBorder),
+            border = BorderStroke(0.75.dp, pillBorder),
             shadowElevation = if (currentTheme.isDark) 0.dp else 3.dp,
             modifier = Modifier
                 .weight(1f, fill = false)
@@ -207,17 +210,14 @@ fun YeetalkRoomTopHeader(
                 .heightIn(min = 48.dp)
         ) {
             Row(
-                modifier = Modifier.padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                modifier = Modifier.padding(start = 6.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .minimumInteractiveComponentSize()
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (currentTheme.isDark) Color.White.copy(alpha = 0.08f)
-                            else Color(0xFFF1F5F9)
-                        )
                         .clickable { onBackClick() }
                         .testTag("room_header_back_button"),
                     contentAlignment = Alignment.Center
@@ -225,33 +225,33 @@ fun YeetalkRoomTopHeader(
                     SoftBackIcon(size = 15.dp, color = textColor)
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
 
                 Column(
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .widthIn(min = 52.dp, max = 164.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .widthIn(min = 56.dp, max = 160.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onTitleClick() }
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = roomTitle,
                         fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = textColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         lineHeight = 16.sp
                     )
                     Text(
-                        text = "ID $displayShortCode",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = subTextColor.copy(alpha = 0.85f),
+                        text = "ID:$displayShortCode",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = subTextColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        letterSpacing = 0.3.sp
+                        letterSpacing = 0.2.sp
                     )
                 }
 
@@ -259,50 +259,42 @@ fun YeetalkRoomTopHeader(
 
                 Box(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (currentTheme.isDark) currentTheme.accentColor.copy(alpha = 0.16f)
-                            else currentTheme.accentColor.copy(alpha = 0.12f)
-                        )
-                        .border(
-                            0.7.dp,
-                            currentTheme.accentColor.copy(alpha = if (currentTheme.isDark) 0.32f else 0.25f),
-                            CircleShape
-                        )
                         .clickable { onToolsClick() }
                         .testTag("room_header_tools_button"),
                     contentAlignment = Alignment.Center
                 ) {
                     CustomBriefcaseOutlineIcon(
-                        tint = textColor.copy(alpha = 0.94f),
-                        modifier = Modifier.size(15.dp)
+                        tint = textColor.copy(alpha = 0.92f),
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
 
-        // Right cluster: Live heat pill + People drawer pill
+        // Right cluster: Hot ranking flame pill + People drawer pill
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                onClick = onToolsClick,
+                onClick = onHotRankingClick,
                 shape = RoundedCornerShape(22.dp),
                 color = pillBg,
-                border = BorderStroke(0.85.dp, pillBorder),
+                border = BorderStroke(0.75.dp, pillBorder),
                 shadowElevation = if (currentTheme.isDark) 0.dp else 2.dp,
                 modifier = Modifier
-                    .heightIn(min = 42.dp)
-                    .testTag("room_header_live_pill")
+                    .heightIn(min = 48.dp)
+                    .testTag("room_header_hot_ranking_pill")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    if (realPeopleCount > 0) {
+                    if (heatCount > 0) {
                         Box(
                             modifier = Modifier
                                 .size(6.dp)
@@ -313,11 +305,11 @@ fun YeetalkRoomTopHeader(
                     }
                     YeetalkMiniFlameIcon(
                         useNeonLuxe = currentTheme.isNeonLuxe,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = if (realPeopleCount > 0) "$realPeopleCount" else "Live",
-                        fontSize = 12.sp,
+                        text = if (heatCount > 0) "$heatCount" else "-",
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = textColor,
                         maxLines = 1
@@ -330,7 +322,7 @@ fun YeetalkRoomTopHeader(
                 shape = RoundedCornerShape(22.dp),
                 color = pillBg,
                 border = BorderStroke(
-                    width = 0.85.dp,
+                    width = 0.75.dp,
                     color = if (isCurrentUserHost && pendingRequestsCount > 0) {
                         ChillGoldIcon.copy(alpha = 0.72f)
                     } else {
@@ -339,21 +331,21 @@ fun YeetalkRoomTopHeader(
                 ),
                 shadowElevation = if (currentTheme.isDark) 0.dp else 2.dp,
                 modifier = Modifier
-                    .heightIn(min = 42.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("room_header_people_pill")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     SoftGroupIcon(
-                        size = 14.dp,
-                        color = textColor.copy(alpha = 0.90f)
+                        size = 15.dp,
+                        color = textColor.copy(alpha = 0.94f)
                     )
                     Text(
                         text = "$realPeopleCount",
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = textColor,
                         maxLines = 1
@@ -1050,24 +1042,6 @@ private fun YeetalkDrawerPersonRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    if (person.isSpeaker || person.isHost) {
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 18.dp, minHeight = 16.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (drawerDark) Color.White.copy(alpha = 0.16f) else Color(0xFFE2E8F0))
-                                .padding(horizontal = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${person.level}",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = textPrimary
-                            )
-                        }
-                    }
-
                     Text(
                         text = person.name,
                         fontSize = 13.5.sp,
@@ -1076,6 +1050,11 @@ private fun YeetalkDrawerPersonRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
+                    )
+
+                    com.example.ui.components.RoyalLevelBadge(
+                        level = person.level,
+                        badgeWidth = 42.dp
                     )
 
                     if (showHostBadge) {
@@ -1288,18 +1267,20 @@ fun YeetalkBottomBar(
     onReactionsClick: () -> Unit,
     onMoreClick: () -> Unit,
     onGiftClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hasMinimizedGame: Boolean = false,
+    onRestoreGameClick: () -> Unit = {}
 ) {
     val pillBg = when {
         currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xC2090E18)
         currentTheme.isNeonLuxe -> currentTheme.cardBgColor
-        currentTheme.isDark -> Color(0xBC090E1A)
+        currentTheme.isDark -> Color(0x73060B18)
         else -> Color.White.copy(alpha = 0.92f)
     }
     val pillBorder = when {
         isImeVisible -> currentTheme.accentColor.copy(alpha = 0.85f)
         currentTheme.isNeonLuxe -> currentTheme.cardBorderColor
-        currentTheme.isDark -> Color.White.copy(alpha = 0.14f)
+        currentTheme.isDark -> Color.White.copy(alpha = 0.12f)
         else -> Color(0xFFE2E8F0)
     }
     val iconTint = when {
@@ -1509,19 +1490,83 @@ fun YeetalkBottomBar(
                 YeetalkHamburgerLinesIcon(tint = iconTint, modifier = Modifier.size(16.dp))
             }
 
-            val giftPink = if (currentTheme.isNeonLuxe) currentTheme.secondaryGlowColor else Color(0xFFEC4899)
-            YeetalkBottomCircleButton(
-                bgColor = giftPink.copy(alpha = if (currentTheme.isDark) 0.22f else 0.13f),
-                borderColor = giftPink.copy(alpha = 0.50f),
-                onClick = onGiftClick,
-                testTagName = "room_gift_button"
+            if (hasMinimizedGame) {
+                YeetalkBottomCircleButton(
+                    bgColor = pillBg,
+                    borderColor = Color(0xFF38BDF8).copy(alpha = 0.55f),
+                    onClick = onRestoreGameClick,
+                    testTagName = "room_restore_game_button"
+                ) {
+                    YeetalkReturnStageGlyph(
+                        tint = Color.White,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+
+            // Clean 3D vibrant red-gold gift box (exact Yeetalk bottom-right dock)
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable { onGiftClick() }
+                    .testTag("room_gift_button"),
+                contentAlignment = Alignment.Center
             ) {
-                CustomGiftBoxIcon(
-                    tint = if (currentTheme.isNeonLuxe) Color(0xFFFF4D88) else Color(0xFFF472B6),
-                    modifier = Modifier.size(18.dp)
+                Yeetalk3DGiftIcon(
+                    modifier = Modifier.size(30.dp)
                 )
             }
         }
+    }
+}
+
+@Composable
+fun Yeetalk3DGiftIcon(
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        // Box body (crimson-red 3D box)
+        drawRoundRect(
+            brush = Brush.verticalGradient(listOf(Color(0xFFFB3D64), Color(0xFFCC173D))),
+            topLeft = Offset(w * 0.14f, h * 0.42f),
+            size = Size(w * 0.72f, h * 0.48f),
+            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f)
+        )
+        // Lid
+        drawRoundRect(
+            brush = Brush.verticalGradient(listOf(Color(0xFFFF6B8A), Color(0xFFE11D48))),
+            topLeft = Offset(w * 0.08f, h * 0.28f),
+            size = Size(w * 0.84f, h * 0.18f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
+        )
+        // Golden vertical ribbon
+        drawRoundRect(
+            brush = Brush.verticalGradient(listOf(Color(0xFFFEF08A), Color(0xFFF59E0B))),
+            topLeft = Offset(w * 0.42f, h * 0.28f),
+            size = Size(w * 0.16f, h * 0.62f),
+            cornerRadius = CornerRadius(w * 0.04f, w * 0.04f)
+        )
+        // Bow loops left & right
+        val leftBow = Path().apply {
+            moveTo(w * 0.48f, h * 0.28f)
+            cubicTo(w * 0.26f, h * 0.06f, w * 0.18f, h * 0.24f, w * 0.44f, h * 0.30f)
+            close()
+        }
+        val rightBow = Path().apply {
+            moveTo(w * 0.52f, h * 0.28f)
+            cubicTo(w * 0.74f, h * 0.06f, w * 0.82f, h * 0.24f, w * 0.56f, h * 0.30f)
+            close()
+        }
+        drawPath(leftBow, color = Color(0xFFFDE047))
+        drawPath(rightBow, color = Color(0xFFFACC15))
+        drawCircle(
+            color = Color(0xFFFEF9C3),
+            radius = w * 0.075f,
+            center = Offset(w * 0.50f, h * 0.27f)
+        )
     }
 }
 
@@ -1886,10 +1931,10 @@ fun YeetalkMoreBottomSheetContent(
                             }
                         }
                         Spacer(modifier = Modifier.height(5.dp))
-                        val displayLabel = if (theme.isNeonLuxe) {
-                            if (theme.isDark) "Neon Luxe" else "Neon Mist"
-                        } else {
-                            theme.name.replace(Regex("^[^\\p{L}\\p{N}]+\\s*"), "").split(" ").firstOrNull().orEmpty()
+                        val displayLabel = when {
+                            theme.isStarryNight -> "Starry"
+                            theme.isNeonLuxe -> if (theme.isDark) "Neon Luxe" else "Neon Mist"
+                            else -> theme.name.replace(Regex("^[^\\p{L}\\p{N}]+\\s*"), "").split(" ").firstOrNull().orEmpty()
                         }
                         Text(
                             text = displayLabel,

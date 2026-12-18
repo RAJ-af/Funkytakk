@@ -308,4 +308,21 @@
     <string name="story_insta_text_card">Create Aa</string>
     <string name="story_insta_photo_headline">Share a photo story</string>
     <string name="story_insta_video_headline">Share a video clip</string>
+    <string name="cd_friends_strip_add">Add story or note</string>
+    <string name="friends_add_story_option">Post Story</string>
+    <string name="friends_add_note_option">Post Note</string>
+
+    <!-- Yeetalk Room HUD, Hot Ranking, Clear Screen & Game Stage -->
+    <string name="room_clear_screen">Clear Screen</string>
+    <string name="room_clear_screen_return">Return</string>
+    <string name="room_layout_switch">Layout Switch</string>
+    <string name="room_hot_ranking_title">Hot ranking</string>
+    <string name="room_hot_ranking_help">Rooms gain heat from live voice time and gifts sent inside the room.</string>
+    <string name="room_hot_ranking_footer_format">Need 1 heat to get a recommendation</string>
+    <string name="room_hot_ranking_empty">No live rooms ranked yet</string>
+    <string name="room_game_classic_label">CLASSIC</string>
+    <string name="room_game_watching_banner">WATCHING</string>
+    <string name="room_game_join_the_game">Join the Game</string>
+    <string name="room_game_apply_label">Apply</string>
+    <string name="cd_room_restore_game">Return to game stage</string>
 </resources>

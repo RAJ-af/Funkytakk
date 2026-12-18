@@ -605,7 +605,8 @@ fun ProfileTabContent(
                     }
                 }
                 val hasActiveStory = ownStoryAuthor != null
-                val storyRingPadding = if (hasActiveStory) 5.dp else 0.dp
+                val hasUnseenStory = hasActiveStory && (ownStoryAuthor?.allSeen == false)
+                val storyRingPadding = 0.dp
                 val ringBoxSize = avatarOuterSize + storyRingPadding * 2
                 val coverHeight = if (isModernProfile) 152.dp else 185.dp
                 val headerBoxHeight = coverHeight + ringBoxSize * 0.60f
@@ -644,7 +645,7 @@ fun ProfileTabContent(
                         )
                     }
 
-                    // Circular Avatar with Frame & Bottom-End Photo-Anchored Country Flag + optional outside story ring
+                    // Circular Avatar with Frame, Bottom-End Country Flag & Top-Right Page-Fold Story Flap
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -653,7 +654,6 @@ fun ProfileTabContent(
                             .then(
                                 if (hasActiveStory) {
                                     Modifier
-                                        .clip(CircleShape)
                                         .clickable {
                                             val uid = ownStoryAuthor!!.uid
                                             if (onOpenStoryViewer != null) {
@@ -667,45 +667,21 @@ fun ProfileTabContent(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (hasActiveStory) {
-                            val allSeen = ownStoryAuthor?.allSeen == true
-                            Canvas(modifier = Modifier.matchParentSize()) {
-                                val strokePx = 3.dp.toPx()
-                                val ringBrush: Brush = if (allSeen) {
-                                    SolidColor(com.example.ui.stories.StoryStyle.seenRing)
-                                } else {
-                                    Brush.sweepGradient(
-                                        listOf(
-                                            com.example.ui.stories.StoryStyle.lime,
-                                            com.example.ui.stories.StoryStyle.orange,
-                                            com.example.ui.stories.StoryStyle.lime
-                                        )
-                                    )
-                                }
-                                drawCircle(
-                                    brush = ringBrush,
-                                    radius = size.minDimension / 2f - strokePx / 2f,
-                                    style = Stroke(width = strokePx)
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier.padding(storyRingPadding),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            com.example.ui.components.PresenceAvatar(
-                                avatarUrl = resolveAvatarModel(profileAvatar)?.toString(),
-                                size = avatarPhotoSize,
-                                isSpeaking = false,
-                                isOnline = true,
-                                countryCode = profileCountryCode,
-                                userId = myUid,
-                                frameConfig = ownFrameConfig,
-                                showFlagBadge = true,
-                                enableFrameAnimation = true,
-                                reserveOuterSpace = true
-                            )
-                        }
+                        com.example.ui.components.PresenceAvatar(
+                            avatarUrl = resolveAvatarModel(profileAvatar)?.toString(),
+                            size = avatarPhotoSize,
+                            isSpeaking = false,
+                            isOnline = true,
+                            countryCode = profileCountryCode,
+                            userId = myUid,
+                            frameConfig = ownFrameConfig,
+                            showFlagBadge = true,
+                            enableFrameAnimation = true,
+                            reserveOuterSpace = true,
+                            hasActiveStory = hasActiveStory,
+                            hasUnseenStory = hasUnseenStory,
+                            storyFoldTestTag = "story_fold_badge_profile"
+                        )
                     }
 
                     localStoryAuthorUid?.let { uid ->
@@ -848,7 +824,8 @@ fun ProfileTabContent(
                 ) {
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Row: Name, Verified Tick, and "Online" Pill Badge
+                    // Row: Name, Verified Tick, Royal Level Badge, and "Online" Pill Badge
+                    val ownLevelInfo = gamificationStatus
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -866,6 +843,14 @@ fun ProfileTabContent(
                         // Blue Verified Badge (Custom Canvas Drawn)
                         if (isVerified) {
                             ProfileVerifiedBadge(modifier = Modifier.size(18.dp))
+                        }
+
+                        // Transparent Royal Level PNG Badge inline next to name
+                        if (ownLevelInfo != null) {
+                            com.example.ui.components.RoyalLevelBadge(
+                                level = ownLevelInfo.level,
+                                badgeWidth = 54.dp
+                            )
                         }
 
                         // Profile Badges (e.g. Founder, Early Adopter, etc.)
@@ -904,7 +889,6 @@ fun ProfileTabContent(
                     Spacer(modifier = Modifier.height(2.dp))
 
                     // Handle + level title
-                    val ownLevelInfo = gamificationStatus
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -915,9 +899,9 @@ fun ProfileTabContent(
                             color = funkyColors.mute,
                             fontWeight = FontWeight.Medium
                         )
-                        if (ownLevelInfo != null) {
+                        if (ownLevelInfo != null && ownLevelInfo.title.isNotBlank()) {
                             Text(
-                                text = "· Lv ${ownLevelInfo.level} ${ownLevelInfo.title}",
+                                text = "· ${ownLevelInfo.title}",
                                 fontSize = 12.5.sp,
                                 color = funkyColors.mute,
                                 fontWeight = FontWeight.SemiBold,

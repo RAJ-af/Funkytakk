@@ -26,10 +26,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -48,6 +51,7 @@ import kotlinx.coroutines.withContext
 
 private sealed interface YeetalkStageSlot {
     data class Occupied(val seatNumber: Int, val speaker: ChillRoomSpeaker) : YeetalkStageSlot
+    data class EmptyNumbered(val seatNumber: Int) : YeetalkStageSlot
     data object ApplyMic : YeetalkStageSlot
 }
 
@@ -85,7 +89,8 @@ fun SpeakerSeatsGrid(
     isCurrentUserHostOrModerator: Boolean = false,
     onHostInviteSeatClick: () -> Unit = {},
     onRequestSpeakerSeat: () -> Unit = {},
-    compactForKeyboard: Boolean = false
+    compactForKeyboard: Boolean = false,
+    isEightSeatLayout: Boolean = false
 ) {
     val context = LocalContext.current
 
@@ -174,15 +179,23 @@ fun SpeakerSeatsGrid(
         }
     }
 
-    val stageSlots = remember(allSpeakers) {
-        allSpeakers.mapIndexed { idx, speaker ->
+    val stageSlots = remember(allSpeakers, isEightSeatLayout) {
+        val occupied = allSpeakers.mapIndexed { idx, speaker ->
             YeetalkStageSlot.Occupied(seatNumber = idx + 1, speaker = speaker)
+        }
+        if (isEightSeatLayout && occupied.size < 8) {
+            val emptySeats = (occupied.size + 1..8).map { seatNum ->
+                YeetalkStageSlot.EmptyNumbered(seatNumber = seatNum)
+            }
+            occupied + emptySeats
+        } else {
+            occupied
         }
     }
 
-    val isSoloStage = allSpeakers.size == 1 && stageSlots.size == 1
+    val isSoloStage = !isEightSeatLayout && allSpeakers.size == 1 && stageSlots.size == 1
     val avatarSize = YeetalkStageSizing.computeAvatarSizeDp(
-        speakerCount = allSpeakers.size,
+        speakerCount = if (isEightSeatLayout) maxOf(allSpeakers.size, 8) else allSpeakers.size,
         isWatchingScreenShare = compactForKeyboard,
         isImeVisible = false
     ).dp
@@ -245,6 +258,33 @@ fun SpeakerSeatsGrid(
                                     }
                                 )
                             }
+                            is YeetalkStageSlot.EmptyNumbered -> {
+                                YeetalkEmptyNumberedSeatItem(
+                                    seatNumber = slot.seatNumber,
+                                    avatarSize = avatarSize,
+                                    theme = currentTheme,
+                                    isDarkMode = isRoomDarkMode,
+                                    isHostOrModerator = isCurrentUserHostOrModerator,
+                                    isSpeakerRequestPending = isSpeakerRequestPending,
+                                    modifier = Modifier.widthIn(min = 74.dp, max = 88.dp),
+                                    onClick = {
+                                        when {
+                                            isCurrentUserHostOrModerator -> onHostInviteSeatClick()
+                                            isCurrentUserSpeakerOrHost -> Toast.makeText(
+                                                context,
+                                                "You are already on a speaker seat",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            isSpeakerRequestPending -> Toast.makeText(
+                                                context,
+                                                "Your request to speak is pending host approval",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            else -> handleSlotRequest()
+                                        }
+                                    }
+                                )
+                            }
                             YeetalkStageSlot.ApplyMic -> {
                                 YeetalkApplySeatItem(
                                     avatarSize = avatarSize,
@@ -270,6 +310,77 @@ fun SpeakerSeatsGrid(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun YeetalkEmptyNumberedSeatItem(
+    seatNumber: Int,
+    avatarSize: Dp,
+    theme: RoomTheme,
+    isDarkMode: Boolean,
+    isHostOrModerator: Boolean,
+    isSpeakerRequestPending: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val circleBg = when {
+        isSpeakerRequestPending && !isHostOrModerator -> Color(0xFFF59E0B).copy(alpha = if (isDarkMode) 0.22f else 0.16f)
+        isDarkMode -> Color(0x4D090E1A)
+        else -> Color.White.copy(alpha = 0.62f)
+    }
+    val circleBorder = when {
+        isSpeakerRequestPending && !isHostOrModerator -> Color(0xFFFBBF24).copy(alpha = 0.68f)
+        isDarkMode -> Color.White.copy(alpha = 0.18f)
+        else -> Color(0xFFCBD5E1)
+    }
+    val iconTint = when {
+        isSpeakerRequestPending && !isHostOrModerator -> Color(0xFFFBBF24)
+        isDarkMode -> Color.White.copy(alpha = 0.85f)
+        else -> theme.primaryTextColor.copy(alpha = 0.78f)
+    }
+    val textColor = if (isDarkMode) Color.White.copy(alpha = 0.90f) else theme.primaryTextColor
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .padding(vertical = 4.dp, horizontal = 2.dp)
+            .testTag("room_empty_seat_$seatNumber")
+    ) {
+        Box(
+            modifier = Modifier
+                .size(avatarSize)
+                .clip(CircleShape)
+                .background(circleBg)
+                .border(0.9.dp, circleBorder, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isSpeakerRequestPending && !isHostOrModerator) {
+                CustomPendingHourglassIcon(
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            } else {
+                CustomMicIcon(
+                    tint = iconTint,
+                    isMuted = false,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "$seatNumber",
+            style = TextStyle(
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                shadow = if (isDarkMode) Shadow(Color(0xB3000000), Offset(0f, 1.5f), 3f) else null
+            ),
+            maxLines = 1
+        )
     }
 }
 
@@ -579,55 +690,67 @@ fun VoiceSpeakerItem(
 
         Spacer(modifier = Modifier.height(7.dp))
 
-        // Clean frosted nameplate pill: [Level] Name [muted mic]
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = pillBg,
-            border = BorderStroke(0.75.dp, pillBorder)
+        // Yeetalk-exact transparent nameplate directly on backdrop:
+        // Seat 1 (host) -> solid gold circle "1"
+        // Seats 2..8 -> crisp white/tinted number on transparent background (NO opaque pill)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .widthIn(max = if (isSoloSpotlight) 180.dp else 118.dp)
+                .padding(horizontal = 3.dp, vertical = 1.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .widthIn(max = if (isSoloSpotlight) 168.dp else 118.dp)
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
-            ) {
+            val isGoldFirstSeat = seatNumber == 1 || speaker.isHost
+            if (isGoldFirstSeat) {
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 16.dp, minHeight = 15.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(seatBadgeBg)
-                        .padding(horizontal = 4.dp),
+                        .size(17.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSpeakingLive) Color(0xFFBBEF1F) else Color(0xFFF5C518)
+                        )
+                        .testTag("seat_badge_number_1"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "${speakerLevel ?: seatNumber}",
-                        fontSize = 9.sp,
+                        text = "1",
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = seatBadgeText,
-                        lineHeight = 10.sp
+                        color = Color(0xFF1E1B18),
+                        lineHeight = 11.sp
                     )
                 }
-                Spacer(modifier = Modifier.width(5.dp))
-                Box(modifier = Modifier.weight(1f, fill = false)) {
-                    com.example.store.DecoratedUserName(
-                        userId = speaker.userId,
-                        name = speaker.name,
-                        fontSize = if (isSoloSpotlight) 12.5.sp else 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        defaultColor = primaryTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (speaker.isMuted || speaker.isHostAway) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    CustomMicIcon(
-                        tint = Color(0xFFF87171),
-                        isMuted = true,
-                        modifier = Modifier.size(10.dp)
-                    )
-                }
+            } else {
+                Text(
+                    text = "$seatNumber",
+                    style = TextStyle(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isSpeakingLive) Color(0xFFBBEF1F) else primaryTextColor.copy(alpha = 0.92f),
+                        shadow = if (effectiveDark) Shadow(Color(0xB3000000), Offset(0f, 1.5f), 3f) else null
+                    ),
+                    modifier = Modifier.testTag("seat_badge_number_$seatNumber")
+                )
+            }
+            Spacer(modifier = Modifier.width(5.dp))
+            Box(modifier = Modifier.weight(1f, fill = false)) {
+                com.example.store.DecoratedUserName(
+                    userId = speaker.userId,
+                    name = speaker.name,
+                    fontSize = if (isSoloSpotlight) 13.5.sp else 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    defaultColor = if (effectiveDark) Color.White else primaryTextColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (speaker.isMuted || speaker.isHostAway) {
+                Spacer(modifier = Modifier.width(4.dp))
+                CustomMicIcon(
+                    tint = if (effectiveDark) Color.White.copy(alpha = 0.85f) else Color(0xFFF87171),
+                    isMuted = true,
+                    modifier = Modifier.size(11.dp)
+                )
             }
         }
     }
