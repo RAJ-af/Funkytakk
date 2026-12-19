@@ -93,6 +93,13 @@ fun PresenceAvatar(
         modifier
     }
 
+    val context = LocalContext.current
+    val ownUid = remember(context) { com.example.SupabaseSessionManager.getUserId(context)?.trim().orEmpty() }
+    val isSelfAvatar = !userId.isNullOrBlank() && ownUid.isNotBlank() && userId.trim().equals(ownUid, ignoreCase = true)
+    val ghostState by com.example.GhostModeRepository.state.collectAsState()
+    val ghostFadeSeq by com.example.GhostModeRepository.fadeTriggerSeq.collectAsState()
+    val showGhostMagicTouch = isSelfAvatar && ghostState.active
+
     val outerBoxSize = if (reserveOuterSpace) FramedAvatar.outerSize(size, effectiveFrame) else size
 
     // Outer container reserves exact FramedAvatar.outerSize without clipping frame art or photo badges
@@ -141,25 +148,36 @@ fun PresenceAvatar(
                 }
             }
 
-            // Core FramedAvatar (ALWAYS exact requested size, unclipped overflow)
-            FramedAvatar(
-                avatarUrl = avatarUrl,
+            // Core FramedAvatar wrapped in self-only Ghost Mode shroud when active
+            GhostSelfAvatarShroud(
+                isGhostActive = showGhostMagicTouch,
+                fadeTriggerSeq = ghostFadeSeq,
                 avatarSize = size,
-                frame = effectiveFrame,
-                enableAnimation = enableFrameAnimation,
-                contentDescription = effectiveStatus,
-                avatarClipShape = avatarShape,
-                modifier = Modifier.zIndex(1f)
-            )
-
-            // Online / Speaking green perimeter ring when user has no avatar frame equipped
-            if (effectiveFrame == null && (isSpeaking || isOnline)) {
-                Box(
-                    modifier = Modifier
-                        .size(size)
-                        .zIndex(2f)
-                        .border(2.5.dp, Color(0xFF10B981), avatarShape)
+                showCornerBadge = true,
+                badgeAlignment = Alignment.TopStart,
+                modifier = Modifier
+                    .size(size)
+                    .zIndex(1f)
+            ) {
+                FramedAvatar(
+                    avatarUrl = avatarUrl,
+                    avatarSize = size,
+                    frame = effectiveFrame,
+                    enableAnimation = enableFrameAnimation,
+                    contentDescription = effectiveStatus,
+                    avatarClipShape = avatarShape,
+                    modifier = Modifier.zIndex(1f)
                 )
+
+                // Online / Speaking green perimeter ring when user has no avatar frame equipped
+                if (effectiveFrame == null && (isSpeaking || isOnline)) {
+                    Box(
+                        modifier = Modifier
+                            .size(size)
+                            .zIndex(2f)
+                            .border(2.5.dp, Color(0xFF10B981), avatarShape)
+                    )
+                }
             }
 
             // Story top-right pink folded dog-ear corner flap

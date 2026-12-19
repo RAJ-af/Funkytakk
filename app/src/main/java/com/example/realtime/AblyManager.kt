@@ -584,6 +584,9 @@ object AblyManager : DefaultLifecycleObserver {
         }
     }
 
+    fun shouldAllowPresencePublish(): Boolean =
+        !com.example.GhostModeRepository.shouldSuppressAblyPresence()
+
     fun publishReadAsync(
         context: Context,
         peerUserId: String,
@@ -592,6 +595,7 @@ object AblyManager : DefaultLifecycleObserver {
     ) {
         if (!AppFlagsRepository.flags.value.chatAblyEnabled) return
         if (!ChatPreferencesManager.isReadReceiptsEnabled()) return
+        if (com.example.GhostModeRepository.shouldSuppressReadReceipts()) return
         val peerUid = AblyProtocolHelper.normalizeUid(peerUserId)
         if (peerUid.isBlank() || (upToCid.isBlank() && cids.isEmpty())) return
         if (BlockRepository.isBlockedLocally(peerUid)) return
@@ -630,6 +634,7 @@ object AblyManager : DefaultLifecycleObserver {
             pendingReadsByPeer.clear()
             return
         }
+        if (com.example.GhostModeRepository.shouldSuppressReadReceipts()) return
         val peers = pendingReadsByPeer.keys().toList()
         for (peerUid in peers) {
             flushPendingReadForPeer(context, peerUid)
@@ -642,6 +647,7 @@ object AblyManager : DefaultLifecycleObserver {
             pendingReadsByPeer.remove(peerUid)
             return
         }
+        if (com.example.GhostModeRepository.shouldSuppressReadReceipts()) return
         if (BlockRepository.isBlockedLocally(peerUid)) {
             pendingReadsByPeer.remove(peerUid)
             return
@@ -673,6 +679,7 @@ object AblyManager : DefaultLifecycleObserver {
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         if (!AppFlagsRepository.flags.value.chatAblyEnabled) return false
+        if (com.example.GhostModeRepository.shouldSuppressTypingIndicator()) return false
         val peerUid = AblyProtocolHelper.normalizeUid(peerUserId)
         if (peerUid.isBlank()) return false
         if (BlockRepository.isBlockedLocally(peerUid)) return false

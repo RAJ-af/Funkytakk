@@ -41,18 +41,25 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.MentionUserRow
 import com.example.MomentDto
 import com.example.MomentLimitsDto
 import com.example.MomentTopicDto
 import com.example.R
 import com.example.SupabaseSessionManager
+import com.example.mentions.MentionHighlightVisualTransformation
+import com.example.mentions.MentionsHelper
+import com.example.mentions.MentionsRepository
+import com.example.ui.components.MentionSuggestionPopup
 import com.example.repository.MomentsRepository
 import com.example.ui.components.AppLoadingManager
 import com.example.ui.components.CircleFlag
@@ -103,7 +110,8 @@ fun CreatePostScreen(
 
     var selectedBgIndex by remember { mutableIntStateOf(0) }
     var titleText by remember { mutableStateOf("") }
-    var bodyText by remember { mutableStateOf("") }
+    var bodyFieldValue by remember { mutableStateOf(TextFieldValue("")) }
+    val bodyText = bodyFieldValue.text
     var translationText by remember { mutableStateOf("") }
     var askCorrection by remember { mutableStateOf(true) }
     var showTranslationLine by remember { mutableStateOf(false) }
@@ -565,9 +573,39 @@ fun CreatePostScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
+                    val activePostMention = remember(bodyFieldValue) {
+                        MentionsHelper.extractActiveMentionQuery(
+                            text = bodyFieldValue.text,
+                            cursorIndex = bodyFieldValue.selection.start
+                        )
+                    }
+                    var postMentionResults by remember { mutableStateOf<List<MentionUserRow>>(emptyList()) }
+                    var isPostMentionSearching by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(activePostMention?.query) {
+                        val q = activePostMention?.query
+                        if (q == null || q.length < 2) {
+                            postMentionResults = emptyList()
+                            isPostMentionSearching = false
+                            return@LaunchedEffect
+                        }
+                        isPostMentionSearching = true
+                        delay(200)
+                        postMentionResults = MentionsRepository.searchMentionableUsers(
+                            context = context,
+                            scope = "global",
+                            scopeId = null,
+                            query = q
+                        ).filter { it.user_id != selfUserId }
+                        isPostMentionSearching = false
+                    }
+
                     TextField(
-                        value = bodyText,
-                        onValueChange = { if (it.length <= limits.content) bodyText = it },
+                        value = bodyFieldValue,
+                        onValueChange = { if (it.text.length <= limits.content) bodyFieldValue = it },
+                        visualTransformation = remember {
+                            MentionHighlightVisualTransformation(Color(0xFFD97706))
+                        },
                         placeholder = {
                             Text(
                                 "What’s on your mind? Write in the language you’re practising.",
@@ -594,6 +632,31 @@ fun CreatePostScreen(
                             cursorColor = canvasTextColor
                         )
                     )
+
+                    if (activePostMention != null && activePostMention.query.length >= 2 && (postMentionResults.isNotEmpty() || isPostMentionSearching)) {
+                        MentionSuggestionPopup(
+                            users = postMentionResults,
+                            isLoading = isPostMentionSearching,
+                            showEveryoneOption = false,
+                            surfaceColor = if (isDarkBg) Color(0xFF1F2430) else Color(0xFFFFFBF0),
+                            textColor = if (isDarkBg) Color.White else Color(0xFF1B1608),
+                            secondaryTextColor = if (isDarkBg) Color(0xFF9CA3AF) else Color(0xFF6B7280),
+                            accentColor = Color(0xFFD97706),
+                            borderColor = Color.Black.copy(alpha = 0.12f),
+                            onSelectUser = { user ->
+                                val replaced = MentionsHelper.insertMention(
+                                    text = bodyFieldValue.text,
+                                    atStartIndex = activePostMention.atIndex,
+                                    cursorIndex = bodyFieldValue.selection.start,
+                                    username = user.username
+                                )
+                                if (replaced.first.length <= limits.content) {
+                                    bodyFieldValue = TextFieldValue(replaced.first, TextRange(replaced.second))
+                                }
+                            },
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

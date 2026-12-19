@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.hub.HubAvailability
@@ -321,10 +322,10 @@ class YeetalkRedesignAndRoomUiTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("yeetalk_room_menu_sheet").assertExists()
-        composeTestRule.onNodeWithTag("more_action_layout_switch").performClick()
+        composeTestRule.onNodeWithTag("more_action_layout_switch").performScrollTo().performClick()
         assertTrue(layoutToggled)
 
-        composeTestRule.onNodeWithTag("more_action_clear_screen").performClick()
+        composeTestRule.onNodeWithTag("more_action_clear_screen").performScrollTo().performClick()
         assertTrue(clearScreenClicked)
 
         composeTestRule.onNodeWithText("VIP", ignoreCase = false).assertDoesNotExist()

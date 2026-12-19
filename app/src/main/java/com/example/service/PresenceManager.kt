@@ -35,6 +35,7 @@ object PresenceManager : DefaultLifecycleObserver {
     override fun onStart(owner: LifecycleOwner) {
         super.onStart(owner)
         Log.d(TAG, "App foregrounded - starting presence heartbeats")
+        appContext?.let { com.example.GhostModeRepository.refreshAsync(it) }
         startHeartbeat()
     }
 

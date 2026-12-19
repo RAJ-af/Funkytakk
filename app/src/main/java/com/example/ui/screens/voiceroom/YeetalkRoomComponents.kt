@@ -62,6 +62,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1269,7 +1271,10 @@ fun YeetalkBottomBar(
     onGiftClick: () -> Unit,
     modifier: Modifier = Modifier,
     hasMinimizedGame: Boolean = false,
-    onRestoreGameClick: () -> Unit = {}
+    onRestoreGameClick: () -> Unit = {},
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    chatFieldValue: TextFieldValue? = null,
+    onChatFieldValueChange: ((TextFieldValue) -> Unit)? = null
 ) {
     val pillBg = when {
         currentTheme.isNeonLuxe && currentTheme.isDark -> Color(0xC2090E18)
@@ -1319,44 +1324,86 @@ fun YeetalkBottomBar(
                     .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BasicTextField(
-                    value = chatInputValue,
-                    onValueChange = onChatInputChange,
-                    enabled = !isChatBlocked,
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(focusRequester)
-                        .testTag("room_chat_input"),
-                    textStyle = TextStyle(
-                        fontSize = 13.5.sp,
-                        color = if (isChatBlocked) Color.Gray else currentTheme.primaryTextColor
-                    ),
-                    cursorBrush = SolidColor(currentTheme.accentColor),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = { onSendMessage(chatInputValue) }
-                    ),
-                    decorationBox = { innerTextField ->
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (chatInputValue.isEmpty()) {
-                                Text(
-                                    text = chatPlaceholder,
-                                    color = currentTheme.secondaryTextColor.copy(alpha = 0.88f),
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                val effectiveText = chatFieldValue?.text ?: chatInputValue
+                if (chatFieldValue != null && onChatFieldValueChange != null) {
+                    BasicTextField(
+                        value = chatFieldValue,
+                        onValueChange = onChatFieldValueChange,
+                        enabled = !isChatBlocked,
+                        visualTransformation = visualTransformation,
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(focusRequester)
+                            .testTag("room_chat_input"),
+                        textStyle = TextStyle(
+                            fontSize = 13.5.sp,
+                            color = if (isChatBlocked) Color.Gray else currentTheme.primaryTextColor
+                        ),
+                        cursorBrush = SolidColor(currentTheme.accentColor),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(
+                            onSend = { onSendMessage(chatFieldValue.text) }
+                        ),
+                        decorationBox = { innerTextField ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (chatFieldValue.text.isEmpty()) {
+                                    Text(
+                                        text = chatPlaceholder,
+                                        color = currentTheme.secondaryTextColor.copy(alpha = 0.88f),
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
                             }
-                            innerTextField()
                         }
-                    }
-                )
+                    )
+                } else {
+                    BasicTextField(
+                        value = chatInputValue,
+                        onValueChange = onChatInputChange,
+                        enabled = !isChatBlocked,
+                        visualTransformation = visualTransformation,
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(focusRequester)
+                            .testTag("room_chat_input"),
+                        textStyle = TextStyle(
+                            fontSize = 13.5.sp,
+                            color = if (isChatBlocked) Color.Gray else currentTheme.primaryTextColor
+                        ),
+                        cursorBrush = SolidColor(currentTheme.accentColor),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(
+                            onSend = { onSendMessage(chatInputValue) }
+                        ),
+                        decorationBox = { innerTextField ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (chatInputValue.isEmpty()) {
+                                    Text(
+                                        text = chatPlaceholder,
+                                        color = currentTheme.secondaryTextColor.copy(alpha = 0.88f),
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        }
+                    )
+                }
 
-                if (isImeVisible || chatInputValue.isNotBlank()) {
+                if (isImeVisible || effectiveText.isNotBlank()) {
                     Box(
                         modifier = Modifier
                             .size(34.dp)
@@ -1369,7 +1416,7 @@ fun YeetalkBottomBar(
                             modifier = Modifier.size(19.dp)
                         )
                     }
-                    if (chatInputValue.isNotBlank()) {
+                    if (effectiveText.isNotBlank()) {
                         Spacer(modifier = Modifier.width(4.dp))
                         Box(
                             modifier = Modifier
@@ -1382,7 +1429,7 @@ fun YeetalkBottomBar(
                                         Brush.linearGradient(listOf(currentTheme.accentColor, ChillPurpleAccent))
                                     }
                                 )
-                                .clickable { onSendMessage(chatInputValue) }
+                                .clickable { onSendMessage(effectiveText) }
                                 .testTag("room_send_chat_button"),
                             contentAlignment = Alignment.Center
                         ) {

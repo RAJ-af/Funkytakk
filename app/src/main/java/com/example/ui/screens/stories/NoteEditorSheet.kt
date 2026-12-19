@@ -101,13 +101,12 @@ fun NoteEditorSheet(
             dialogWindow?.let { win ->
                 WindowCompat.setDecorFitsSystemWindows(win, false)
                 @Suppress("DEPRECATION")
-                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
         }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
@@ -139,18 +138,27 @@ fun NoteEditorSheet(
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                ) {
                     Text(
                         text = stringResource(R.string.note_insta_title),
                         fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = funkyColors.ink
+                        color = funkyColors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = remainingLabel ?: stringResource(R.string.note_insta_subtitle),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = funkyColors.mute
+                        color = funkyColors.mute,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -181,13 +189,13 @@ fun NoteEditorSheet(
                             color = if (canShare) Color.White.copy(alpha = 0.35f) else funkyColors.line,
                             shape = RoundedCornerShape(100.dp)
                         )
+                        .testTag("note_share_button")
                         .clickable(enabled = canShare) {
                             if (StoriesNotesRepository.submitNoteFast(noteText, selectedEmoji)) {
                                 onDismiss()
                             }
                         }
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                        .testTag("note_share_button"),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(

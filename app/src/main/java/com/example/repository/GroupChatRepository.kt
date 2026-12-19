@@ -186,9 +186,13 @@ object GroupChatRepository {
     private val _liveGroupUpdates = MutableSharedFlow<String>(extraBufferCapacity = 32)
     val liveGroupUpdates: SharedFlow<String> = _liveGroupUpdates.asSharedFlow()
 
+    private val _groupSendErrorEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val groupSendErrorEvents: SharedFlow<String> = _groupSendErrorEvents.asSharedFlow()
+
     private val processedRecipientIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val processedEventIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val groupMemberIdsCache = ConcurrentHashMap<String, Pair<Long, List<String>>>()
+    private val groupMembersCache = ConcurrentHashMap<String, Pair<Long, List<SupabaseGroupMember>>>()
     private val publicKeyCache = ConcurrentHashMap<String, Pair<Long, String>>()
     private val groupSendMutexes = ConcurrentHashMap<String, Mutex>()
     private val activeGroupSendIds = ConcurrentHashMap.newKeySet<String>()
@@ -226,6 +230,7 @@ object GroupChatRepository {
             lower.contains("cannot_report_own_group") -> "You can't report a group you created."
             lower.contains("last_admin") -> "Cannot complete action as you are the last admin."
             lower.contains("invalid_group_name") -> "Please enter a valid group name (1–60 characters)."
+            lower.contains("too_many_mentions") -> "You can mention up to 5 people in one message"
             else -> {
                 try {
                     val json = JSONObject(raw)
@@ -377,6 +382,7 @@ object GroupChatRepository {
         processedRecipientIds.clear()
         processedEventIds.clear()
         groupMemberIdsCache.clear()
+        groupMembersCache.clear()
         publicKeyCache.clear()
         groupSendMutexes.clear()
         activeGroupSendIds.clear()
@@ -403,7 +409,8 @@ object GroupChatRepository {
                                     message_type = event.messageType ?: "text",
                                     ciphertext = event.ciphertext,
                                     nonce = event.nonce.orEmpty(),
-                                    storage_path = event.storagePath
+                                    storage_path = event.storagePath,
+                                    is_mention = event.isMention
                                 )
                                 processSingleRecipientRow(context, token, myUserId, row)
                             } else {
@@ -412,13 +419,17 @@ object GroupChatRepository {
                         }
                     }
                     is RealtimeTableEvent.GroupEventInserted -> {
-                        event.groupId?.takeIf { it.isNotBlank() }?.let { groupMemberIdsCache.remove(it) }
+                        event.groupId?.takeIf { it.isNotBlank() }?.let {
+                            groupMemberIdsCache.remove(it)
+                            groupMembersCache.remove(it)
+                        }
                         handleRealtimeGroupEvent(context, event)
                     }
                     is RealtimeTableEvent.GroupMemberChanged -> {
                         val gid = event.groupId
                         if (!gid.isNullOrBlank()) {
                             groupMemberIdsCache.remove(gid)
+                            groupMembersCache.remove(gid)
                             syncUserGroups(context)
                             getGroupOverview(context, gid)
                             _liveGroupUpdates.tryEmit(gid)
@@ -716,6 +727,16 @@ object GroupChatRepository {
             }
 
             val rows = resp.body()!!
+            val unreadMentionGroupIds: Set<String> = runCatching {
+                val mResp = SupabaseClient.api.getUnreadGroupMentionRows(
+                    apiKey = BuildConfig.SUPABASE_ANON_KEY,
+                    auth = token,
+                    recipientIdFilter = "eq.$myUserId"
+                )
+                if (mResp.isSuccessful) {
+                    mResp.body().orEmpty().mapNotNull { it.group_id.trim().takeIf { id -> id.isNotBlank() } }.toSet()
+                } else emptySet()
+            }.getOrDefault(emptySet())
             val db = database ?: return@withContext
             val validIds = mutableListOf<String>()
 
@@ -764,7 +785,7 @@ object GroupChatRepository {
                     lastMessageSenderName = existing?.lastMessageSenderName.orEmpty(),
                     lastMessageTime = existing?.lastMessageTime ?: createdMillis,
                     unreadCount = existing?.unreadCount ?: 0,
-                    hasUnreadMention = existing?.hasUnreadMention ?: false,
+                    hasUnreadMention = (existing?.hasUnreadMention == true) || unreadMentionGroupIds.contains(gid),
                     lastSyncedEventAt = existing?.lastSyncedEventAt.orEmpty(),
                     createdAt = createdMillis
                 )
@@ -1308,18 +1329,56 @@ object GroupChatRepository {
             }
 
             // Cache member names and avatars for message resolution
+            val mentionUsers = mutableListOf<MentionUserRow>()
             for (m in list) {
                 val displayName = m.profile_name?.takeIf { it.isNotBlank() }
                     ?: m.username?.takeIf { it.isNotBlank() }
                 if (!displayName.isNullOrBlank()) {
                     userProfileCache[m.user_id] = displayName to m.avatar_url
                 }
+                val uname = m.username?.trim()?.lowercase().orEmpty()
+                if (m.status.trim().equals("joined", ignoreCase = true) && uname.isNotBlank()) {
+                    mentionUsers.add(
+                        MentionUserRow(
+                            user_id = m.user_id,
+                            username = uname,
+                            profile_name = m.profile_name ?: uname,
+                            avatar_url = m.avatar_url
+                        )
+                    )
+                }
+            }
+            groupMembersCache[cleanGroupId] = System.currentTimeMillis() to list
+            if (mentionUsers.isNotEmpty()) {
+                com.example.mentions.MentionsRepository.cacheUsers(mentionUsers)
             }
             Result.success(list)
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching group members via RPC", e)
             Result.failure(Exception(mapGroupError(e.message, "Failed to load group members")))
         }
+    }
+
+    suspend fun getCachedOrFetchGroupMembers(context: Context, groupId: String): List<MentionUserRow> = withContext(Dispatchers.IO) {
+        val cleanGroupId = groupId.trim().replace("\"", "")
+        if (cleanGroupId.isBlank()) return@withContext emptyList()
+        val now = System.currentTimeMillis()
+        val cached = groupMembersCache[cleanGroupId]
+        val members = if (cached != null && (now - cached.first) < MEMBER_CACHE_TTL_MS && cached.second.any { !it.username.isNullOrBlank() }) {
+            cached.second
+        } else {
+            getGroupMembersResult(context, cleanGroupId).getOrNull().orEmpty()
+        }
+        members
+            .filter { it.status.trim().equals("joined", ignoreCase = true) && !it.username.isNullOrBlank() }
+            .map { m ->
+                MentionUserRow(
+                    user_id = m.user_id,
+                    username = m.username.orEmpty().trim().lowercase(),
+                    profile_name = m.profile_name?.takeIf { it.isNotBlank() } ?: m.username,
+                    avatar_url = m.avatar_url
+                )
+            }
     }
 
     suspend fun getGroupMembers(context: Context, groupId: String): List<SupabaseGroupMember> {
@@ -1916,6 +1975,9 @@ object GroupChatRepository {
                 userProfileCache[m.user_id] = displayName to m.avatar_url
             }
         }
+        if (rawMembers.isNotEmpty() && groupMembersCache[groupId]?.second.isNullOrEmpty()) {
+            groupMembersCache[groupId] = now to rawMembers
+        }
         val ids = (rawMembers
             .filter { it.status.trim().equals("joined", ignoreCase = true) }
             .map { it.user_id } + myUserId)
@@ -2228,7 +2290,9 @@ object GroupChatRepository {
             msg.contains("http 401") ||
             msg.contains("http 403") ||
             msg.contains("missing media") ||
-            msg.contains("no member public keys")
+            msg.contains("no member public keys") ||
+            msg.contains("too_many_mentions") ||
+            msg.contains("mention up to 5")
     }
 
     private suspend fun dispatchGroupOutboxMessage(
@@ -2282,13 +2346,15 @@ object GroupChatRepository {
                     val err = attemptRes.exceptionOrNull() ?: IOException("Unknown error")
                     lastErr = err
                     if (isPermanentGroupSendFailure(err)) {
+                        val mappedErr = mapGroupError(err.message, "Message could not be sent")
                         db.groupMessageDao().updateMessageStatus(
                             id = currentRow.id,
                             status = LocalMessageStatus.FAILED,
-                            failReason = mapGroupError(err.message, "Message could not be sent"),
+                            failReason = mappedErr,
                             retryCount = currentRow.retryCount + 1,
                             nextRetryAt = 0L
                         )
+                        _groupSendErrorEvents.tryEmit(mappedErr)
                         return@withLock Result.failure(err)
                     }
 
@@ -2388,6 +2454,57 @@ object GroupChatRepository {
                 return Result.failure(it)
             }
 
+            // 1b. Resolve mentioned @username tokens (and @everyone for admins)
+            val textForMentions = if (isMedia) {
+                val parts = msg.text.split("|")
+                when (msg.messageType) {
+                    "image" -> msg.text.takeIf { !it.equals("Photo", ignoreCase = true) }?.trim().orEmpty()
+                    "video" -> parts.getOrNull(2)?.trim().orEmpty()
+                    else -> ""
+                }
+            } else msg.text
+            val rawTypedTokens = com.example.mentions.MentionsHelper.extractMentionedUsernames(
+                textForMentions,
+                includeEveryone = true
+            )
+            val resolvedMentionUserIds = linkedSetOf<String>()
+            parseMentionsJson(msg.mentionsJson).forEach { uid ->
+                if (uid.isNotBlank() && uid != myUserId) resolvedMentionUserIds.add(uid)
+            }
+            if (rawTypedTokens.isNotEmpty()) {
+                val cachedGroupMembers = groupMembersCache[cleanGroupId]?.second.orEmpty()
+                val isSenderAdmin = db.groupConversationDao().getGroup(cleanGroupId)?.myRole?.equals("admin", ignoreCase = true) == true ||
+                    cachedGroupMembers.firstOrNull { it.user_id == myUserId }?.role?.equals("admin", ignoreCase = true) == true
+                if ("everyone" in rawTypedTokens && isSenderAdmin) {
+                    memberIds.forEach { uid -> if (uid != myUserId) resolvedMentionUserIds.add(uid) }
+                }
+                val specificUsernames = rawTypedTokens.filter { it != "everyone" }
+                if (specificUsernames.isNotEmpty()) {
+                    val usernameToUid = mutableMapOf<String, String>()
+                    cachedGroupMembers.forEach { m ->
+                        val uname = m.username?.trim()?.lowercase()
+                        if (!uname.isNullOrBlank() && m.status.trim().equals("joined", ignoreCase = true)) {
+                            usernameToUid[uname] = m.user_id
+                        }
+                    }
+                    if (specificUsernames.any { !usernameToUid.containsKey(it) }) {
+                        val scopeMembers = getCachedOrFetchGroupMembers(context, cleanGroupId)
+                        scopeMembers.forEach { m ->
+                            val uname = m.username.trim().lowercase()
+                            if (uname.isNotBlank()) usernameToUid[uname] = m.user_id
+                        }
+                    }
+                    specificUsernames.forEach { uname ->
+                        val targetUid = usernameToUid[uname]
+                        if (!targetUid.isNullOrBlank() && targetUid != myUserId) {
+                            resolvedMentionUserIds.add(targetUid)
+                        }
+                    }
+                }
+            }
+            val finalMentionedIds = resolvedMentionUserIds.filter { it in memberIds && it != myUserId }
+            val finalMentionedSet = finalMentionedIds.toSet()
+
             // 2. Build plaintext envelope (unchanged E2EE format)
             val payloadToEncrypt = if (isMedia) {
                 val parts = msg.text.split("|")
@@ -2415,12 +2532,11 @@ object GroupChatRepository {
                     if (audioTitle != null) put("file_name", audioTitle)
                 }.toString()
             } else {
-                val cleanMentions = parseMentionsJson(msg.mentionsJson)
-                if (cleanMentions.isNotEmpty() || !msg.replyToMessageId.isNullOrBlank()) {
+                if (finalMentionedIds.isNotEmpty() || !msg.replyToMessageId.isNullOrBlank()) {
                     JSONObject().apply {
                         put("__e2ee_v2", true)
                         put("text", msg.text)
-                        put("mentions", JSONArray(cleanMentions))
+                        put("mentions", JSONArray(finalMentionedIds))
                         if (!msg.replyToMessageId.isNullOrBlank()) {
                             put("reply_to_id", msg.replyToMessageId)
                             put("reply_to_sender_id", msg.replyToSenderId.orEmpty())
@@ -2453,7 +2569,8 @@ object GroupChatRepository {
                             recipient_id = uid,
                             ciphertext = ciphertext,
                             nonce = if (uid == myUserId) clientId else UUID.randomUUID().toString(),
-                            storage_path = resolvedStoragePath
+                            storage_path = resolvedStoragePath,
+                            mentioned = if (uid != myUserId && finalMentionedSet.contains(uid)) true else null
                         )
                     }
                 }
@@ -2815,7 +2932,13 @@ object GroupChatRepository {
             replyToSenderId == myUserId ||
                 (!replyToId.isNullOrBlank() && db.groupMessageDao().getMessageById(replyToId)?.senderId == myUserId)
             )
-        val isMentioned = !isFromMe && (mentionsList.contains(myUserId) || isReplyToMe)
+        val myUsername = if (!isFromMe) com.example.mentions.MentionsRepository.resolveMyUsername(context) else null
+        val isMentioned = !isFromMe && (
+            row.is_mention == true ||
+                mentionsList.contains(myUserId) ||
+                com.example.mentions.MentionsHelper.containsMentionForUser(displayText, myUsername, allowEveryone = true) ||
+                isReplyToMe
+            )
 
         try {
             val localMsg = LocalGroupMessage(
@@ -2898,7 +3021,8 @@ object GroupChatRepository {
                         groupId = groupId,
                         senderId = senderId,
                         kind = "group",
-                        notificationId = com.example.service.PushNotificationManager.notificationIdForChat(groupId = groupId)
+                        notificationId = com.example.service.PushNotificationManager.notificationIdForChat(groupId = groupId),
+                        isMention = isMentioned
                     )
                 }
             }

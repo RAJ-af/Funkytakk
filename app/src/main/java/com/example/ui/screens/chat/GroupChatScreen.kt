@@ -40,7 +40,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,10 +51,16 @@ import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.ChatPreferencesManager
 import com.example.CloudAiManager
+import com.example.MentionUserRow
 import com.example.SupabaseSessionManager
 import com.example.crypto.ChatTimingTracker
 import com.example.db.LocalGroupConversation
 import com.example.db.LocalGroupMessage
+import com.example.mentions.MentionHighlightVisualTransformation
+import com.example.mentions.MentionsHelper
+import com.example.mentions.MentionsRepository
+import com.example.ui.components.MentionSuggestionPopup
+import kotlinx.coroutines.delay
 import com.example.db.LocalMessageReaction
 import com.example.db.LocalMessageStatus
 import com.example.repository.GroupChatRepository
@@ -121,6 +129,7 @@ sealed class GroupTimelineItem {
 @Composable
 fun GroupChatScreen(
     group: LocalGroupConversation,
+    initialJumpToMention: Boolean = false,
     onBack: () -> Unit,
     onNavigateToInfo: () -> Unit,
     onNavigateToManageMembers: (openAdd: Boolean) -> Unit,
@@ -147,8 +156,16 @@ fun GroupChatScreen(
     val optimisticGroupAll by GroupChatRepository.optimisticGroupMessages.collectAsState()
     var rawReactions by remember { mutableStateOf<List<LocalMessageReaction>>(emptyList()) }
     var currentUserId by remember { mutableStateOf("") }
+    var myUsername by remember { mutableStateOf<String?>(MentionsRepository.getCachedMyUsername(context)) }
+    var groupMemberOptions by remember(group.id) { mutableStateOf<List<MentionUserRow>>(emptyList()) }
 
-    var inputText by remember { mutableStateOf("") }
+    val hadUnreadMentionOnOpen = remember(group.id, initialJumpToMention) {
+        initialJumpToMention || group.hasUnreadMention
+    }
+    val unreadCountOnOpen = remember(group.id) { group.unreadCount }
+
+    var inputFieldValue by remember { mutableStateOf(TextFieldValue("")) }
+    val inputText = inputFieldValue.text
     var isEmojiPickerOpen by remember { mutableStateOf(false) }
     var replyingToMessage by remember { mutableStateOf<LocalGroupMessage?>(null) }
     var selectedMessageForMenu by remember { mutableStateOf<LocalGroupMessage?>(null) }
@@ -288,6 +305,17 @@ fun GroupChatScreen(
         com.example.service.PushNotificationManager.cancelNotificationForChat(context, groupId = group.id)
         GroupChatRepository.markGroupRead(group.id)
         currentUserId = SupabaseSessionManager.getUserId(context) ?: ""
+        launch {
+            myUsername = MentionsRepository.resolveMyUsername(context)
+        }
+        launch {
+            groupMemberOptions = GroupChatRepository.getCachedOrFetchGroupMembers(context, group.id)
+        }
+        launch {
+            GroupChatRepository.groupSendErrorEvents.collect { errMsg ->
+                Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+            }
+        }
         launch {
             GroupChatRepository.getGroupMessagesFlow(group.id).collect { msgs ->
                 rawMessages = msgs
@@ -477,8 +505,43 @@ fun GroupChatScreen(
             items
         }
 
-        LaunchedEffect(timelineItems.size) {
-            if (timelineItems.isNotEmpty()) {
+        var hasJumpedToMention by remember(group.id) { mutableStateOf(false) }
+        var hasScrolledInitial by remember(group.id) { mutableStateOf(false) }
+        LaunchedEffect(timelineItems.size, hadUnreadMentionOnOpen, myUsername) {
+            if (timelineItems.isEmpty()) return@LaunchedEffect
+            if (hadUnreadMentionOnOpen && !hasJumpedToMention) {
+                val allMentionMatches = timelineItems.mapIndexedNotNull { idx, tl ->
+                    val msgs = when (tl) {
+                        is GroupTimelineItem.MessageItem -> listOf(tl.message)
+                        is GroupTimelineItem.MediaAlbumItem -> tl.messages
+                        else -> emptyList()
+                    }
+                    val hit = msgs.firstOrNull { m ->
+                        m.senderId != currentUserId &&
+                            (m.isMentioned || MentionsHelper.containsMentionForUser(m.text, myUsername, allowEveryone = true))
+                    }
+                    if (hit != null) idx to hit else null
+                }
+                if (allMentionMatches.isNotEmpty()) {
+                    val targetPair = if (unreadCountOnOpen > 0) {
+                        val tailIds = mergedMessages.sortedBy { it.timestamp }
+                            .filter { it.senderId != currentUserId }
+                            .takeLast(unreadCountOnOpen)
+                            .map { it.id }
+                            .toSet()
+                        allMentionMatches.firstOrNull { it.second.id in tailIds } ?: allMentionMatches.last()
+                    } else {
+                        allMentionMatches.last()
+                    }
+                    hasJumpedToMention = true
+                    hasScrolledInitial = true
+                    listState.scrollToItem(targetPair.first)
+                    flashMessage(targetPair.second.id)
+                    return@LaunchedEffect
+                }
+            }
+            if (!hasScrolledInitial || hasJumpedToMention || !hadUnreadMentionOnOpen) {
+                hasScrolledInitial = true
                 listState.scrollToItem(timelineItems.size - 1)
             }
         }
@@ -698,17 +761,106 @@ fun GroupChatScreen(
                 }
             },
             bottomBar = {
+                val activeMentionQuery = remember(inputFieldValue) {
+                    MentionsHelper.extractActiveMentionQuery(
+                        text = inputFieldValue.text,
+                        cursorIndex = inputFieldValue.selection.start
+                    )
+                }
+                var mentionSearchResults by remember(group.id) { mutableStateOf<List<MentionUserRow>>(emptyList()) }
+                var isMentionSearching by remember(group.id) { mutableStateOf(false) }
+
+                LaunchedEffect(activeMentionQuery?.query, groupMemberOptions, group.id) {
+                    val q = activeMentionQuery?.query
+                    if (q == null) {
+                        mentionSearchResults = emptyList()
+                        isMentionSearching = false
+                        return@LaunchedEffect
+                    }
+                    val baseMembers = if (groupMemberOptions.isEmpty()) {
+                        GroupChatRepository.getCachedOrFetchGroupMembers(context, group.id)
+                            .also { groupMemberOptions = it }
+                    } else groupMemberOptions
+                    val localFiltered = baseMembers.filter {
+                        it.user_id != currentUserId &&
+                            (q.isEmpty() || it.username.contains(q, ignoreCase = true) || (it.profile_name?.contains(q, ignoreCase = true) == true))
+                    }
+                    mentionSearchResults = localFiltered
+                    if (q.isNotEmpty()) {
+                        isMentionSearching = localFiltered.isEmpty()
+                        delay(180)
+                        val remote = MentionsRepository.searchMentionableUsers(
+                            context = context,
+                            scope = "group",
+                            scopeId = group.id,
+                            query = q
+                        ).filter { it.user_id != currentUserId }
+                        if (remote.isNotEmpty()) {
+                            mentionSearchResults = remote
+                        }
+                        isMentionSearching = false
+                    } else {
+                        isMentionSearching = false
+                    }
+                }
+
+                val showEveryoneMention = activeMentionQuery != null &&
+                    group.myRole.equals("admin", ignoreCase = true) &&
+                    "everyone".startsWith(activeMentionQuery.query)
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(colors.surface)
                         .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 ) {
+                    if (activeMentionQuery != null && (showEveryoneMention || mentionSearchResults.isNotEmpty() || isMentionSearching)) {
+                        MentionSuggestionPopup(
+                            users = mentionSearchResults,
+                            isLoading = isMentionSearching,
+                            showEveryoneOption = showEveryoneMention,
+                            surfaceColor = colors.surface,
+                            textColor = colors.text,
+                            secondaryTextColor = colors.textSecondary,
+                            accentColor = colors.accentIn,
+                            borderColor = colors.hairline,
+                            onSelectUser = { user ->
+                                val replaced = MentionsHelper.insertMention(
+                                    text = inputFieldValue.text,
+                                    atStartIndex = activeMentionQuery.atIndex,
+                                    cursorIndex = inputFieldValue.selection.start,
+                                    username = user.username
+                                )
+                                inputFieldValue = TextFieldValue(replaced.first, TextRange(replaced.second))
+                            },
+                            onSelectEveryone = {
+                                val replaced = MentionsHelper.insertMention(
+                                    text = inputFieldValue.text,
+                                    atStartIndex = activeMentionQuery.atIndex,
+                                    cursorIndex = inputFieldValue.selection.start,
+                                    username = "everyone"
+                                )
+                                inputFieldValue = TextFieldValue(replaced.first, TextRange(replaced.second))
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+
                     ChatInputBar(
                         text = inputText,
-                        onTextChange = {
-                            inputText = it
-                            if (isEmojiPickerOpen && it.isNotEmpty()) {
+                        onTextChange = { updated ->
+                            inputFieldValue = TextFieldValue(updated, TextRange(updated.length))
+                            if (isEmojiPickerOpen && updated.isNotEmpty()) {
+                                isEmojiPickerOpen = false
+                            }
+                        },
+                        visualTransformation = remember(colors.accentIn) {
+                            MentionHighlightVisualTransformation(colors.accentIn)
+                        },
+                        textFieldValue = inputFieldValue,
+                        onTextFieldValueChange = { updated ->
+                            inputFieldValue = updated
+                            if (isEmojiPickerOpen && updated.text.isNotEmpty()) {
                                 isEmojiPickerOpen = false
                             }
                         },
@@ -717,7 +869,7 @@ fun GroupChatScreen(
                                 val reply = replyingToMessage
                                 val textToSend = inputText
                                 val tapMs = ChatTimingTracker.nowMs()
-                                inputText = ""
+                                inputFieldValue = TextFieldValue("")
                                 replyingToMessage = null
                                 isEmojiPickerOpen = false
                                 GroupChatRepository.enqueueSendGroupMessage(
@@ -853,12 +1005,17 @@ fun GroupChatScreen(
                     ) {
                         FluentEmojiPicker(
                             onEmojiSelect = { emoji ->
-                                inputText += emoji
+                                val cur = inputFieldValue
+                                val minIdx = cur.selection.min.coerceIn(0, cur.text.length)
+                                val maxIdx = cur.selection.max.coerceIn(minIdx, cur.text.length)
+                                val newText = cur.text.substring(0, minIdx) + emoji + cur.text.substring(maxIdx)
+                                inputFieldValue = TextFieldValue(newText, TextRange(minIdx + emoji.length))
                             },
                             onBackspace = {
                                 if (inputText.isNotEmpty()) {
                                     val lastCharCount = Character.charCount(inputText.codePointBefore(inputText.length))
-                                    inputText = inputText.dropLast(lastCharCount)
+                                    val trimmed = inputText.dropLast(lastCharCount)
+                                    inputFieldValue = TextFieldValue(trimmed, TextRange(trimmed.length))
                                 }
                             },
                             onAnimatedStickerSelect = { sticker ->
@@ -1022,6 +1179,10 @@ fun GroupChatScreen(
                                             position = item.position,
                                             highlighted = flashAlpha > 0f,
                                             selected = isSelected,
+                                            softAccentTint = !isOutgoing && (
+                                                firstMsg.isMentioned ||
+                                                    MentionsHelper.containsMentionForUser(firstMsg.text, myUsername, allowEveryone = true)
+                                                ),
                                             contentPadding = PaddingValues(2.dp)
                                         ) {
                                             TelegramMediaAlbumContent(
@@ -1267,6 +1428,10 @@ fun GroupChatScreen(
                                                 position = item.position,
                                                 highlighted = flashAlpha > 0f,
                                                 selected = isSelected,
+                                                softAccentTint = !isOutgoing && (
+                                                    msg.isMentioned ||
+                                                        MentionsHelper.containsMentionForUser(msg.text, myUsername, allowEveryone = true)
+                                                    ),
                                                 modifier = bubbleModifier
                                             ) {
                                                 // Reply quote
@@ -1520,6 +1685,32 @@ fun GroupChatScreen(
                                                             onLongPress = {
                                                                 if (!isSelectionMode) {
                                                                     selectedMessageForMenu = msg
+                                                                }
+                                                            },
+                                                            onMentionClick = { uname ->
+                                                                if (isSelectionMode) {
+                                                                    if (isSelected) selectedMessageIds.remove(msg.id)
+                                                                    else selectedMessageIds.add(msg.id)
+                                                                    return@MessageText
+                                                                }
+                                                                if (uname.equals("everyone", ignoreCase = true)) {
+                                                                    return@MessageText
+                                                                }
+                                                                coroutineScope.launch {
+                                                                    val user = MentionsRepository.resolveMentionByUsername(context, uname)
+                                                                    if (user != null) {
+                                                                        inspectedMemberProfile = Triple(
+                                                                            user.user_id,
+                                                                            user.profile_name?.takeIf { it.isNotBlank() } ?: user.username,
+                                                                            user.avatar_url
+                                                                        )
+                                                                    } else {
+                                                                        Toast.makeText(
+                                                                            context,
+                                                                            context.getString(com.example.R.string.mention_profile_not_found_toast),
+                                                                            Toast.LENGTH_SHORT
+                                                                        ).show()
+                                                                    }
                                                                 }
                                                             },
                                                             onWordClick = { word ->
@@ -1928,7 +2119,7 @@ fun GroupChatScreen(
             AiWritingAssistBottomSheet(
                 initialText = inputText,
                 onReplaceText = { enhanced ->
-                    inputText = enhanced
+                    inputFieldValue = TextFieldValue(enhanced, TextRange(enhanced.length))
                     showAiAssistSheet = false
                 },
                 onDismiss = { showAiAssistSheet = false }

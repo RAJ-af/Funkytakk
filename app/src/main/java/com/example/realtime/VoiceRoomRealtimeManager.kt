@@ -112,7 +112,8 @@ sealed class RealtimeTableEvent {
         val messageType: String? = null,
         val ciphertext: String? = null,
         val nonce: String? = null,
-        val storagePath: String? = null
+        val storagePath: String? = null,
+        val isMention: Boolean? = null
     ) : RealtimeTableEvent()
     data class GroupEventInserted(
         val eventType: String,
@@ -1053,6 +1054,7 @@ object VoiceRoomRealtimeManager {
                     val ciphertext = record?.optString("ciphertext")
                     val nonce = record?.optString("nonce")
                     val storagePath = record?.optString("storage_path")
+                    val isMention = if (record != null && record.has("is_mention")) record.optBoolean("is_mention", false) else null
                     Log.d(TAG, "[Realtime] Received group_message_recipients event ($eventType) for recipient $recipientId, messageId $messageId, groupId $groupId")
                     _events.tryEmit(
                         RealtimeTableEvent.GroupMessageReceived(
@@ -1066,7 +1068,8 @@ object VoiceRoomRealtimeManager {
                             messageType = messageType,
                             ciphertext = ciphertext,
                             nonce = nonce,
-                            storagePath = storagePath
+                            storagePath = storagePath,
+                            isMention = isMention
                         )
                     )
                 } else if (table == "group_events" || topic.contains("group_events")) {

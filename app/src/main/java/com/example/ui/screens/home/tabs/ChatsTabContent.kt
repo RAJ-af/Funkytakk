@@ -110,6 +110,7 @@ fun ChatsTabContent(
     onOpenSupportChat: (reportId: String?) -> Unit = {},
     onNavigateToDiscover: () -> Unit = {},
     onOpenGroupChat: (com.example.db.LocalGroupConversation) -> Unit = {},
+    onOpenGroupMentionChat: ((com.example.db.LocalGroupConversation) -> Unit)? = null,
     onOverlayVisibilityChange: (Boolean) -> Unit = {}
 ) {
     SecureWindow(enabled = true)
@@ -1390,7 +1391,13 @@ fun ChatsTabContent(
                                             when (grp.myStatus.lowercase()) {
                                                 "invited" -> selectedPendingInvite = grp
                                                 "requested" -> Toast.makeText(context, "Waiting for admin approval", Toast.LENGTH_SHORT).show()
-                                                else -> onOpenGroupChat(grp)
+                                                else -> {
+                                                    if (grp.hasUnreadMention && onOpenGroupMentionChat != null) {
+                                                        onOpenGroupMentionChat(grp)
+                                                    } else {
+                                                        onOpenGroupChat(grp)
+                                                    }
+                                                }
                                             }
                                         } else {
                                             onSelectChat(chat)
@@ -1597,18 +1604,41 @@ fun ChatsTabContent(
                                                 if (isGroup && hasUnreadMention) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(if (useCompactRow) 17.dp else 20.dp)
+                                                            .minimumInteractiveComponentSize()
                                                             .clip(CircleShape)
-                                                            .background(funkyColors.soft)
-                                                            .border(1.dp, funkyColors.inkAccent, CircleShape),
+                                                            .clickable(enabled = isVaultUnlocked) {
+                                                                val grp = matchedGroupRow ?: com.example.db.LocalGroupConversation(
+                                                                    id = chat.id,
+                                                                    name = chat.name,
+                                                                    avatarUrl = chat.avatar,
+                                                                    myRole = "member",
+                                                                    myStatus = "joined",
+                                                                    hasUnreadMention = true
+                                                                )
+                                                                if (onOpenGroupMentionChat != null) {
+                                                                    onOpenGroupMentionChat(grp)
+                                                                } else {
+                                                                    onOpenGroupChat(grp)
+                                                                }
+                                                            }
+                                                            .testTag("group_mention_badge_${chat.id}"),
                                                         contentAlignment = Alignment.Center
                                                     ) {
-                                                        Text(
-                                                            text = "@",
-                                                            color = funkyColors.inkAccent,
-                                                            fontSize = if (useCompactRow) 10.sp else 11.5.sp,
-                                                            fontWeight = FontWeight.ExtraBold
-                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(if (useCompactRow) 17.dp else 20.dp)
+                                                                .clip(CircleShape)
+                                                                .background(funkyColors.soft)
+                                                                .border(1.dp, funkyColors.inkAccent, CircleShape),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = "@",
+                                                                color = funkyColors.inkAccent,
+                                                                fontSize = if (useCompactRow) 10.sp else 11.5.sp,
+                                                                fontWeight = FontWeight.ExtraBold
+                                                            )
+                                                        }
                                                     }
                                                 }
                                                 if (chat.unreadCount > 0) {

@@ -530,26 +530,38 @@ private fun SelfStoryNoteTile(
             modifier = Modifier.size(width = 76.dp, height = 92.dp),
             contentAlignment = Alignment.BottomCenter
         ) {
+            val ghostState by com.example.GhostModeRepository.state.collectAsState()
+            val ghostFadeSeq by com.example.GhostModeRepository.fadeTriggerSeq.collectAsState()
+
             // Circular avatar (folded top-right corner when self has an active story)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .size(62.dp)
             ) {
-                StoryCircularAvatarCore(
-                    avatarUrl = avatarUrl,
-                    contentDesc = youLabel,
-                    hasStory = hasOwnStories,
-                    hasUnseenStory = showUnseenFold,
-                    foldBadgeTestTag = "story_fold_badge_self",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .combinedClickable(
-                            onClick = if (hasOwnStories) onOpenOwnStory else onOpenCreateStory,
-                            onLongClick = { showLongPressMenu = true }
-                        )
-                        .testTag("your_story_avatar")
-                )
+                com.example.ui.components.GhostSelfAvatarShroud(
+                    isGhostActive = ghostState.active,
+                    fadeTriggerSeq = ghostFadeSeq,
+                    avatarSize = 62.dp,
+                    showCornerBadge = true,
+                    badgeAlignment = Alignment.BottomStart,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    StoryCircularAvatarCore(
+                        avatarUrl = avatarUrl,
+                        contentDesc = youLabel,
+                        hasStory = hasOwnStories,
+                        hasUnseenStory = showUnseenFold,
+                        foldBadgeTestTag = "story_fold_badge_self",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .combinedClickable(
+                                onClick = if (hasOwnStories) onOpenOwnStory else onOpenCreateStory,
+                                onLongClick = { showLongPressMenu = true }
+                            )
+                            .testTag("your_story_avatar")
+                    )
+                }
 
                 // Country / globe badge strictly pinned to BottomEnd (RIGHT side)
                 FlagOrGlobeBadge(

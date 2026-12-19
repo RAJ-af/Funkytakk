@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -30,10 +32,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,6 +102,14 @@ fun RoomChatPanel(
 ) {
     val context = LocalContext.current
     val blockedUserIds by com.example.repository.BlockRepository.blockedUserIds.collectAsState()
+    var myUsername by remember {
+        mutableStateOf<String?>(com.example.mentions.MentionsRepository.getCachedMyUsername(context))
+    }
+    LaunchedEffect(Unit) {
+        myUsername = com.example.mentions.MentionsRepository.resolveMyUsername(context)
+    }
+    var resolvedMentionProfile by remember { mutableStateOf<com.example.MentionUserRow?>(null) }
+    var fullScreenProfileUser by remember { mutableStateOf<com.example.MentionUserRow?>(null) }
     val visibleMessages = remember(renderedMessages, blockedUserIds) {
         renderedMessages.filterNot { msg ->
             !msg.userId.isNullOrBlank() &&
@@ -509,20 +521,57 @@ fun RoomChatPanel(
                                         bottomStart = 16.dp,
                                         bottomEnd = 16.dp
                                     )
+                                    val isMentionedMe = msg.userId != currentUserId &&
+                                        com.example.mentions.MentionsHelper.containsMentionForUser(
+                                            msg.text,
+                                            myUsername,
+                                            allowEveryone = false
+                                        )
+                                    val effectiveBubbleBg = if (isMentionedMe) currentTheme.accentColor.copy(alpha = 0.24f) else bubbleBg
+                                    val effectiveBubbleBorder = if (isMentionedMe) currentTheme.accentColor.copy(alpha = 0.85f) else bubbleBorder
+                                    var msgTextLayout by remember(msgKey) { mutableStateOf<TextLayoutResult?>(null) }
+                                    val annotatedMsg = remember(msg.text, globalFluentEmojis, currentTheme.accentColor) {
+                                        msg.text.toLocalFluentAnnotatedStringWithMentions(
+                                            fluentEmojis = globalFluentEmojis,
+                                            mentionColor = currentTheme.accentColor
+                                        )
+                                    }
                                     Column(
                                         modifier = Modifier
                                             .widthIn(max = 264.dp)
                                             .clip(chatBubbleShape)
-                                            .background(bubbleBg)
-                                            .border(0.75.dp, bubbleBorder, chatBubbleShape)
+                                            .background(effectiveBubbleBg)
+                                            .border(if (isMentionedMe) 1.dp else 0.75.dp, effectiveBubbleBorder, chatBubbleShape)
                                             .padding(horizontal = 12.dp, vertical = 7.dp)
                                     ) {
                                         Text(
-                                            text = msg.text.toLocalFluentAnnotatedString(globalFluentEmojis),
+                                            text = annotatedMsg,
                                             inlineContent = inlineContentMap,
                                             fontSize = 13.5.sp,
                                             color = primaryText,
-                                            lineHeight = 19.sp
+                                            lineHeight = 19.sp,
+                                            onTextLayout = { msgTextLayout = it },
+                                            modifier = Modifier.pointerInput(annotatedMsg) {
+                                                detectTapGestures { pos ->
+                                                    val layout = msgTextLayout ?: return@detectTapGestures
+                                                    val offset = layout.getOffsetForPosition(pos)
+                                                    val uname = com.example.mentions.MentionsHelper.mentionUsernameAt(annotatedMsg, offset)
+                                                    if (uname != null) {
+                                                        scope.launch {
+                                                            val user = com.example.mentions.MentionsRepository.resolveMentionByUsername(context, uname)
+                                                            if (user != null) {
+                                                                resolvedMentionProfile = user
+                                                            } else {
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    context.getString(R.string.mention_profile_not_found_toast),
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         )
                                         if (tState?.showTranslated == true && !tState.translatedText.isNullOrBlank()) {
                                             Spacer(modifier = Modifier.height(5.dp))
@@ -652,6 +701,37 @@ fun RoomChatPanel(
                 }
             }
         }
+
+        resolvedMentionProfile?.let { targetUser ->
+            com.example.ui.components.ResolvedUserProfileDialog(
+                user = targetUser,
+                onDismiss = { resolvedMentionProfile = null },
+                onOpenFullProfile = { user ->
+                    resolvedMentionProfile = null
+                    fullScreenProfileUser = user
+                }
+            )
+        }
+
+        fullScreenProfileUser?.let { user ->
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = { fullScreenProfileUser = null },
+                properties = androidx.compose.ui.window.DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
+            ) {
+                BackHandler { fullScreenProfileUser = null }
+                UserProfileFeedScreen(
+                    userId = user.user_id,
+                    username = user.username,
+                    profileName = user.profile_name ?: user.username,
+                    avatarUrl = user.avatar_url.orEmpty(),
+                    onBack = { fullScreenProfileUser = null },
+                    onStartChat = { fullScreenProfileUser = null }
+                )
+            }
+        }
     }
 }
 
@@ -771,6 +851,28 @@ fun String.toLocalFluentAnnotatedString(fluentEmojis: List<Pair<String, String>>
                     currentIndex++
                 }
             }
+        }
+    }
+}
+
+fun String.toLocalFluentAnnotatedStringWithMentions(
+    fluentEmojis: List<Pair<String, String>>,
+    mentionColor: Color
+): androidx.compose.ui.text.AnnotatedString {
+    return androidx.compose.ui.text.buildAnnotatedString {
+        append(this@toLocalFluentAnnotatedStringWithMentions.toLocalFluentAnnotatedString(fluentEmojis))
+        for (m in com.example.mentions.MentionsHelper.findMentionTokens(this@toLocalFluentAnnotatedStringWithMentions)) {
+            addStyle(
+                SpanStyle(color = mentionColor, fontWeight = FontWeight.Bold),
+                m.start,
+                m.endExclusive
+            )
+            addStringAnnotation(
+                tag = com.example.mentions.MentionsHelper.MENTION_TAG,
+                annotation = m.username,
+                start = m.start,
+                end = m.endExclusive
+            )
         }
     }
 }

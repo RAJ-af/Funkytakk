@@ -706,9 +706,13 @@ fun CompactGameChatOverlay(
                             append(msg.senderName.ifBlank { "User" })
                             append(": ")
                         }
-                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.92f))) {
-                            append(msg.text)
-                        }
+                        append(
+                            com.example.mentions.MentionsHelper.buildMentionAnnotatedString(
+                                rawText = msg.text,
+                                accentColor = Color(0xFF7DD3FC),
+                                baseColor = Color.White.copy(alpha = 0.92f)
+                            )
+                        )
                     },
                     fontSize = 11.5.sp,
                     maxLines = 1,

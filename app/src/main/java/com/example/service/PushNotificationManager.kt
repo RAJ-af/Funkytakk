@@ -53,6 +53,7 @@ data class PendingChatNavigationTarget(
     val groupId: String? = null,
     val senderId: String? = null,
     val partnerUserId: String? = null,
+    val isMention: Boolean = false,
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -822,7 +823,9 @@ object PushNotificationManager : DefaultLifecycleObserver {
         try { com.example.crypto.E2EEManager.resetForLogout() } catch (_: Exception) {}
         try { com.example.repository.EncryptedChatRepository.resetForLogout() } catch (_: Exception) {}
         try { com.example.repository.GroupChatRepository.resetForLogout() } catch (_: Exception) {}
+        try { com.example.mentions.MentionsRepository.clearOnLogout() } catch (_: Exception) {}
         try { com.example.ChatPreferencesManager.resetForLogout() } catch (_: Exception) {}
+        try { com.example.GhostModeRepository.resetForLogout(appCtx) } catch (_: Exception) {}
         try { com.example.repository.BlockRepository.resetForLogout() } catch (_: Exception) {}
         try { com.example.SupportChatManager.resetForLogout() } catch (_: Exception) {}
         try { com.example.CloudAiManager.resetForLogout() } catch (_: Exception) {}

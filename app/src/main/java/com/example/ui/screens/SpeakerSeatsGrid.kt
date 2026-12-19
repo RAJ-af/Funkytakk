@@ -633,6 +633,7 @@ fun VoiceSpeakerItem(
                 )
             }
 
+            val seatRingColor = theme?.secondaryGlowColor ?: micIconTint
             if (isSpeakingLive) {
                 Box(
                     modifier = Modifier
@@ -642,12 +643,19 @@ fun VoiceSpeakerItem(
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    Color(0xFF34D399).copy(alpha = haloAlpha),
-                                    micIconTint.copy(alpha = haloAlpha * 0.5f),
+                                    seatRingColor.copy(alpha = haloAlpha),
+                                    micIconTint.copy(alpha = haloAlpha * 0.45f),
                                     Color.Transparent
                                 )
                             )
                         )
+                )
+            } else if (theme != null && !theme.isStarryNight) {
+                Box(
+                    modifier = Modifier
+                        .size(avatarSize + 4.dp)
+                        .clip(CircleShape)
+                        .border(1.4.dp, seatRingColor.copy(alpha = 0.52f), CircleShape)
                 )
             }
 

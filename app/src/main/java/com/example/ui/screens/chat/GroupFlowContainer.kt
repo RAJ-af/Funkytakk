@@ -28,6 +28,7 @@ enum class GroupScreenRoute {
 @Composable
 fun GroupFlowContainer(
     initialGroup: LocalGroupConversation,
+    initialJumpToMention: Boolean = false,
     onCloseGroup: () -> Unit
 ) {
     val context = LocalContext.current
@@ -60,6 +61,7 @@ fun GroupFlowContainer(
             GroupScreenRoute.CHAT -> {
                 GroupChatScreen(
                     group = currentGroup,
+                    initialJumpToMention = initialJumpToMention,
                     onBack = onCloseGroup,
                     onNavigateToInfo = { currentRoute = GroupScreenRoute.INFO },
                     onNavigateToManageMembers = { openAdd ->

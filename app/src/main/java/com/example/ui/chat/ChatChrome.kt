@@ -70,6 +70,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -576,6 +578,9 @@ fun ChatInputBar(
     topSlot: (@Composable () -> Unit)? = null,
     recording: (@Composable () -> Unit)? = null,
     placeholder: String = "Message",
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    textFieldValue: TextFieldValue? = null,
+    onTextFieldValueChange: ((TextFieldValue) -> Unit)? = null,
 ) {
     val c = LocalChatColors.current
     val haptic = LocalHapticFeedback.current
@@ -612,23 +617,45 @@ fun ChatInputBar(
                             ) {
                                 ChatIconEmoji(tint = if (isEmojiOpen) c.accentIn else c.textSecondary)
                             }
-                            BasicTextField(
-                                value = text,
-                                onValueChange = onTextChange,
-                                textStyle = TextStyle(color = c.text, fontSize = 16f.chatSp(), lineHeight = 22f.chatSp()),
-                                cursorBrush = SolidColor(c.accentIn),
-                                maxLines = 6,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(vertical = 12.dp)
-                                    .testTag("chat_message_input"),
-                                decorationBox = { inner ->
-                                    Box {
-                                        if (text.isEmpty()) Text(placeholder, color = c.textSecondary, fontSize = 16f.chatSp())
-                                        inner()
-                                    }
-                                },
-                            )
+                            if (textFieldValue != null && onTextFieldValueChange != null) {
+                                BasicTextField(
+                                    value = textFieldValue,
+                                    onValueChange = onTextFieldValueChange,
+                                    textStyle = TextStyle(color = c.text, fontSize = 16f.chatSp(), lineHeight = 22f.chatSp()),
+                                    cursorBrush = SolidColor(c.accentIn),
+                                    visualTransformation = visualTransformation,
+                                    maxLines = 6,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 12.dp)
+                                        .testTag("chat_message_input"),
+                                    decorationBox = { inner ->
+                                        Box {
+                                            if (textFieldValue.text.isEmpty()) Text(placeholder, color = c.textSecondary, fontSize = 16f.chatSp())
+                                            inner()
+                                        }
+                                    },
+                                )
+                            } else {
+                                BasicTextField(
+                                    value = text,
+                                    onValueChange = onTextChange,
+                                    textStyle = TextStyle(color = c.text, fontSize = 16f.chatSp(), lineHeight = 22f.chatSp()),
+                                    cursorBrush = SolidColor(c.accentIn),
+                                    visualTransformation = visualTransformation,
+                                    maxLines = 6,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 12.dp)
+                                        .testTag("chat_message_input"),
+                                    decorationBox = { inner ->
+                                        Box {
+                                            if (text.isEmpty()) Text(placeholder, color = c.textSecondary, fontSize = 16f.chatSp())
+                                            inner()
+                                        }
+                                    },
+                                )
+                            }
                             if (showAiButton && text.isNotBlank()) {
                                 IconButton(onClick = onAi, modifier = Modifier.size(44.dp)) {
                                     ChatIconSparkles(tint = c.accentIn)

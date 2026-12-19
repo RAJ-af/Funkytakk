@@ -3331,6 +3331,7 @@ class AuthViewModel : ViewModel() {
             com.example.repository.EncryptedChatRepository.resetForLogout()
             com.example.repository.GroupChatRepository.resetForLogout()
             com.example.ChatPreferencesManager.resetForLogout()
+            com.example.GhostModeRepository.resetForLogout()
             com.example.repository.BlockRepository.resetForLogout()
             com.example.SupportChatManager.resetForLogout()
             com.example.CloudAiManager.resetForLogout()

@@ -29,6 +29,7 @@ import com.example.ui.screens.chat.GroupInviteSheet
 import com.example.ui.screens.chat.GroupJoinRequestsSheet
 import com.example.ui.components.*
 import com.example.ui.theme.GoldAccent
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,6 +45,10 @@ fun NotificationsScreen(
     var selectedFilter by remember { mutableStateOf("All") }
     var activeGroupInvite by remember { mutableStateOf<SupabaseNotification?>(null) }
     var activeJoinRequestNotif by remember { mutableStateOf<SupabaseNotification?>(null) }
+    var openedMentionMoment by remember { mutableStateOf<Pair<com.example.MomentDto, String?>?>(null) }
+    var inspectedMentionAuthor by remember { mutableStateOf<com.example.MomentAuthorDto?>(null) }
+    var isOpeningMentionMoment by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         try {
@@ -73,6 +78,7 @@ fun NotificationsScreen(
     val displayNotifications = remember(notificationsState, selectedFilter) {
         when (selectedFilter) {
             "Unread" -> notificationsState.filter { !it.is_read }
+            "Mentions" -> notificationsState.filter { it.type?.lowercase() == "mention" }
             "Staff" -> notificationsState.filter { it.type?.lowercase() == "staff_report" }
             "Support" -> notificationsState.filter { it.type?.lowercase() in listOf("support", "support_message", "support_reply") }
             "System" -> notificationsState.filter { it.type?.lowercase() in listOf("system", "moderation", "warning") }
@@ -215,18 +221,19 @@ fun NotificationsScreen(
             // Category Filter Bar
             val categories = remember(isUserAdmin) {
                 if (isUserAdmin) {
-                    listOf("All", "Unread", "Staff", "Support", "System")
+                    listOf("All", "Unread", "Mentions", "Staff", "Support", "System")
                 } else {
-                    listOf("All", "Unread", "Support", "System")
+                    listOf("All", "Unread", "Mentions", "Support", "System")
                 }
             }
-            Row(
+            androidx.compose.foundation.lazy.LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                categories.forEach { category ->
+                items(categories) { category ->
                     val isSelected = selectedFilter == category
                     Surface(
                         onClick = { selectedFilter = category },
@@ -302,6 +309,25 @@ fun NotificationsScreen(
                                     NotificationsManager.markAsRead(context, item.id)
                                     val notifType = item.type?.lowercase().orEmpty()
                                     when {
+                                        notifType == "mention" && !item.moment_id.isNullOrBlank() -> {
+                                            val targetMomentId = item.moment_id
+                                            val targetCommentId = item.comment_id?.takeIf { it.isNotBlank() }
+                                            coroutineScope.launch {
+                                                isOpeningMentionMoment = true
+                                                com.example.repository.MomentsRepository.getMoment(context, targetMomentId)
+                                                    .onSuccess { moment ->
+                                                        openedMentionMoment = moment to targetCommentId
+                                                    }
+                                                    .onFailure { err ->
+                                                        android.widget.Toast.makeText(
+                                                            context,
+                                                            err.message ?: "Could not open mentioned post",
+                                                            android.widget.Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                isOpeningMentionMoment = false
+                                            }
+                                        }
                                         notifType == "staff_report" -> {
                                             com.example.ModerationManager.pendingReportIdToOpen = item.report_id
                                             com.example.ModerationManager.showModerationHubDialog = true
@@ -322,7 +348,7 @@ fun NotificationsScreen(
                     }
                 }
 
-                if (isLoading && notificationsState.isEmpty()) {
+                if ((isLoading && notificationsState.isEmpty()) || isOpeningMentionMoment) {
                     CircularProgressIndicator(
                         modifier = Modifier.align(Alignment.Center),
                         color = funkyColors.mango
@@ -370,6 +396,40 @@ fun NotificationsScreen(
                 )
             }
         }
+
+        openedMentionMoment?.let { (moment, targetCommentId) ->
+            MomentsV2FeedViewerDialog(
+                moments = listOf(moment),
+                initialMomentId = moment.id,
+                initialCommentId = targetCommentId,
+                onDismiss = { openedMentionMoment = null },
+                onAuthorClick = { author ->
+                    if (author.id.isNotBlank()) {
+                        inspectedMentionAuthor = author
+                    }
+                }
+            )
+        }
+
+        inspectedMentionAuthor?.let { author ->
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = { inspectedMentionAuthor = null },
+                properties = androidx.compose.ui.window.DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
+            ) {
+                BackHandler { inspectedMentionAuthor = null }
+                UserProfileFeedScreen(
+                    userId = author.id,
+                    username = author.username.orEmpty(),
+                    profileName = author.name ?: author.username.orEmpty(),
+                    avatarUrl = author.avatar_url.orEmpty(),
+                    onBack = { inspectedMentionAuthor = null },
+                    onStartChat = { inspectedMentionAuthor = null }
+                )
+            }
+        }
     }
 }
 
@@ -410,6 +470,7 @@ private fun NotificationItemCard(
                     .clip(RoundedCornerShape(14.dp))
                     .background(
                         when (notification.type?.lowercase()) {
+                            "mention" -> if (isDark) funkyColors.mango.copy(alpha = 0.22f) else Color(0xFFFFF7ED)
                             "staff_report" -> if (isDark) funkyColors.mango.copy(alpha = 0.18f) else Color(0xFFFEF3C7)
                             "support", "support_message", "support_reply" -> if (isDark) funkyColors.ok.copy(alpha = 0.18f) else Color(0xFFECFDF5)
                             "moderation", "warning", "suspend", "mute" -> if (isDark) funkyColors.danger.copy(alpha = 0.18f) else Color(0xFFFEF2F2)
@@ -420,6 +481,12 @@ private fun NotificationItemCard(
                 contentAlignment = Alignment.Center
             ) {
                 when (notification.type?.lowercase()) {
+                    "mention" -> Text(
+                        text = "@",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        color = funkyColors.mango
+                    )
                     "staff_report" -> SoftShieldIcon(size = 20.dp, color = funkyColors.mango)
                     "support", "support_message", "support_reply" -> SoftHeadsetIcon(size = 20.dp, color = funkyColors.ok)
                     "moderation", "warning", "suspend", "mute" -> SoftShieldIcon(size = 20.dp, color = funkyColors.danger)

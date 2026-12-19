@@ -403,6 +403,7 @@ fun HomeScreen(
     // Real conversations list - user-initiated contacts from Discover or Empty
     val dynamicInitiatedChats = remember { mutableStateListOf<DirectChat>() }
     var activeGroupChat by remember { mutableStateOf<com.example.db.LocalGroupConversation?>(null) }
+    var activeGroupJumpToMention by remember { mutableStateOf(false) }
     var inspectedFriendProfile by remember { mutableStateOf<FollowedFriend?>(null) }
 
     val pendingChatTarget by com.example.service.PushNotificationManager.pendingChatNavigation.collectAsState()
@@ -495,6 +496,7 @@ fun HomeScreen(
                         myStatus = "joined"
                     )
                 activeChatWindowContact = null
+                activeGroupJumpToMention = target.isMention || resolvedGroup.hasUnreadMention
                 activeGroupChat = resolvedGroup
                 com.example.service.PushNotificationManager.cancelNotificationForChat(context, groupId = gid)
             }
@@ -811,6 +813,11 @@ fun HomeScreen(
                             onOpenSupportChat = onOpenSupportChat,
                             onNavigateToDiscover = { activeTab = "rooms" },
                             onOpenGroupChat = { grp ->
+                                activeGroupJumpToMention = grp.hasUnreadMention
+                                activeGroupChat = grp
+                            },
+                            onOpenGroupMentionChat = { grp ->
+                                activeGroupJumpToMention = true
                                 activeGroupChat = grp
                             },
                             onOverlayVisibilityChange = { hideBottomBarForChatsOverlay = it }
@@ -881,7 +888,11 @@ fun HomeScreen(
         activeGroupChat?.let { grp ->
             com.example.ui.screens.chat.GroupFlowContainer(
                 initialGroup = grp,
-                onCloseGroup = { activeGroupChat = null }
+                initialJumpToMention = activeGroupJumpToMention,
+                onCloseGroup = {
+                    activeGroupChat = null
+                    activeGroupJumpToMention = false
+                }
             )
         }
 

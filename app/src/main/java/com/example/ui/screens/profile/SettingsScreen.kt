@@ -21,9 +21,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -98,9 +105,15 @@ fun SettingsScreen(
     val appFlags by com.example.AppFlagsRepository.flags.collectAsState()
     val capturedDiagnostics by com.example.diagnostics.CrashAndErrorReporter.issues.collectAsState()
     val referralInfo by com.example.repository.AchievementsChestReferralRepository.referralInfo.collectAsState()
+    val ghostState by com.example.GhostModeRepository.state.collectAsState()
+    var ghostSaving by remember { mutableStateOf(false) }
+    val hapticFeedback = LocalHapticFeedback.current
+    val ghostIconAlpha = remember { Animatable(1f) }
+    val ghostIconScale = remember { Animatable(1f) }
 
     LaunchedEffect(context, isAdmin) {
         com.example.ChatPreferencesManager.init(context)
+        com.example.GhostModeRepository.refreshAsync(context)
         com.example.repository.AchievementsChestReferralRepository.refreshMyReferral(context)
         if (!BuildConfig.DEBUG && !isAdmin) {
             isStaffRole = runCatching { ModerationManager.checkIsStaffOrAdmin(context) }.getOrDefault(false)
@@ -692,6 +705,154 @@ fun SettingsScreen(
                             ),
                             modifier = Modifier.testTag("settings_read_receipts_switch")
                         )
+                    }
+
+                    // Privacy > Ghost mode
+                    if (ghostState.featureEnabled) {
+                        val ghostChecked = ghostState.active
+                        val ghostLocked = !ghostState.canUse && ghostState.requiresVip
+                        val triggerGhostToggle: (Boolean) -> Unit = { desired ->
+                            if (!ghostState.canUse) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.ghost_mode_vip_required_toast),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else if (!ghostSaving) {
+                                ghostSaving = true
+                                coroutineScope.launch {
+                                    val result = com.example.GhostModeRepository.setEnabled(context, desired)
+                                    ghostSaving = false
+                                    when (result) {
+                                        is com.example.GhostModeSetResult.Success -> {
+                                            if (result.state.active && desired) {
+                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                ghostIconScale.snapTo(1.12f)
+                                                ghostIconAlpha.snapTo(0.25f)
+                                                ghostIconScale.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
+                                                ghostIconAlpha.animateTo(0.76f, tween(420, easing = FastOutSlowInEasing))
+                                            } else {
+                                                ghostIconAlpha.animateTo(1f, tween(220))
+                                            }
+                                        }
+                                        is com.example.GhostModeSetResult.VipRequired -> {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.ghost_mode_vip_required_toast),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        is com.example.GhostModeSetResult.GhostDisabled -> {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.ghost_mode_disabled_toast),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        is com.example.GhostModeSetResult.Unauthenticated -> {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.ghost_mode_unauthenticated_toast),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        is com.example.GhostModeSetResult.Error -> {
+                                            Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = funkyColors.line, modifier = Modifier.padding(horizontal = 16.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_ghost_mode_row")
+                                .clickable {
+                                    if (ghostLocked || !ghostState.canUse) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.ghost_mode_vip_required_toast),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
+                                        triggerGhostToggle(!ghostChecked)
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (ghostChecked) Color(0xFF1E1B4B) else Color(0xFFEEF2FF)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                com.example.ui.components.GhostCanvasIcon(
+                                    tint = if (ghostChecked) Color(0xFFE0E7FF) else Color(0xFF4F46E5),
+                                    eyeColor = if (ghostChecked) Color(0xFF1E1B4B) else Color(0xFFEEF2FF),
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .scale(ghostIconScale.value)
+                                        .alpha(if (ghostChecked) ghostIconAlpha.value.coerceAtMost(0.82f) else 1f)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.ghost_mode_title),
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = funkyColors.ink
+                                    )
+                                    if (ghostLocked || !ghostState.canUse) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color(0xFFF59E0B))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                .testTag("settings_ghost_mode_vip_badge")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.ghost_mode_vip_badge),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF1E1B4B)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(R.string.ghost_mode_subtitle),
+                                    fontSize = 11.5.sp,
+                                    color = funkyColors.mute,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                            Switch(
+                                checked = ghostChecked,
+                                enabled = ghostState.canUse && !ghostSaving,
+                                onCheckedChange = { checked -> triggerGhostToggle(checked) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = funkyColors.onMango,
+                                    checkedTrackColor = funkyColors.mango,
+                                    uncheckedThumbColor = funkyColors.mute,
+                                    uncheckedTrackColor = funkyColors.soft,
+                                    disabledCheckedThumbColor = funkyColors.mute,
+                                    disabledCheckedTrackColor = funkyColors.soft,
+                                    disabledUncheckedThumbColor = funkyColors.mute.copy(alpha = 0.6f),
+                                    disabledUncheckedTrackColor = funkyColors.soft.copy(alpha = 0.6f)
+                                ),
+                                modifier = Modifier.testTag("settings_ghost_mode_switch")
+                            )
+                        }
                     }
 
                 }

@@ -113,7 +113,9 @@ fun YeetalkRoomMenuSheetContent(
     onStartBoardGameQuick: (gameId: String, maxPlayers: Int) -> Unit = { _, _ -> },
     isCurrentUserListener: Boolean = false,
     isSpeakerRequestPending: Boolean = false,
-    onRequestMicClick: () -> Unit = {}
+    onRequestMicClick: () -> Unit = {},
+    roomThemesEnabled: Boolean = false,
+    onOpenServerThemePicker: () -> Unit = {}
 ) {
     var showDecorationThemes by remember { mutableStateOf(false) }
 
@@ -232,15 +234,31 @@ fun YeetalkRoomMenuSheetContent(
                 }
             )
         )
-        add(
-            YeetalkMenuItem(
-                label = "Decoration",
-                isActive = showDecorationThemes,
-                testTagName = "more_action_decoration",
-                icon = { YeetalkShirtOutlineIcon(tint = Color.White, modifier = Modifier.size(21.dp)) },
-                onClick = { showDecorationThemes = !showDecorationThemes }
+        if (roomThemesEnabled) {
+            if (isCurrentUserHost) {
+                add(
+                    YeetalkMenuItem(
+                        label = stringResource(R.string.room_theme_menu_label),
+                        testTagName = "more_action_server_theme",
+                        icon = { YeetalkShirtOutlineIcon(tint = Color.White, modifier = Modifier.size(21.dp)) },
+                        onClick = {
+                            onDismiss()
+                            onOpenServerThemePicker()
+                        }
+                    )
+                )
+            }
+        } else {
+            add(
+                YeetalkMenuItem(
+                    label = "Decoration",
+                    isActive = showDecorationThemes,
+                    testTagName = "more_action_decoration",
+                    icon = { YeetalkShirtOutlineIcon(tint = Color.White, modifier = Modifier.size(21.dp)) },
+                    onClick = { showDecorationThemes = !showDecorationThemes }
+                )
             )
-        )
+        }
         add(
             YeetalkMenuItem(
                 label = stringResource(R.string.room_clear_screen),

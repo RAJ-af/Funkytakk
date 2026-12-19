@@ -100,7 +100,9 @@ data class SupabaseVoiceRoom(
     val is_private: Boolean? = false,
     val join_code: String? = null,
     val host_left_at: String? = null,
-    val ended_at: String? = null
+    val ended_at: String? = null,
+    val theme_key: String? = null,
+    val theme_updated_at: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -560,13 +562,13 @@ interface SupabaseApi {
         @Body profile: SupabaseProfile
     ): Response<Unit>
 
-    @GET("rest/v1/voice_rooms?select=id,title,language,host_id,participants,created_at,country_code,tag,room_type,description,banner_image_url,card_background_type,host_is_verified,host_is_vip,is_live,language_code,language_flag,level_tag,listening_count,speaking_count,preview_avatars,status,status_tag,total_visits_24h,last_1h_joins,last_2h_growth_rate,last_activity_at,is_private,join_code,host_left_at,ended_at&is_live=eq.true&order=created_at.desc")
+    @GET("rest/v1/voice_rooms?select=id,title,language,host_id,participants,created_at,country_code,tag,room_type,description,banner_image_url,card_background_type,host_is_verified,host_is_vip,is_live,language_code,language_flag,level_tag,listening_count,speaking_count,preview_avatars,status,status_tag,total_visits_24h,last_1h_joins,last_2h_growth_rate,last_activity_at,is_private,join_code,host_left_at,ended_at,theme_key,theme_updated_at&is_live=eq.true&order=created_at.desc")
     suspend fun getVoiceRooms(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String = "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
     ): Response<List<SupabaseVoiceRoom>>
 
-    @GET("rest/v1/voice_rooms?select=id,title,language,host_id,participants,created_at,country_code,tag,room_type,description,banner_image_url,card_background_type,host_is_verified,host_is_vip,is_live,language_code,language_flag,level_tag,listening_count,speaking_count,preview_avatars,status,status_tag,total_visits_24h,last_1h_joins,last_2h_growth_rate,last_activity_at,is_private,join_code,host_left_at,ended_at")
+    @GET("rest/v1/voice_rooms?select=id,title,language,host_id,participants,created_at,country_code,tag,room_type,description,banner_image_url,card_background_type,host_is_verified,host_is_vip,is_live,language_code,language_flag,level_tag,listening_count,speaking_count,preview_avatars,status,status_tag,total_visits_24h,last_1h_joins,last_2h_growth_rate,last_activity_at,is_private,join_code,host_left_at,ended_at,theme_key,theme_updated_at")
     suspend fun getVoiceRoomById(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String = "Bearer ${BuildConfig.SUPABASE_ANON_KEY}",
@@ -1615,6 +1617,13 @@ interface SupabaseApi {
         @Query("id") idFilter: String
     ): Response<ResponseBody>
 
+    @GET("rest/v1/group_message_recipients?select=group_id&is_read=eq.false&is_mention=eq.true")
+    suspend fun getUnreadGroupMentionRows(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Query("recipient_id") recipientIdFilter: String
+    ): Response<List<GroupMentionGroupIdRow>>
+
     @POST("storage/v1/object/group-media/{path}")
     suspend fun uploadGroupMedia(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
@@ -1892,6 +1901,61 @@ interface SupabaseApi {
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String = "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
     ): Response<ResponseBody>
+
+    // ----------------------------------------------------
+    // VOICE ROOM THEMES & PREMIUM ACCESS
+    // ----------------------------------------------------
+    @GET("rest/v1/room_themes?select=key,name,sort_order,is_active,config,is_premium&order=sort_order.asc")
+    suspend fun getRoomThemes(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/set_room_theme")
+    suspend fun setRoomThemeRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: Map<String, String>
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_room_theme_access")
+    suspend fun getRoomThemeAccessRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
+
+    // ----------------------------------------------------
+    // GHOST MODE
+    // ----------------------------------------------------
+    @POST("rest/v1/rpc/get_my_ghost_mode")
+    suspend fun getMyGhostModeRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/set_ghost_mode")
+    suspend fun setGhostModeRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: Map<String, Boolean>
+    ): Response<ResponseBody>
+
+    // ----------------------------------------------------
+    // @USERNAME MENTIONS
+    // ----------------------------------------------------
+    @POST("rest/v1/rpc/search_mentionable_users")
+    suspend fun searchMentionableUsersRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: SearchMentionableUsersRequest
+    ): Response<List<MentionUserRow>>
+
+    @POST("rest/v1/rpc/resolve_mentions")
+    suspend fun resolveMentionsRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: ResolveMentionsRequest
+    ): Response<List<MentionUserRow>>
 
     // ----------------------------------------------------
     // USER BLOCKING (PLAY UGC COMPLIANCE)
@@ -2495,6 +2559,8 @@ data class SupabaseNotification(
     val message: String? = null,
     val report_id: String? = null,
     val group_id: String? = null,
+    val moment_id: String? = null,
+    val comment_id: String? = null,
     val action_type: String? = null,
     val is_read: Boolean = false,
     val created_at: String? = null
@@ -2828,7 +2894,8 @@ data class GroupRecipientPayload(
     val recipient_id: String,
     val ciphertext: String,
     val nonce: String = "",
-    val storage_path: String? = null
+    val storage_path: String? = null,
+    val mentioned: Boolean? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -2875,6 +2942,7 @@ data class SupabaseGroupRecipientRow(
     val nonce: String = "",
     val storage_path: String? = null,
     val is_read: Boolean = false,
+    val is_mention: Boolean? = null,
     val created_at: String? = null
 )
 
@@ -3662,4 +3730,30 @@ data class ClaimPassTierRequest(
 @JsonClass(generateAdapter = true)
 data class GameRoomPassRequest(
     val room_id: String
+)
+
+@JsonClass(generateAdapter = true)
+data class SearchMentionableUsersRequest(
+    val p_scope: String,
+    val p_scope_id: String? = null,
+    val p_query: String = "",
+    val p_limit: Int = 15
+)
+
+@JsonClass(generateAdapter = true)
+data class ResolveMentionsRequest(
+    val p_usernames: List<String>
+)
+
+@JsonClass(generateAdapter = true)
+data class MentionUserRow(
+    val user_id: String = "",
+    val username: String = "",
+    val profile_name: String? = null,
+    val avatar_url: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupMentionGroupIdRow(
+    val group_id: String = ""
 )

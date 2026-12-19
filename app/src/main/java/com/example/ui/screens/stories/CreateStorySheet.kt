@@ -222,9 +222,11 @@ fun CreateStorySheet(
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect {
             dialogWindow?.let { win ->
+                win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                win.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
                 WindowCompat.setDecorFitsSystemWindows(win, false)
                 @Suppress("DEPRECATION")
-                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
         }
         BackHandler(enabled = true, onBack = onDismiss)
@@ -234,7 +236,7 @@ fun CreateStorySheet(
                 .fillMaxSize()
                 .background(StudioBg)
         ) {
-            val isCompactViewport = maxHeight < 660.dp
+            val isCompactViewport = maxHeight < 700.dp
 
             // Ambient 3D Studio Lighting Orbs
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -305,7 +307,13 @@ fun CreateStorySheet(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
-                        letterSpacing = 0.2.sp
+                        letterSpacing = 0.2.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
                     )
 
                     val topShareBrush = if (canShareCurrent) {
@@ -330,9 +338,9 @@ fun CreateStorySheet(
                                 color = if (canShareCurrent) Color.White.copy(alpha = 0.35f) else StudioBorder,
                                 shape = RoundedCornerShape(100.dp)
                             )
+                            .testTag("story_top_share_button")
                             .clickable(enabled = canShareCurrent, onClick = ::triggerInstantShare)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .testTag("story_top_share_button"),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -1157,9 +1165,9 @@ private fun Story3DPrimaryShareButton(
                 color = if (enabled) Color.White.copy(alpha = 0.34f) else StudioBorder,
                 shape = RoundedCornerShape(20.dp)
             )
+            .testTag(testTag)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp)
-            .testTag(testTag),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(

@@ -91,7 +91,8 @@ object SystemNotificationHelper {
         senderId: String? = null,
         kind: String? = null,
         notificationId: Int? = null,
-        channelId: String = CHANNEL_MESSAGES_ID
+        channelId: String = CHANNEL_MESSAGES_ID,
+        isMention: Boolean = false
     ) {
         createNotificationChannels(context)
 
@@ -148,6 +149,7 @@ object SystemNotificationHelper {
                     if (!groupId.isNullOrBlank()) putExtra("group_id", groupId)
                     if (!senderId.isNullOrBlank()) putExtra("sender_id", senderId)
                     if (!effectivePartnerId.isNullOrBlank()) putExtra("partnerUserId", effectivePartnerId)
+                    if (isMention) putExtra("is_mention", true)
                 } else {
                     putExtra("navigate_to", "notifications")
                 }

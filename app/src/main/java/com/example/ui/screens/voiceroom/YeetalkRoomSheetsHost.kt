@@ -26,8 +26,16 @@ import com.example.ui.screens.RoomTheme
 fun YeetalkRoomThemeBackdrop(
     rawTheme: RoomTheme,
     isRoomDarkMode: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    serverTheme: com.example.voiceroom.ServerRoomTheme? = null
 ) {
+    if (serverTheme != null) {
+        ServerRoomThemeBackdrop(
+            theme = serverTheme,
+            modifier = modifier.fillMaxSize()
+        )
+        return
+    }
     Box(modifier = modifier.fillMaxSize()) {
         if (rawTheme.isStarryNight) {
             YeetalkStarryNightBackdrop(modifier = Modifier.fillMaxSize())
@@ -240,7 +248,16 @@ fun YeetalkRoomModalSheetsHost(
     currentRoomAvatarUrl: String,
     currentRoomHeat: Int,
     onHotRoomClick: (roomId: String) -> Unit,
-    onHotRankingGiftClick: () -> Unit
+    onHotRankingGiftClick: () -> Unit,
+    roomThemesEnabled: Boolean = false,
+    showServerThemeSheet: Boolean = false,
+    serverThemeCatalog: List<com.example.voiceroom.ServerRoomTheme> = emptyList(),
+    activeRoomThemeKey: String = com.example.voiceroom.RoomThemesRepository.DEFAULT_THEME_KEY,
+    previewThemeKey: String? = null,
+    onOpenServerThemePicker: () -> Unit = {},
+    onDismissServerThemePicker: () -> Unit = {},
+    onPreviewThemeChange: (String?) -> Unit = {},
+    onServerThemeApplied: (String) -> Unit = {}
 ) {
     if (showReactionsBar) {
         val emojiSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -291,9 +308,23 @@ fun YeetalkRoomModalSheetsHost(
                 onStartBoardGameQuick = onStartBoardGameQuick,
                 isCurrentUserListener = isCurrentUserListener,
                 isSpeakerRequestPending = isSpeakerRequestPending,
-                onRequestMicClick = onRequestMicClick
+                onRequestMicClick = onRequestMicClick,
+                roomThemesEnabled = roomThemesEnabled,
+                onOpenServerThemePicker = onOpenServerThemePicker
             )
         }
+    }
+
+    if (showServerThemeSheet && isCurrentUserHost && roomThemesEnabled) {
+        RoomThemePickerSheet(
+            roomId = currentRoomId,
+            themes = serverThemeCatalog,
+            activeRoomThemeKey = activeRoomThemeKey,
+            previewThemeKey = previewThemeKey,
+            onPreviewThemeChange = onPreviewThemeChange,
+            onAppliedTheme = onServerThemeApplied,
+            onDismiss = onDismissServerThemePicker
+        )
     }
 
     if (showHotRankingSheet) {

@@ -161,6 +161,7 @@ fun MessageBubble(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     selected: Boolean = false,
+    softAccentTint: Boolean = false,
     transparent: Boolean = false,
     contentDescription: String? = null,
     contentPadding: PaddingValues = PaddingValues(
@@ -174,6 +175,7 @@ fun MessageBubble(
     val overlayTarget = when {
         selected -> accent.copy(alpha = 0.18f)
         highlighted -> accent.copy(alpha = 0.18f)
+        softAccentTint -> accent.copy(alpha = 0.08f)
         else -> Color.Transparent
     }
     val overlay by animateColorAsState(overlayTarget, tween(600), label = "bubbleOverlay")
@@ -286,6 +288,19 @@ fun buildMessageText(
             from = i + t.length
         }
     }
+    for (m in com.example.mentions.MentionsHelper.findMentionTokens(raw)) {
+        addStyle(
+            SpanStyle(color = accent, fontWeight = FontWeight.Bold),
+            m.start,
+            m.endExclusive
+        )
+        addStringAnnotation(
+            tag = com.example.mentions.MentionsHelper.MENTION_TAG,
+            annotation = m.username,
+            start = m.start,
+            end = m.endExclusive
+        )
+    }
     if (searchQuery.isNotBlank()) {
         var from = 0
         while (true) {
@@ -327,6 +342,7 @@ fun MessageText(
     edited: Boolean = false,
     onLongPress: (() -> Unit)? = null,
     onWordClick: ((String) -> Unit)? = null,
+    onMentionClick: ((String) -> Unit)? = null,
 ) {
     val c = LocalChatColors.current
     val metaSp = (if (status != null) 66f else 40f) + (if (edited) 32f else 0f)
@@ -351,13 +367,19 @@ fun MessageText(
             fontSize = 16f.chatSp(),
             lineHeight = 22f.chatSp(),
             onTextLayout = { layout = it },
-            modifier = if (onWordClick != null || onLongPress != null) {
-                Modifier.pointerInput(plain) {
+            modifier = if (onMentionClick != null || onWordClick != null || onLongPress != null) {
+                Modifier.pointerInput(plain, onMentionClick != null) {
                     detectTapGestures(
                         onLongPress = { onLongPress?.invoke() },
                         onTap = { pos ->
                             val l = layout ?: return@detectTapGestures
-                            wordAt(plain, l.getOffsetForPosition(pos))?.let { onWordClick?.invoke(it) }
+                            val offset = l.getOffsetForPosition(pos)
+                            val mentioned = com.example.mentions.MentionsHelper.mentionUsernameAt(withSlot, offset)
+                            if (mentioned != null && onMentionClick != null) {
+                                onMentionClick(mentioned)
+                                return@detectTapGestures
+                            }
+                            wordAt(plain, offset)?.let { onWordClick?.invoke(it) }
                         }
                     )
                 }

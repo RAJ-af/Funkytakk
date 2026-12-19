@@ -519,10 +519,13 @@ fun DirectChatScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val ghostState by com.example.GhostModeRepository.state.collectAsState()
+
     LaunchedEffect(
         mergedMessages,
         isScreenResumed,
         readReceiptsEnabled,
+        ghostState.active,
         appFlags.chatAblyEnabled,
         partnerUserId,
         conversationId,
@@ -536,7 +539,7 @@ fun DirectChatScreen(
         if (conversationId.isNotBlank()) {
             EncryptedChatRepository.markConversationRead(conversationId)
         }
-        if (!appFlags.chatAblyEnabled || !readReceiptsEnabled) {
+        if (!appFlags.chatAblyEnabled || !readReceiptsEnabled || com.example.GhostModeRepository.shouldSuppressReadReceipts(ghostState.active)) {
             return@LaunchedEffect
         }
         val watermark = ChatPreferencesManager.getReadSentWatermark(partnerUserId)
@@ -1072,7 +1075,7 @@ fun DirectChatScreen(
                             if (isEmojiPickerOpen && it.isNotEmpty()) {
                                 isEmojiPickerOpen = false
                             }
-                            if (it.isNotEmpty() && appFlags.chatAblyEnabled && !isChatBlocked && !isPartnerBlockedLocally) {
+                            if (it.isNotEmpty() && appFlags.chatAblyEnabled && !isChatBlocked && !isPartnerBlockedLocally && !ghostState.active) {
                                 com.example.realtime.AblyManager.sendTyping(context, partnerUserId)
                             }
                         },
@@ -1260,7 +1263,7 @@ fun DirectChatScreen(
                         FluentEmojiPicker(
                             onEmojiSelect = { emoji ->
                                 inputText += emoji
-                                if (appFlags.chatAblyEnabled && !isChatBlocked && !isPartnerBlockedLocally) {
+                                if (appFlags.chatAblyEnabled && !isChatBlocked && !isPartnerBlockedLocally && !ghostState.active) {
                                     com.example.realtime.AblyManager.sendTyping(context, partnerUserId)
                                 }
                             },

@@ -48,8 +48,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,10 +75,14 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.CloudAiManager
+import com.example.MentionUserRow
 import com.example.MomentAuthorDto
 import com.example.MomentCommentDto
 import com.example.MomentDto
 import com.example.MomentMediaDto
+import com.example.mentions.MentionHighlightVisualTransformation
+import com.example.mentions.MentionsHelper
+import com.example.mentions.MentionsRepository
 import com.example.R
 import com.example.crypto.VaultSecurityManager
 import com.example.crypto.VaultStatus
@@ -415,6 +421,7 @@ fun MomentV2Slide(
     onToggleVideoMute: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val slideScope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     var isLifecycleResumed by remember {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -520,13 +527,37 @@ fun MomentV2Slide(
                     }
 
                     if (hasBodyText) {
-                        Text(
+                        ClickableMentionText(
                             text = moment.content!!,
-                            fontSize = if (hasTitleText) 16.sp else 21.sp,
-                            fontWeight = if (hasTitleText) FontWeight.Medium else FontWeight.Bold,
-                            color = textCardSubInk,
-                            textAlign = TextAlign.Start,
-                            lineHeight = if (hasTitleText) 24.sp else 29.sp,
+                            style = TextStyle(
+                                fontSize = if (hasTitleText) 16.sp else 21.sp,
+                                fontWeight = if (hasTitleText) FontWeight.Medium else FontWeight.Bold,
+                                color = textCardSubInk,
+                                textAlign = TextAlign.Start,
+                                lineHeight = if (hasTitleText) 24.sp else 29.sp
+                            ),
+                            accentColor = funkyColors.mango,
+                            onMentionClick = { uname ->
+                                slideScope.launch {
+                                    val user = MentionsRepository.resolveMentionByUsername(context, uname)
+                                    if (user != null) {
+                                        onAuthorClick(
+                                            MomentAuthorDto(
+                                                id = user.user_id,
+                                                username = user.username,
+                                                name = user.profile_name,
+                                                avatar_url = user.avatar_url
+                                            )
+                                        )
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.mention_profile_not_found_toast),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -893,13 +924,37 @@ fun MomentV2Slide(
                     }
 
                     if (!moment.content.isNullOrBlank()) {
-                        Text(
+                        ClickableMentionText(
                             text = moment.content,
-                            fontSize = 13.5.sp,
-                            color = if (useLightUiContrast) funkyColors.ink.copy(alpha = 0.85f) else Color(0xFFF1F5F9),
-                            lineHeight = 19.sp,
+                            style = TextStyle(
+                                fontSize = 13.5.sp,
+                                color = if (useLightUiContrast) funkyColors.ink.copy(alpha = 0.85f) else Color(0xFFF1F5F9),
+                                lineHeight = 19.sp
+                            ),
+                            accentColor = funkyColors.mango,
                             maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            onMentionClick = { uname ->
+                                slideScope.launch {
+                                    val user = MentionsRepository.resolveMentionByUsername(context, uname)
+                                    if (user != null) {
+                                        onAuthorClick(
+                                            MomentAuthorDto(
+                                                id = user.user_id,
+                                                username = user.username,
+                                                name = user.profile_name,
+                                                avatar_url = user.avatar_url
+                                            )
+                                        )
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.mention_profile_not_found_toast),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            }
                         )
                     }
 
@@ -1092,6 +1147,7 @@ fun MomentCommentsBottomSheet(
     currentUserNativeLanguage: String,
     initialTab: Int = 0,
     initialNativeFixMode: Boolean = false,
+    initialCommentId: String? = null,
     onDismiss: () -> Unit,
     onMomentRemoved: () -> Unit,
     onCountsChanged: (commentsCount: Int, correctionsCount: Int) -> Unit,
@@ -1143,7 +1199,12 @@ fun MomentCommentsBottomSheet(
     }
 
     var replyingTo by remember { mutableStateOf<MomentCommentDto?>(null) }
-    var newCommentText by remember { mutableStateOf("") }
+    var commentFieldValue by remember { mutableStateOf(TextFieldValue("")) }
+    val newCommentText = commentFieldValue.text
+    var myUsername by remember { mutableStateOf<String?>(MentionsRepository.getCachedMyUsername(context)) }
+    LaunchedEffect(Unit) {
+        myUsername = MentionsRepository.resolveMyUsername(context)
+    }
     var isNativeFixMode by remember(moment.id, initialNativeFixMode) {
         mutableStateOf(initialNativeFixMode && !moment.author.is_me && postSegments.isNotEmpty())
     }
@@ -1412,6 +1473,32 @@ fun MomentCommentsBottomSheet(
                     }
                     else -> {
                         val commentsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                        var hasJumpedToInitialComment by remember(moment.id, initialCommentId) { mutableStateOf(false) }
+                        LaunchedEffect(initialCommentId, visibleComments.size, isLoadingComments) {
+                            val targetId = initialCommentId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+                            if (hasJumpedToInitialComment || isLoadingComments) return@LaunchedEffect
+                            val directIdx = visibleComments.indexOfFirst { it.id == targetId }
+                            if (directIdx != -1) {
+                                hasJumpedToInitialComment = true
+                                commentsListState.animateScrollToItem(directIdx)
+                                return@LaunchedEffect
+                            }
+                            if (visibleComments.isNotEmpty()) {
+                                for ((idx, parent) in visibleComments.withIndex()) {
+                                    if (parent.replies_count > 0 && expandedRepliesMap[parent.id] == null) {
+                                        MomentsRepository.getCommentReplies(context, parent.id).onSuccess { reps ->
+                                            expandedRepliesMap[parent.id] = reps
+                                            if (reps.any { it.id == targetId }) {
+                                                hasJumpedToInitialComment = true
+                                                commentsListState.animateScrollToItem(idx)
+                                            }
+                                        }
+                                        if (hasJumpedToInitialComment) break
+                                    }
+                                }
+                                hasJumpedToInitialComment = true
+                            }
+                        }
                         LazyColumn(
                             state = commentsListState,
                             modifier = Modifier
@@ -1431,6 +1518,7 @@ fun MomentCommentsBottomSheet(
                                     replies = replies,
                                     isLoadingReplies = isLoadingReplies,
                                     animateNameEffects = !commentsListState.isScrollInProgress,
+                                    myUsername = myUsername,
                                     onAuthorClick = onAuthorClick,
                                     onToggleLike = { targetComment ->
                                         val isReply = targetComment.parent_id != null
@@ -2029,6 +2117,57 @@ fun MomentCommentsBottomSheet(
                         }
                     }
                 } else {
+                    val activeCommentMention = remember(commentFieldValue) {
+                        MentionsHelper.extractActiveMentionQuery(
+                            text = commentFieldValue.text,
+                            cursorIndex = commentFieldValue.selection.start
+                        )
+                    }
+                    var commentMentionResults by remember(moment.id) { mutableStateOf<List<MentionUserRow>>(emptyList()) }
+                    var isCommentMentionSearching by remember(moment.id) { mutableStateOf(false) }
+
+                    LaunchedEffect(activeCommentMention?.query) {
+                        val q = activeCommentMention?.query
+                        if (q == null || q.length < 2) {
+                            commentMentionResults = emptyList()
+                            isCommentMentionSearching = false
+                            return@LaunchedEffect
+                        }
+                        isCommentMentionSearching = true
+                        delay(200)
+                        commentMentionResults = MentionsRepository.searchMentionableUsers(
+                            context = context,
+                            scope = "global",
+                            scopeId = null,
+                            query = q
+                        )
+                        isCommentMentionSearching = false
+                    }
+
+                    if (activeCommentMention != null && activeCommentMention.query.length >= 2 && (commentMentionResults.isNotEmpty() || isCommentMentionSearching)) {
+                        MentionSuggestionPopup(
+                            users = commentMentionResults,
+                            isLoading = isCommentMentionSearching,
+                            showEveryoneOption = false,
+                            surfaceColor = sheetBg,
+                            textColor = inkColor,
+                            secondaryTextColor = muteColor,
+                            accentColor = Color(0xFFD97706),
+                            borderColor = lineColor,
+                            onSelectUser = { user ->
+                                val replaced = MentionsHelper.insertMention(
+                                    text = commentFieldValue.text,
+                                    atStartIndex = activeCommentMention.atIndex,
+                                    cursorIndex = commentFieldValue.selection.start,
+                                    username = user.username
+                                )
+                                if (replaced.first.length <= limits.comment) {
+                                    commentFieldValue = TextFieldValue(replaced.first, TextRange(replaced.second))
+                                }
+                            }
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2048,8 +2187,11 @@ fun MomentCommentsBottomSheet(
                             contentAlignment = Alignment.CenterStart
                         ) {
                             BasicTextField(
-                                value = newCommentText,
-                                onValueChange = { if (it.length <= limits.comment) newCommentText = it },
+                                value = commentFieldValue,
+                                onValueChange = { if (it.text.length <= limits.comment) commentFieldValue = it },
+                                visualTransformation = remember(mangoColor) {
+                                    MentionHighlightVisualTransformation(Color(0xFFD97706))
+                                },
                                 textStyle = TextStyle(
                                     color = inkColor,
                                     fontSize = 14.5.sp,
@@ -2109,7 +2251,7 @@ fun MomentCommentsBottomSheet(
                                                 moment.comments_count + 1,
                                                 moment.corrections_count
                                             )
-                                            newCommentText = ""
+                                            commentFieldValue = TextFieldValue("")
                                             replyingTo = null
                                         }.onFailure { err ->
                                             if ((err as? MomentRpcException)?.isNotFound == true) {
@@ -2166,9 +2308,11 @@ fun CommentItemRow(
     onTranslate: (MomentCommentDto) -> Unit,
     isNestedReply: Boolean = false,
     animateNameEffects: Boolean = true,
+    myUsername: String? = null,
     onAuthorClick: (MomentAuthorDto) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val itemScope = rememberCoroutineScope()
     val funkyColors = com.example.ui.theme.LocalFunkyColors.current
     val isDark = funkyColors.isDark || com.example.ui.theme.LocalAppDarkTheme.current
     val inkColor = if (isDark) funkyColors.ink else Color(0xFF2B2118)
@@ -2181,6 +2325,11 @@ fun CommentItemRow(
         ?: "User"
     val timeText = formatMomentTimestamp(comment.created_at)
     val isCorrection = comment.kind == "correction"
+    val isMentionedForMe = !comment.author.is_me && MentionsHelper.containsMentionForUser(
+        comment.content.orEmpty(),
+        myUsername,
+        allowEveryone = false
+    )
 
     val avatarSize = if (isNestedReply) 30.dp else 38.dp
     val avatarCorner = if (isNestedReply) 11.dp else 14.dp
@@ -2199,6 +2348,14 @@ fun CommentItemRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (isMentionedForMe) {
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(mangoColor.copy(alpha = 0.11f))
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                } else Modifier
+            )
             .padding(start = if (isNestedReply) 44.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -2342,21 +2499,69 @@ fun CommentItemRow(
                             }
                         }
                         if (!comment.content.isNullOrBlank()) {
-                            Text(
+                            ClickableMentionText(
                                 text = comment.content,
-                                fontSize = 13.sp,
-                                color = muteColor,
-                                lineHeight = 18.sp
+                                style = TextStyle(
+                                    fontSize = 13.sp,
+                                    color = muteColor,
+                                    lineHeight = 18.sp
+                                ),
+                                accentColor = Color(0xFFD97706),
+                                onMentionClick = { uname ->
+                                    itemScope.launch {
+                                        val user = MentionsRepository.resolveMentionByUsername(context, uname)
+                                        if (user != null) {
+                                            onAuthorClick(
+                                                MomentAuthorDto(
+                                                    id = user.user_id,
+                                                    username = user.username,
+                                                    name = user.profile_name,
+                                                    avatar_url = user.avatar_url
+                                                )
+                                            )
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.mention_profile_not_found_toast),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                }
                             )
                         }
                     }
                 }
             } else {
-                Text(
+                ClickableMentionText(
                     text = comment.content.orEmpty(),
-                    fontSize = 14.sp,
-                    color = inkColor,
-                    lineHeight = 19.sp
+                    style = TextStyle(
+                        fontSize = 14.sp,
+                        color = inkColor,
+                        lineHeight = 19.sp
+                    ),
+                    accentColor = Color(0xFFD97706),
+                    onMentionClick = { uname ->
+                        itemScope.launch {
+                            val user = MentionsRepository.resolveMentionByUsername(context, uname)
+                            if (user != null) {
+                                onAuthorClick(
+                                    MomentAuthorDto(
+                                        id = user.user_id,
+                                        username = user.username,
+                                        name = user.profile_name,
+                                        avatar_url = user.avatar_url
+                                    )
+                                )
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.mention_profile_not_found_toast),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
                 )
             }
 
@@ -2489,6 +2694,7 @@ fun CommentItemRow(
                             onAcceptCorrection = onAcceptCorrection,
                             onLoadReplies = onLoadReplies,
                             animateNameEffects = animateNameEffects,
+                            myUsername = myUsername,
                             onReply = onReply,
                             onDelete = onDelete,
                             onTranslate = onTranslate,
@@ -2571,6 +2777,7 @@ fun MomentVideoPlayerDialog(
 fun MomentsV2FeedViewerDialog(
     moments: List<MomentDto>,
     initialMomentId: String,
+    initialCommentId: String? = null,
     currentUserNativeLanguage: String = "",
     isSelfProfile: Boolean = false,
     onDismiss: () -> Unit,
@@ -2627,10 +2834,10 @@ fun MomentsV2FeedViewerDialog(
         pageCount = { visibleMoments.size }
     )
 
-    var showCommentsSheet by remember { mutableStateOf(false) }
+    var showCommentsSheet by remember { mutableStateOf(!initialCommentId.isNullOrBlank()) }
     var commentsInitialTab by remember { mutableIntStateOf(0) }
     var commentsInitialFixMode by remember { mutableStateOf(false) }
-    var activeMomentIdForComments by remember { mutableStateOf<String?>(null) }
+    var activeMomentIdForComments by remember { mutableStateOf<String?>(if (!initialCommentId.isNullOrBlank()) initialMomentId else null) }
     var activeVideoUrl by remember { mutableStateOf<String?>(null) }
     var previewImagesState by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
     var reportingMoment by remember { mutableStateOf<MomentDto?>(null) }
@@ -3050,6 +3257,7 @@ fun MomentsV2FeedViewerDialog(
             currentUserNativeLanguage = currentUserNativeLanguage,
             initialTab = commentsInitialTab,
             initialNativeFixMode = commentsInitialFixMode,
+            initialCommentId = initialCommentId,
             onDismiss = {
                 showCommentsSheet = false
                 activeMomentIdForComments = null

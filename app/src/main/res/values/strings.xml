@@ -325,4 +325,31 @@
     <string name="room_game_join_the_game">Join the Game</string>
     <string name="room_game_apply_label">Apply</string>
     <string name="cd_room_restore_game">Return to game stage</string>
+
+    <!-- Server-driven Voice Room Themes & Premium Gating -->
+    <string name="room_theme_menu_label">Theme</string>
+    <string name="room_theme_picker_title">Room Theme</string>
+    <string name="room_theme_picker_subtitle">Preview locally, then apply for everyone</string>
+    <string name="room_theme_apply_everyone">Apply to everyone</string>
+    <string name="room_theme_applied">Current theme</string>
+    <string name="room_theme_get_vip">Get VIP</string>
+    <string name="room_theme_vip_badge">VIP</string>
+    <string name="room_theme_live_badge">Live</string>
+    <string name="room_theme_vip_required_toast">Premium themes are for VIP hosts</string>
+
+    <!-- Ghost Mode -->
+    <string name="ghost_mode_title">Ghost mode</string>
+    <string name="ghost_mode_subtitle">Appear offline to everyone. You stay online.</string>
+    <string name="ghost_mode_vip_badge">VIP</string>
+    <string name="ghost_mode_vip_required_toast">Ghost mode is a VIP feature</string>
+    <string name="ghost_mode_disabled_toast">Ghost mode is not available right now</string>
+    <string name="ghost_mode_unauthenticated_toast">Please sign in again to change Ghost mode</string>
+    <string name="cd_ghost_mode_badge">Ghost mode active</string>
+
+    <!-- @username Mentions -->
+    <string name="mention_everyone_title">@everyone</string>
+    <string name="mention_everyone_subtitle">Notify everyone in this group</string>
+    <string name="mention_too_many_toast">You can mention up to 5 people in one message</string>
+    <string name="mention_profile_not_found_toast">User profile not found</string>
+    <string name="mention_search_empty">No matching users</string>
 </resources>

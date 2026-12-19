@@ -1272,6 +1272,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         com.example.ui.components.SecureWindowRegistry.setActivityPaused(this, false)
+        com.example.GhostModeRepository.refreshAsync(applicationContext)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             setRecentsScreenshotEnabled(!com.example.ui.components.SecureWindowRegistry.blockScreenshots.value)
         }
@@ -1333,6 +1334,8 @@ class MainActivity : FragmentActivity() {
         val groupId = intent.getStringExtra("group_id")?.takeIf { it.isNotBlank() }
         val senderId = intent.getStringExtra("sender_id")?.takeIf { it.isNotBlank() }
         val partnerUserId = intent.getStringExtra("partnerUserId")?.takeIf { it.isNotBlank() }
+        val isMention = intent.getStringExtra("is_mention") == "1" ||
+            intent.getBooleanExtra("is_mention", false)
 
         val hasChatExtras = !kind.isNullOrBlank() ||
             !conversationId.isNullOrBlank() ||
@@ -1381,7 +1384,8 @@ class MainActivity : FragmentActivity() {
                         conversationId = conversationId,
                         groupId = groupId,
                         senderId = senderId,
-                        partnerUserId = partnerUserId ?: senderId
+                        partnerUserId = partnerUserId ?: senderId,
+                        isMention = isMention
                     )
                 )
             }
@@ -1392,6 +1396,7 @@ class MainActivity : FragmentActivity() {
             intent.removeExtra("group_id")
             intent.removeExtra("sender_id")
             intent.removeExtra("partnerUserId")
+            intent.removeExtra("is_mention")
             intent.removeExtra("navigate_to")
         } else if (!navigateTo.isNullOrBlank()) {
             pendingNavigateTo = navigateTo
