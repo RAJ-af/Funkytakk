@@ -40,6 +40,87 @@ fun HomeBottomBar(
     val funkyColors = LocalFunkyColors.current
     val uiExperiments = LocalUiExperiments.current
 
+    if (uiExperiments.useRemixedDock) {
+        val dockItems = buildList {
+            add(
+                OpenUiDockTabItem(
+                    id = "home",
+                    label = "Home",
+                    icon = { tint, _ ->
+                        FunkyHomeIcon(color = tint, modifier = Modifier.size(21.dp))
+                    }
+                )
+            )
+            add(
+                OpenUiDockTabItem(
+                    id = "discover",
+                    label = "Discover",
+                    icon = { tint, isSelected ->
+                        FunkyDiscoverIcon(
+                            color = tint,
+                            isFilled = isSelected,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                )
+            )
+            add(
+                OpenUiDockTabItem(
+                    id = "moments",
+                    label = "Moments",
+                    icon = { tint, _ ->
+                        FunkyGlobeIcon(color = tint, modifier = Modifier.size(21.dp))
+                    }
+                )
+            )
+            if (showGamesTab) {
+                add(
+                    OpenUiDockTabItem(
+                        id = "games",
+                        label = "Games",
+                        icon = { tint, isSelected ->
+                            FunkyGamesIcon(
+                                color = tint,
+                                isFilled = isSelected,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    )
+                )
+            }
+            add(
+                OpenUiDockTabItem(
+                    id = "chats",
+                    label = "Chats",
+                    badgeCount = unreadChatCount.coerceAtLeast(0),
+                    icon = { tint, isSelected ->
+                        FunkyChatIcon(
+                            color = tint,
+                            isFilled = isSelected,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                )
+            )
+            add(
+                OpenUiDockTabItem(
+                    id = "profile",
+                    label = "Profile",
+                    badgeCount = profileBadgeCount.coerceAtLeast(0),
+                    icon = { tint, _ ->
+                        FunkyProfileIcon(color = tint, modifier = Modifier.size(21.dp))
+                    }
+                )
+            )
+        }
+        OpenUiFloatingPillDock(
+            items = dockItems,
+            selectedId = activeTab,
+            onSelect = onTabSelected
+        )
+        return
+    }
+
     if (uiExperiments.useFloatingDock) {
         val dockBg = funkyColors.glassSurfaceColor(if (isAppDark) 0.92f else 0.96f)
         val activeIconColor = funkyColors.onMango

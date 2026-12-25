@@ -59,6 +59,11 @@ private const val KEY_EXPERIMENT_HOME = "exp_redesigned_home"
 private const val KEY_EXPERIMENT_BOTTOM_BAR = "exp_floating_bottom_bar"
 private const val KEY_EXPERIMENT_DISCOVER_CHATS = "exp_redesigned_discover_chats"
 private const val KEY_EXPERIMENT_PROFILE = "exp_redesigned_profile"
+private const val KEY_EXPERIMENT_OPEN_UI_ISLAND = "exp_open_ui_living_island"
+private const val KEY_EXPERIMENT_OPEN_UI_HOME = "exp_open_ui_remixed_home"
+private const val KEY_EXPERIMENT_OPEN_UI_DOCK = "exp_open_ui_remixed_dock"
+private const val KEY_EXPERIMENT_OPEN_UI_CARDS = "exp_open_ui_remixed_cards"
+private const val KEY_OPEN_UI_DEFAULT_APPLIED_V1 = "exp_open_ui_default_applied_v1"
 
 // Neon Luxe core palette (#EFF8FF, #BBEF1F, #0D0303, #FF0055)
 val NeonLuxeIceMist = Color(0xFFEFF8FF)
@@ -90,27 +95,46 @@ enum class MinimalSurfaceStyle(val label: String, val darkAlpha: Float, val ligh
 
 enum class MainScreenUiMode(val label: String) {
     CLASSIC("Classic UI"),
-    MODERN_MINIMAL("Minimalist UI")
+    MODERN_MINIMAL("Minimalist UI"),
+    OPEN_UI_REMIX("Open UI Remix")
 }
 
 @Immutable
 data class UiExperimentConfig(
-    val uiMode: MainScreenUiMode = MainScreenUiMode.MODERN_MINIMAL,
+    val uiMode: MainScreenUiMode = MainScreenUiMode.OPEN_UI_REMIX,
     val redesignedHome: Boolean = true,
     val floatingGlassBottomBar: Boolean = true,
     val redesignedDiscoverAndChats: Boolean = true,
-    val redesignedProfile: Boolean = true
+    val redesignedProfile: Boolean = true,
+    val openUiLivingIsland: Boolean = true,
+    val openUiRemixedHome: Boolean = true,
+    val openUiRemixedDock: Boolean = true,
+    val openUiRemixedCards: Boolean = true
 ) {
     val isModernMinimalActive: Boolean
         get() = uiMode == MainScreenUiMode.MODERN_MINIMAL
+    val isOpenUiRemixActive: Boolean
+        get() = uiMode == MainScreenUiMode.OPEN_UI_REMIX
+    val isClassicActive: Boolean
+        get() = uiMode == MainScreenUiMode.CLASSIC
+
     val useModernHome: Boolean
-        get() = isModernMinimalActive && redesignedHome
+        get() = (isModernMinimalActive || isOpenUiRemixActive) && redesignedHome
     val useFloatingDock: Boolean
-        get() = isModernMinimalActive && floatingGlassBottomBar
+        get() = (isModernMinimalActive || isOpenUiRemixActive) && floatingGlassBottomBar
     val useModernDiscoverAndChats: Boolean
-        get() = isModernMinimalActive && redesignedDiscoverAndChats
+        get() = (isModernMinimalActive || isOpenUiRemixActive) && redesignedDiscoverAndChats
     val useModernProfile: Boolean
-        get() = isModernMinimalActive && redesignedProfile
+        get() = (isModernMinimalActive || isOpenUiRemixActive) && redesignedProfile
+
+    val useLivingIsland: Boolean
+        get() = isOpenUiRemixActive && openUiLivingIsland
+    val useRemixedHome: Boolean
+        get() = isOpenUiRemixActive && openUiRemixedHome
+    val useRemixedDock: Boolean
+        get() = isOpenUiRemixActive && openUiRemixedDock
+    val useRemixedCards: Boolean
+        get() = isOpenUiRemixActive && openUiRemixedCards
 }
 
 @Immutable
@@ -363,7 +387,11 @@ object AppThemeManager {
         uiMode: MainScreenUiMode
     ): String {
         val modeSuffix = if (isDark) "Dark" else "Light"
-        val uiTag = if (uiMode == MainScreenUiMode.CLASSIC) "Classic UI" else "Minimal UI"
+        val uiTag = when (uiMode) {
+            MainScreenUiMode.CLASSIC -> "Classic UI"
+            MainScreenUiMode.MODERN_MINIMAL -> "Minimal UI"
+            MainScreenUiMode.OPEN_UI_REMIX -> "Open UI Remix"
+        }
         val paletteName = when {
             style == AppThemeStyle.CLASSIC -> if (isDark) "Cocoa + Mango" else "Cream + Mango"
             isNeonLuxePalette(grad.primaryArgb, grad.secondaryArgb, grad.useSecondColor) -> "Neon Luxe"
@@ -567,6 +595,19 @@ object AppThemeManager {
     }
 
     @Synchronized
+    fun switchUiModeWithBackup(
+        context: Context,
+        targetMode: MainScreenUiMode
+    ) {
+        init(context)
+        val previous = snapshotCurrentState(context)
+        if (previous.uiMode != targetMode) {
+            saveBackupIfMeaningfullyDifferent(context, previous)
+        }
+        UiExperimentManager.setMasterUiMode(context, targetMode)
+    }
+
+    @Synchronized
     fun rollbackToClassicOriginal(
         context: Context,
         isDark: Boolean = false
@@ -636,32 +677,87 @@ object UiExperimentManager {
     fun init(context: Context) {
         if (initialized) return
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val rawMode = prefs.getString(KEY_EXPERIMENT_UI_MODE, MainScreenUiMode.MODERN_MINIMAL.name)
-        val mode = runCatching {
-            MainScreenUiMode.valueOf(rawMode ?: MainScreenUiMode.MODERN_MINIMAL.name)
-        }.getOrDefault(MainScreenUiMode.MODERN_MINIMAL)
-        _config.value = UiExperimentConfig(
-            uiMode = mode,
+        val hasMigratedOpenUi = prefs.getBoolean(KEY_OPEN_UI_DEFAULT_APPLIED_V1, false)
+        val rawMode = prefs.getString(KEY_EXPERIMENT_UI_MODE, MainScreenUiMode.OPEN_UI_REMIX.name)
+        val storedMode = runCatching {
+            MainScreenUiMode.valueOf(rawMode ?: MainScreenUiMode.OPEN_UI_REMIX.name)
+        }.getOrDefault(MainScreenUiMode.OPEN_UI_REMIX)
+
+        val baseConfig = UiExperimentConfig(
+            uiMode = storedMode,
             redesignedHome = prefs.getBoolean(KEY_EXPERIMENT_HOME, true),
             floatingGlassBottomBar = prefs.getBoolean(KEY_EXPERIMENT_BOTTOM_BAR, true),
             redesignedDiscoverAndChats = prefs.getBoolean(KEY_EXPERIMENT_DISCOVER_CHATS, true),
-            redesignedProfile = prefs.getBoolean(KEY_EXPERIMENT_PROFILE, true)
+            redesignedProfile = prefs.getBoolean(KEY_EXPERIMENT_PROFILE, true),
+            openUiLivingIsland = prefs.getBoolean(KEY_EXPERIMENT_OPEN_UI_ISLAND, true),
+            openUiRemixedHome = prefs.getBoolean(KEY_EXPERIMENT_OPEN_UI_HOME, true),
+            openUiRemixedDock = prefs.getBoolean(KEY_EXPERIMENT_OPEN_UI_DOCK, true),
+            openUiRemixedCards = prefs.getBoolean(KEY_EXPERIMENT_OPEN_UI_CARDS, true)
         )
+
+        if (!hasMigratedOpenUi) {
+            // Preserve the user's previous UI mode (defaults to MODERN_MINIMAL) as a 1-tap rollback backup
+            val priorMode = if (prefs.contains(KEY_EXPERIMENT_UI_MODE)) storedMode else MainScreenUiMode.MODERN_MINIMAL
+            val next = baseConfig.copy(
+                uiMode = MainScreenUiMode.OPEN_UI_REMIX,
+                redesignedHome = true,
+                floatingGlassBottomBar = true,
+                redesignedDiscoverAndChats = true,
+                redesignedProfile = true,
+                openUiLivingIsland = true,
+                openUiRemixedHome = true,
+                openUiRemixedDock = true,
+                openUiRemixedCards = true
+            )
+            _config.value = next
+            initialized = true
+            prefs.edit()
+                .putBoolean(KEY_OPEN_UI_DEFAULT_APPLIED_V1, true)
+                .putString(KEY_EXPERIMENT_UI_MODE, next.uiMode.name)
+                .putBoolean(KEY_EXPERIMENT_HOME, next.redesignedHome)
+                .putBoolean(KEY_EXPERIMENT_BOTTOM_BAR, next.floatingGlassBottomBar)
+                .putBoolean(KEY_EXPERIMENT_DISCOVER_CHATS, next.redesignedDiscoverAndChats)
+                .putBoolean(KEY_EXPERIMENT_PROFILE, next.redesignedProfile)
+                .putBoolean(KEY_EXPERIMENT_OPEN_UI_ISLAND, next.openUiLivingIsland)
+                .putBoolean(KEY_EXPERIMENT_OPEN_UI_HOME, next.openUiRemixedHome)
+                .putBoolean(KEY_EXPERIMENT_OPEN_UI_DOCK, next.openUiRemixedDock)
+                .putBoolean(KEY_EXPERIMENT_OPEN_UI_CARDS, next.openUiRemixedCards)
+                .putBoolean(KEY_BACKUP_EXISTS, true)
+                .putString(KEY_BACKUP_UI_MODE, priorMode.name)
+                .putString(
+                    KEY_BACKUP_LABEL,
+                    if (priorMode == MainScreenUiMode.CLASSIC) "Previous Classic UI" else "Neon Luxe · Dark (Minimal UI)"
+                )
+                .apply()
+            return
+        }
+
+        _config.value = baseConfig
         initialized = true
     }
 
     @Synchronized
     fun setMasterUiMode(context: Context, mode: MainScreenUiMode) {
-        val next = if (mode == MainScreenUiMode.MODERN_MINIMAL) {
-            _config.value.copy(
+        val next = when (mode) {
+            MainScreenUiMode.OPEN_UI_REMIX -> _config.value.copy(
+                uiMode = MainScreenUiMode.OPEN_UI_REMIX,
+                redesignedHome = true,
+                floatingGlassBottomBar = true,
+                redesignedDiscoverAndChats = true,
+                redesignedProfile = true,
+                openUiLivingIsland = true,
+                openUiRemixedHome = true,
+                openUiRemixedDock = true,
+                openUiRemixedCards = true
+            )
+            MainScreenUiMode.MODERN_MINIMAL -> _config.value.copy(
                 uiMode = MainScreenUiMode.MODERN_MINIMAL,
                 redesignedHome = true,
                 floatingGlassBottomBar = true,
                 redesignedDiscoverAndChats = true,
                 redesignedProfile = true
             )
-        } else {
-            _config.value.copy(uiMode = MainScreenUiMode.CLASSIC)
+            MainScreenUiMode.CLASSIC -> _config.value.copy(uiMode = MainScreenUiMode.CLASSIC)
         }
         persist(context, next)
     }
@@ -675,12 +771,38 @@ object UiExperimentManager {
         redesignedProfile: Boolean = _config.value.redesignedProfile
     ) {
         val anyModern = redesignedHome || floatingGlassBottomBar || redesignedDiscoverAndChats || redesignedProfile
+        val currentMode = _config.value.uiMode
+        val nextMode = when {
+            !anyModern -> MainScreenUiMode.CLASSIC
+            currentMode == MainScreenUiMode.OPEN_UI_REMIX -> MainScreenUiMode.OPEN_UI_REMIX
+            else -> MainScreenUiMode.MODERN_MINIMAL
+        }
         val next = _config.value.copy(
-            uiMode = if (anyModern) MainScreenUiMode.MODERN_MINIMAL else MainScreenUiMode.CLASSIC,
+            uiMode = nextMode,
             redesignedHome = redesignedHome,
             floatingGlassBottomBar = floatingGlassBottomBar,
             redesignedDiscoverAndChats = redesignedDiscoverAndChats,
             redesignedProfile = redesignedProfile
+        )
+        persist(context, next)
+    }
+
+    @Synchronized
+    fun updateOpenUiExperiments(
+        context: Context,
+        openUiLivingIsland: Boolean = _config.value.openUiLivingIsland,
+        openUiRemixedHome: Boolean = _config.value.openUiRemixedHome,
+        openUiRemixedDock: Boolean = _config.value.openUiRemixedDock,
+        openUiRemixedCards: Boolean = _config.value.openUiRemixedCards
+    ) {
+        val anyOpenUi = openUiLivingIsland || openUiRemixedHome || openUiRemixedDock || openUiRemixedCards
+        val nextMode = if (anyOpenUi) MainScreenUiMode.OPEN_UI_REMIX else MainScreenUiMode.MODERN_MINIMAL
+        val next = _config.value.copy(
+            uiMode = nextMode,
+            openUiLivingIsland = openUiLivingIsland,
+            openUiRemixedHome = openUiRemixedHome,
+            openUiRemixedDock = openUiRemixedDock,
+            openUiRemixedCards = openUiRemixedCards
         )
         persist(context, next)
     }
@@ -690,11 +812,16 @@ object UiExperimentManager {
         initialized = true
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
+            .putBoolean(KEY_OPEN_UI_DEFAULT_APPLIED_V1, true)
             .putString(KEY_EXPERIMENT_UI_MODE, next.uiMode.name)
             .putBoolean(KEY_EXPERIMENT_HOME, next.redesignedHome)
             .putBoolean(KEY_EXPERIMENT_BOTTOM_BAR, next.floatingGlassBottomBar)
             .putBoolean(KEY_EXPERIMENT_DISCOVER_CHATS, next.redesignedDiscoverAndChats)
             .putBoolean(KEY_EXPERIMENT_PROFILE, next.redesignedProfile)
+            .putBoolean(KEY_EXPERIMENT_OPEN_UI_ISLAND, next.openUiLivingIsland)
+            .putBoolean(KEY_EXPERIMENT_OPEN_UI_HOME, next.openUiRemixedHome)
+            .putBoolean(KEY_EXPERIMENT_OPEN_UI_DOCK, next.openUiRemixedDock)
+            .putBoolean(KEY_EXPERIMENT_OPEN_UI_CARDS, next.openUiRemixedCards)
             .commit()
     }
 

@@ -657,6 +657,49 @@ fun HomeScreen(
     }
 
     val funkyColors = com.example.ui.theme.LocalFunkyColors.current
+    val uiExperiments = com.example.ui.theme.LocalUiExperiments.current
+
+    // Real live telemetry for the Open UI Morphing Pulse Island (zero mock data)
+    val liveActiveRoomId by viewModel.activeRoomId.collectAsState()
+    val liveActiveRoomTitle by viewModel.activeRoomTitle.collectAsState()
+    val liveActiveRoomHostId by viewModel.activeRoomHostId.collectAsState()
+    val liveIsMicOn by viewModel.isMicEnabled.collectAsState()
+    val livePendingMicRequests by viewModel.pendingSpeakerRequests.collectAsState()
+    val liveSongState by com.example.hub.GameHubRepository.songState.collectAsState()
+    val liveSearchingGame by com.example.hub.GameHubRepository.searchingGame.collectAsState()
+    val liveGameRoomState by com.example.hub.GameHubRepository.roomState.collectAsState()
+    val onlineFriendsCount = remember(activeFriendsList) { activeFriendsList.count { it.isOnline } }
+
+    val pulseIslandState = remember(
+        isOnline,
+        liveActiveRoomId,
+        liveActiveRoomTitle,
+        liveActiveRoomHostId,
+        currentUserId,
+        liveIsMicOn,
+        livePendingMicRequests.size,
+        liveSongState,
+        liveSearchingGame,
+        liveGameRoomState?.game,
+        visibleRoomsList.size,
+        onlineFriendsCount
+    ) {
+        com.example.ui.components.resolveOpenUiPulseIslandState(
+            isOnline = isOnline,
+            activeRoomId = liveActiveRoomId,
+            activeRoomTitle = liveActiveRoomTitle,
+            isMicOn = liveIsMicOn,
+            isActiveRoomHost = !liveActiveRoomHostId.isNullOrBlank() && liveActiveRoomHostId == currentUserId,
+            pendingMicRequestCount = livePendingMicRequests.size,
+            songState = liveSongState,
+            searchingGameName = liveSearchingGame,
+            activeGameLobbyName = liveGameRoomState?.game,
+            liveRoomCount = visibleRoomsList.size,
+            onlineFriendsCount = onlineFriendsCount
+        )
+    }
+
+    val showPulseIsland = uiExperiments.useLivingIsland && !shouldHideBottomBar && activeTab != "moments"
 
     Box(
         modifier = Modifier
@@ -668,6 +711,34 @@ fun HomeScreen(
     ) {
         Scaffold(
             containerColor = if (funkyColors.isMinimalGradient) Color.Transparent else funkyColors.bg,
+            topBar = {
+                if (showPulseIsland) {
+                    com.example.ui.components.OpenUiMorphingPulseIsland(
+                        state = pulseIslandState,
+                        onPrimaryAction = {
+                            when (pulseIslandState.kind) {
+                                com.example.ui.components.OpenUiPulseKind.ACTIVE_SONG,
+                                com.example.ui.components.OpenUiPulseKind.ACTIVE_VOICE_ROOM,
+                                com.example.ui.components.OpenUiPulseKind.PENDING_MIC_REQUESTS -> onRoomClick()
+                                com.example.ui.components.OpenUiPulseKind.GAME_ACTIVITY -> activeTab = "games"
+                                com.example.ui.components.OpenUiPulseKind.OFFLINE -> activeTab = "chats"
+                                com.example.ui.components.OpenUiPulseKind.IDLE_LIVE_PULSE -> {
+                                    if (visibleRoomsList.isNotEmpty()) activeTab = "discover"
+                                    else showCreateRoomBottomSheet = true
+                                }
+                            }
+                        },
+                        onSecondaryAction = if (isOnline) {
+                            { showCreateRoomBottomSheet = true }
+                        } else null,
+                        secondaryActionLabel = if (
+                            isOnline &&
+                            pulseIslandState.kind == com.example.ui.components.OpenUiPulseKind.IDLE_LIVE_PULSE &&
+                            visibleRoomsList.isNotEmpty()
+                        ) "Start Room" else null
+                    )
+                }
+            },
             bottomBar = {
                 if (!shouldHideBottomBar) {
                     HomeBottomBar(

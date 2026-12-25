@@ -111,7 +111,7 @@ fun ExperimentsHubContent(
                                 color = funkyColors.ink
                             )
                             Text(
-                                text = "Switch live between Minimalist and Classic layouts",
+                                text = "Switch live between Open UI, Minimalist & Classic",
                                 fontSize = 12.sp,
                                 color = funkyColors.mute
                             )
@@ -123,37 +123,54 @@ fun ExperimentsHubContent(
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = if (uiExperiments.isModernMinimalActive) "New UI" else "Classic",
+                                text = when (uiExperiments.uiMode) {
+                                    MainScreenUiMode.OPEN_UI_REMIX -> "Open UI"
+                                    MainScreenUiMode.MODERN_MINIMAL -> "Minimal"
+                                    MainScreenUiMode.CLASSIC -> "Classic"
+                                },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = funkyColors.mango
+                                color = funkyColors.inkAccent
                             )
                         }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         UiModePreviewCard(
-                            title = "Minimalist (New)",
-                            subtitle = "Floating dock & glass cards",
-                            isSelected = uiExperiments.isModernMinimalActive,
-                            isModernPreview = true,
+                            title = "Open UI ★",
+                            subtitle = "Live island & dock",
+                            isSelected = uiExperiments.isOpenUiRemixActive,
+                            previewKind = UiPreviewKind.OPEN_UI,
                             onClick = {
-                                UiExperimentManager.setMasterUiMode(context, MainScreenUiMode.MODERN_MINIMAL)
+                                AppThemeManager.switchUiModeWithBackup(context, MainScreenUiMode.OPEN_UI_REMIX)
+                                Toast.makeText(context, "Switched to Open UI Remix (previous UI backed up)", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("experiment_mode_open_ui")
+                        )
+                        UiModePreviewCard(
+                            title = "Minimal",
+                            subtitle = "Glass dock & cards",
+                            isSelected = uiExperiments.isModernMinimalActive,
+                            previewKind = UiPreviewKind.MINIMAL,
+                            onClick = {
+                                AppThemeManager.switchUiModeWithBackup(context, MainScreenUiMode.MODERN_MINIMAL)
                             },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("experiment_mode_modern")
                         )
                         UiModePreviewCard(
-                            title = "Classic (Old)",
-                            subtitle = "Original layout (+ Neon option)",
-                            isSelected = !uiExperiments.isModernMinimalActive,
-                            isModernPreview = false,
+                            title = "Classic",
+                            subtitle = "Original layout",
+                            isSelected = uiExperiments.isClassicActive,
+                            previewKind = UiPreviewKind.CLASSIC,
                             onClick = {
-                                UiExperimentManager.setMasterUiMode(context, MainScreenUiMode.CLASSIC)
+                                AppThemeManager.switchUiModeWithBackup(context, MainScreenUiMode.CLASSIC)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -350,13 +367,13 @@ fun ExperimentsHubContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         QuickLookChip(
-                            label = "Neon Luxe ★",
+                            label = "Open UI ★",
                             colors = listOf(NeonLuxeObsidian, NeonLuxeVoltLime, NeonLuxeCrimson),
                             onClick = {
                                 AppThemeManager.applyNeonLuxeTheme(
                                     context = context,
                                     isDark = true,
-                                    uiMode = MainScreenUiMode.MODERN_MINIMAL
+                                    uiMode = MainScreenUiMode.OPEN_UI_REMIX
                                 )
                             },
                             modifier = Modifier
@@ -586,7 +603,74 @@ fun ExperimentsHubContent(
                 }
             }
         }
+
+        // 6. Open UI Remix Feature Controls (granular rollback without leaving default palette)
+        item {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = funkyColors.glassSurfaceColor(),
+                border = BorderStroke(
+                    width = 1.dp,
+                    brush = if (uiExperiments.isOpenUiRemixActive) funkyColors.accentBorderBrush(0.32f)
+                    else Brush.linearGradient(listOf(funkyColors.line, funkyColors.line))
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Open UI Remix Controls",
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = funkyColors.ink
+                    )
+                    Text(
+                        text = "Turn off any piece anytime — your previous UI stays backed up.",
+                        fontSize = 11.5.sp,
+                        color = funkyColors.mute
+                    )
+                    ExperimentToggleRow(
+                        title = "Live Pulse Island",
+                        subtitle = "Morphing top pill for rooms, songs & live counts",
+                        checked = uiExperiments.useLivingIsland,
+                        onCheckedChange = { checked ->
+                            UiExperimentManager.updateOpenUiExperiments(context, openUiLivingIsland = checked)
+                        }
+                    )
+                    ExperimentToggleRow(
+                        title = "Spring Floating Dock",
+                        subtitle = "Sliding elastic capsule navigation bar",
+                        checked = uiExperiments.useRemixedDock,
+                        onCheckedChange = { checked ->
+                            UiExperimentManager.updateOpenUiExperiments(context, openUiRemixedDock = checked)
+                        }
+                    )
+                    ExperimentToggleRow(
+                        title = "Remixed Home Cards",
+                        subtitle = "Responsive header, greeting & press-depth room cards",
+                        checked = uiExperiments.useRemixedHome,
+                        onCheckedChange = { checked ->
+                            UiExperimentManager.updateOpenUiExperiments(context, openUiRemixedHome = checked)
+                        }
+                    )
+                    ExperimentToggleRow(
+                        title = "Tactile Surface Accents",
+                        subtitle = "Hairline accent rims & spring tap compression",
+                        checked = uiExperiments.useRemixedCards,
+                        onCheckedChange = { checked ->
+                            UiExperimentManager.updateOpenUiExperiments(context, openUiRemixedCards = checked)
+                        }
+                    )
+                }
+            }
+        }
     }
+}
+
+private enum class UiPreviewKind {
+    OPEN_UI, MINIMAL, CLASSIC
 }
 
 @Composable
@@ -594,60 +678,72 @@ private fun UiModePreviewCard(
     title: String,
     subtitle: String,
     isSelected: Boolean,
-    isModernPreview: Boolean,
+    previewKind: UiPreviewKind,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val funkyColors = LocalFunkyColors.current
+    val isModernLike = previewKind != UiPreviewKind.CLASSIC
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (isSelected) funkyColors.soft else funkyColors.surface,
         border = BorderStroke(
             width = if (isSelected) 1.5.dp else 1.dp,
             color = if (isSelected) funkyColors.mango else funkyColors.line
         ),
-        modifier = modifier
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(9.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(
-                        if (isModernPreview) funkyColors.softAccentBrush(0.25f)
+                        if (isModernLike) funkyColors.softAccentBrush(0.24f)
                         else Brush.linearGradient(listOf(funkyColors.bg, funkyColors.soft))
                     )
-                    .border(0.8.dp, funkyColors.line, RoundedCornerShape(12.dp))
-                    .padding(6.dp)
+                    .border(0.8.dp, funkyColors.line, RoundedCornerShape(10.dp))
+                    .padding(5.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = if (previewKind == UiPreviewKind.OPEN_UI) Alignment.CenterHorizontally else Alignment.Start
                 ) {
+                    // Open UI preview highlights the top Live Pulse Island pill
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(if (isModernPreview) 0.55f else 0.72f)
-                            .height(6.dp)
+                            .fillMaxWidth(
+                                when (previewKind) {
+                                    UiPreviewKind.OPEN_UI -> 0.58f
+                                    UiPreviewKind.MINIMAL -> 0.52f
+                                    UiPreviewKind.CLASSIC -> 0.72f
+                                }
+                            )
+                            .height(if (previewKind == UiPreviewKind.OPEN_UI) 7.dp else 5.5.dp)
                             .clip(CircleShape)
-                            .background(funkyColors.mango.copy(alpha = 0.85f))
+                            .background(
+                                if (previewKind == UiPreviewKind.OPEN_UI) funkyColors.accentBrush()
+                                else Brush.horizontalGradient(listOf(funkyColors.mango.copy(alpha = 0.85f), funkyColors.mango.copy(alpha = 0.85f)))
+                            )
                     )
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (isModernPreview) 10.dp else 12.dp)
-                            .clip(RoundedCornerShape(if (isModernPreview) 99.dp else 4.dp))
+                            .fillMaxWidth(if (previewKind == UiPreviewKind.OPEN_UI) 0.86f else 1f)
+                            .height(if (isModernLike) 9.dp else 11.dp)
+                            .clip(RoundedCornerShape(if (isModernLike) 99.dp else 4.dp))
                             .background(funkyColors.surface)
                     )
                 }
             }
             Text(
                 text = title,
-                fontSize = 12.5.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = funkyColors.ink,
                 maxLines = 1,
@@ -655,7 +751,7 @@ private fun UiModePreviewCard(
             )
             Text(
                 text = subtitle,
-                fontSize = 10.5.sp,
+                fontSize = 9.5.sp,
                 color = funkyColors.mute,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

@@ -50,6 +50,252 @@ fun HomeHeader(
     val funkyColors = LocalFunkyColors.current
     val uiExperiments = LocalUiExperiments.current
     val isModern = uiExperiments.useModernHome
+    val isOpenUiHome = uiExperiments.useRemixedHome
+
+    if (isOpenUiHome) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ) {
+            val isCompactWidth = maxWidth < 360.dp
+            val iconVisualSize = if (isCompactWidth) 34.dp else 38.dp
+            val iconShape = RoundedCornerShape(13.dp)
+            val subtleBg = funkyColors.glassSurfaceColor(if (funkyColors.isDark) 0.78f else 0.92f)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(
+                                    style = SpanStyle(
+                                        color = funkyColors.ink,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = if (isCompactWidth) 20.sp else 22.sp,
+                                        letterSpacing = (-0.6).sp
+                                    )
+                                ) { append("Funky") }
+                                withStyle(
+                                    style = SpanStyle(
+                                        color = funkyColors.inkAccent,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = if (isCompactWidth) 20.sp else 22.sp,
+                                        letterSpacing = (-0.6).sp
+                                    )
+                                ) { append("Talk") }
+                            },
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(funkyColors.secondaryAccent)
+                        )
+                    }
+                    if (!isCompactWidth) {
+                        Text(
+                            text = "Open UI · live voice lounges",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = funkyColors.mute,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Compact visual icons inside guaranteed 48dp touch targets (never clips on 360dp!)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                ) {
+                    if (chestsState.unopenedCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable { onOpenChests() }
+                                .semantics { contentDescription = "Mystery chests" }
+                                .testTag("home_mystery_chest_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(iconVisualSize)
+                                    .clip(iconShape)
+                                    .background(subtleBg)
+                                    .border(0.8.dp, funkyColors.line, iconShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                com.example.ui.components.SoftGiftBoxIcon(
+                                    size = 17.dp,
+                                    color = funkyColors.inkAccent
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-3).dp, y = 4.dp)
+                                    .clip(CircleShape)
+                                    .background(funkyColors.secondaryAccent)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    .heightIn(min = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (chestsState.unopenedCount > 99) "99+" else "${chestsState.unopenedCount}",
+                                    color = androidx.compose.ui.graphics.Color.White,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clickable {
+                                com.example.stories.StoriesNotesRepository.clearReactionBadge()
+                                onOpenNotifications()
+                            }
+                            .testTag("home_notification_bell_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(iconVisualSize)
+                                .clip(iconShape)
+                                .background(subtleBg)
+                                .border(0.8.dp, funkyColors.line, iconShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Notifications,
+                                contentDescription = "Notifications",
+                                tint = if (totalBellUnread > 0) funkyColors.ink else funkyColors.mute,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (totalBellUnread > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-4).dp, y = 5.dp)
+                                    .clip(CircleShape)
+                                    .background(funkyColors.secondaryAccent)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    .heightIn(min = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (totalBellUnread > 99) "99+" else "$totalBellUnread",
+                                    color = androidx.compose.ui.graphics.Color.White,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clickable { onOpenEvents() }
+                            .testTag("home_events_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(iconVisualSize)
+                                .clip(iconShape)
+                                .background(subtleBg)
+                                .border(0.8.dp, funkyColors.line, iconShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Event,
+                                contentDescription = "Funky Events",
+                                tint = funkyColors.ink,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            if (hasActiveEvents) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.5.dp)
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = (-5).dp, y = 5.dp)
+                                        .clip(CircleShape)
+                                        .background(funkyColors.secondaryAccent)
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clickable(enabled = isOnline) { onJoinWithCode() }
+                            .semantics { contentDescription = "Join room with code" }
+                            .testTag("home_join_code_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(iconVisualSize)
+                                .clip(iconShape)
+                                .background(if (isOnline) subtleBg else funkyColors.soft)
+                                .border(0.8.dp, funkyColors.line, iconShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.VpnKey,
+                                contentDescription = null,
+                                tint = if (isOnline) funkyColors.ink else funkyColors.mute,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clickable(enabled = isOnline) { onCreateRoom() }
+                            .semantics { contentDescription = "Create live room" }
+                            .testTag("home_create_room_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(iconVisualSize)
+                                .clip(iconShape)
+                                .then(
+                                    if (isOnline) Modifier.background(funkyColors.accentBrush())
+                                    else Modifier.background(funkyColors.soft).border(0.8.dp, funkyColors.line, iconShape)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            FunkyHomeIcon(
+                                color = if (isOnline) funkyColors.onMango else funkyColors.mute,
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.0f
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     val pillBg = if (isModern) funkyColors.soft.copy(alpha = if (funkyColors.isDark) 0.72f else 0.90f) else funkyColors.surface
 

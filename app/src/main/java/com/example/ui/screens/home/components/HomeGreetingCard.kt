@@ -119,6 +119,149 @@ fun HomeGreetingCard(
 
     val effectiveAccent = if (funkyColors.isMinimalGradient) funkyColors.mango else config.accentColor
 
+    // OPEN UI REMIX: Tactile editorial greeting + hairline accent quick pills
+    if (uiExperiments.useRemixedHome) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            com.example.ui.components.OpenUiRemixSurfaceCard(
+                accentBorder = uiExperiments.useRemixedCards,
+                cornerRadius = 22.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(funkyColors.softAccentBrush(if (isDark) 0.24f else 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        TimeOfDaySymbol(
+                            timeOfDay = config.timeOfDay,
+                            color = funkyColors.inkAccent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "$finalGreeting, $displayGreetName",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black,
+                            color = funkyColors.ink,
+                            letterSpacing = (-0.25).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = config.subtitle,
+                            fontSize = 11.5.sp,
+                            color = funkyColors.mute,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (onOpenLeaderboard != null && onOpenSpinOffers != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.ui.components.OpenUiRemixSurfaceCard(
+                        cornerRadius = 16.dp,
+                        onClick = onOpenLeaderboard,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("home_leaderboard_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_crown_filled),
+                                contentDescription = "Live Leaderboard",
+                                tint = funkyColors.inkAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Leaderboard",
+                                color = funkyColors.ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            com.example.ui.components.OpenUiDotPulse(
+                                color = funkyColors.ok,
+                                isAnimating = true,
+                                size = 6.dp
+                            )
+                        }
+                    }
+
+                    com.example.ui.components.OpenUiRemixSurfaceCard(
+                        cornerRadius = 16.dp,
+                        onClick = onOpenSpinOffers,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("home_spin_offers_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_gift),
+                                contentDescription = "Special Offers Spin",
+                                tint = funkyColors.secondaryAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Spin Offers",
+                                color = funkyColors.ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "NEW",
+                                color = funkyColors.secondaryAccent,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     // MODERN MINIMALIST EDITORIAL GREETING + COMPACT UTILITY PILL STRIP
     if (uiExperiments.useModernHome) {
         Column(
