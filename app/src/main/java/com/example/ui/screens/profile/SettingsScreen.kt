@@ -95,6 +95,7 @@ fun SettingsScreen(
     val themeStyle by AppThemeManager.themeStyle.collectAsState()
     var showMinimalGradientStudio by remember { mutableStateOf(false) }
     var showHubStatusScreen by remember { mutableStateOf(false) }
+    var showSongLibrary by remember { mutableStateOf(false) }
     var isStaffRole by remember { mutableStateOf(false) }
     var selectedSettingsTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     val pushDebugState by PushNotificationManager.debugState.collectAsState()
@@ -124,7 +125,7 @@ fun SettingsScreen(
     val rollbackBackup by AppThemeManager.rollbackBackup.collectAsState()
     val customGradient by AppThemeManager.customGradientConfig.collectAsState()
 
-    BackHandler(enabled = !showMinimalGradientStudio && !showHubStatusScreen) { onBack() }
+    BackHandler(enabled = !showMinimalGradientStudio && !showHubStatusScreen && !showSongLibrary) { onBack() }
 
     Box(
         modifier = Modifier
@@ -418,6 +419,24 @@ fun SettingsScreen(
                                 CuteCoinIcon(modifier = Modifier.size(22.dp))
                             },
                             onClick = onOpenCoinStore
+                        )
+                    }
+                    if (appFlags.roomSongsEnabled) {
+                        HorizontalDivider(
+                            color = funkyColors.line,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        SettingsRowItem(
+                            title = stringResource(R.string.room_song_library_title),
+                            subtitle = stringResource(R.string.room_song_library_subtitle),
+                            iconBg = Color(0xFFFEF3C7),
+                            iconContent = {
+                                com.example.ui.screens.songs.SongNoteIcon(
+                                    color = Color(0xFFD97706),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            onClick = { showSongLibrary = true }
                         )
                     }
                 }
@@ -1375,6 +1394,12 @@ fun SettingsScreen(
         if (showHubStatusScreen) {
             HubStatusScreen(
                 onBack = { showHubStatusScreen = false }
+            )
+        }
+
+        if (showSongLibrary) {
+            com.example.ui.screens.songs.SongLibraryScreen(
+                onBack = { showSongLibrary = false }
             )
         }
     }

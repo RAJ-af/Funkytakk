@@ -578,6 +578,18 @@ fun ModerationReviewDialog(
                                 }
                             }
                         )
+                        Tab(
+                            selected = selectedAdminTab == 5,
+                            onClick = { selectedAdminTab = 5 },
+                            modifier = Modifier.testTag("moderation_tab_bans"),
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    SoftBlockIcon(size = 16.dp, color = funkyColors.danger)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Bans", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        )
                     }
 
                     HorizontalDivider(color = funkyColors.line, thickness = 1.dp)
@@ -802,6 +814,14 @@ fun ModerationReviewDialog(
                                 .weight(1f)
                         ) {
                             AdminFeedbackInboxView()
+                        }
+                    } else if (selectedAdminTab == 5) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .weight(1f)
+                        ) {
+                            AdminBansTabView()
                         }
                     }
                 }

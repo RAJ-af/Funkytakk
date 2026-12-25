@@ -16,10 +16,30 @@ data class VerifyDevicePayload(
 )
 
 @JsonClass(generateAdapter = true)
+data class DeviceSignalsPayload(
+    val widevine_id: String? = null,
+    val android_id: String? = null,
+    val device_key: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class DeviceMetaPayload(
+    val brand: String? = null,
+    val model: String? = null,
+    val os_version: String? = null,
+    val app_version: String? = null,
+    val is_emulator: Boolean? = null,
+    val is_cloned: Boolean? = null,
+    val sig_mismatch: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class VerifyFirebaseTokenRequest(
     val firebase_token: String,
     val device: VerifyDevicePayload,
-    val kind: String = "refresh"
+    val kind: String = "refresh",
+    val signals: DeviceSignalsPayload? = null,
+    val meta: DeviceMetaPayload? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -29,7 +49,10 @@ data class VerifyFirebaseTokenResponse(
     val user_id: String? = null,
     val user: SupabaseAuthUser? = null,
     val error: String? = null,
-    val code: String? = null
+    val code: String? = null,
+    val scope: String? = null,
+    val reason: String? = null,
+    val expires_at: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -944,6 +967,41 @@ interface SupabaseApi {
 
     @POST("rest/v1/rpc/get_my_moderation_status")
     suspend fun getMyModerationStatus(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: Map<String, String> = emptyMap()
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/register_device_signals")
+    suspend fun registerDeviceSignalsRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: RequestBody
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_my_ban_status")
+    suspend fun getMyBanStatusRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: Map<String, String> = emptyMap()
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/admin_ban_user")
+    suspend fun adminBanUserRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: RequestBody
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/admin_unban_user")
+    suspend fun adminUnbanUserRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: Map<String, String>
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/admin_list_bans")
+    suspend fun adminListBansRpc(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String,
         @Body body: Map<String, String> = emptyMap()
@@ -2122,6 +2180,13 @@ interface SupabaseApi {
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String,
         @Body body: GameRoomPassRequest
+    ): Response<ResponseBody>
+
+    @POST("functions/v1/room-song")
+    suspend fun roomSong(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: okhttp3.RequestBody
     ): Response<ResponseBody>
 
     @POST("rest/v1/rpc/end_call")

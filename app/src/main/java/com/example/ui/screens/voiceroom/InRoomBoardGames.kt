@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -443,6 +444,8 @@ fun InRoomGameStage(
                         }
 
                         // Square Board
+                        val isActionInFlight by com.example.hub.GameHubRepository.isGameActionInFlight.collectAsState()
+                        val showSlowHint by com.example.hub.GameHubRepository.showSlowGameConnectionHint.collectAsState()
                         Box(
                             modifier = Modifier.fillMaxWidth(),
                             contentAlignment = Alignment.Center
@@ -456,7 +459,9 @@ fun InRoomGameStage(
                                             compactMode = false,
                                             soundEnabled = soundEnabled,
                                             onPlaceCell = { cell ->
-                                                onSendAction(JSONObject().put("i", cell)) {}
+                                                if (!isActionInFlight) {
+                                                    onSendAction(com.example.hub.GameActions.xoPlace(cell)) {}
+                                                }
                                             }
                                         )
                                     } else {
@@ -471,7 +476,9 @@ fun InRoomGameStage(
                                             compactMode = false,
                                             soundEnabled = soundEnabled,
                                             onRoll = {
-                                                onSendAction(JSONObject().put("roll", 1)) {}
+                                                if (!isActionInFlight) {
+                                                    onSendAction(com.example.hub.GameActions.snakesRoll()) {}
+                                                }
                                             }
                                         )
                                     } else {
@@ -486,10 +493,14 @@ fun InRoomGameStage(
                                             compactMode = false,
                                             soundEnabled = soundEnabled,
                                             onRoll = {
-                                                onSendAction(JSONObject().put("roll", 1)) {}
+                                                if (!isActionInFlight) {
+                                                    onSendAction(com.example.hub.GameActions.ludoRoll()) {}
+                                                }
                                             },
                                             onMoveToken = { tokenIdx ->
-                                                onSendAction(JSONObject().put("t", tokenIdx)) {}
+                                                if (!isActionInFlight) {
+                                                    onSendAction(com.example.hub.GameActions.ludoMove(tokenIdx)) {}
+                                                }
                                             }
                                         )
                                     } else {
@@ -506,18 +517,40 @@ fun InRoomGameStage(
                                             compactMode = false,
                                             soundEnabled = soundEnabled,
                                             onShoot = { x, angle, power ->
-                                                val act = JSONObject()
-                                                    .put("x", x.toDouble())
-                                                    .put("angle", angle.toDouble())
-                                                    .put("power", power.toDouble())
-                                                onSendAction(act) {
-                                                    blockedFeedbackTrigger++
+                                                if (!isActionInFlight) {
+                                                    onSendAction(
+                                                        com.example.hub.GameActions.carromShoot(
+                                                            x = x.toDouble(),
+                                                            angle = angle.toDouble(),
+                                                            power = power.toDouble()
+                                                        )
+                                                    ) {
+                                                        blockedFeedbackTrigger++
+                                                    }
                                                 }
                                             }
                                         )
                                     } else {
                                         StageBoardLoading(accent)
                                     }
+                                }
+                            }
+                            if (showSlowHint) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.Black.copy(alpha = 0.72f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 8.dp)
+                                        .testTag("game_slow_connection_hint")
+                                ) {
+                                    Text(
+                                        text = "Slow connection…",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
                                 }
                             }
                         }

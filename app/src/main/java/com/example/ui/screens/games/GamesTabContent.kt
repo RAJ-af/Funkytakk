@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.hub.GameActions
 import com.example.hub.GameHubRepository
 import com.example.hub.HubAck
 import com.example.hub.HubAvailability
@@ -56,6 +57,7 @@ import com.example.ui.components.FunkyCopyIcon
 import com.example.ui.components.FunkyGamesIcon
 import com.example.ui.components.SoftShareIcon
 import com.example.ui.theme.LocalFunkyColors
+import com.example.util.ToastDeduper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -290,10 +292,13 @@ fun GamesTabContent(
                     scope.launch {
                         val ack = GameHubRepository.sendGameAction(action)
                         if (!ack.ok) {
-                            if (ack.error?.equals("blocked", ignoreCase = true) == true) {
-                                onBlocked()
-                            } else {
-                                showAckErrorIfMapped(ack)
+                            when {
+                                ack.error?.equals("blocked", ignoreCase = true) == true -> onBlocked()
+                                GameActions.isQuietRefusal(ack.error) -> Unit
+                                ack.error?.equals("bad_action", ignoreCase = true) == true -> {
+                                    ToastDeduper.showOnce(context, "Try again")
+                                }
+                                else -> showAckErrorIfMapped(ack)
                             }
                         }
                     }
@@ -1268,6 +1273,8 @@ private fun ActiveGameContainerView(
             }
 
             // Center Board Area
+            val isActionInFlight by GameHubRepository.isGameActionInFlight.collectAsState()
+            val showSlowHint by GameHubRepository.showSlowGameConnectionHint.collectAsState()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1281,7 +1288,9 @@ private fun ActiveGameContainerView(
                                 state = xoState,
                                 mySeat = mySeat,
                                 onPlaceCell = { cell ->
-                                    onSendAction(JSONObject().put("i", cell)) {}
+                                    if (!isActionInFlight) {
+                                        onSendAction(GameActions.xoPlace(cell)) {}
+                                    }
                                 }
                             )
                         } else {
@@ -1294,7 +1303,9 @@ private fun ActiveGameContainerView(
                                 state = snakesState,
                                 mySeat = mySeat,
                                 onRoll = {
-                                    onSendAction(JSONObject().put("roll", 1)) {}
+                                    if (!isActionInFlight) {
+                                        onSendAction(GameActions.snakesRoll()) {}
+                                    }
                                 }
                             )
                         } else {
@@ -1307,10 +1318,14 @@ private fun ActiveGameContainerView(
                                 state = ludoState,
                                 mySeat = mySeat,
                                 onRoll = {
-                                    onSendAction(JSONObject().put("roll", 1)) {}
+                                    if (!isActionInFlight) {
+                                        onSendAction(GameActions.ludoRoll()) {}
+                                    }
                                 },
                                 onMoveToken = { tokenIdx ->
-                                    onSendAction(JSONObject().put("t", tokenIdx)) {}
+                                    if (!isActionInFlight) {
+                                        onSendAction(GameActions.ludoMove(tokenIdx)) {}
+                                    }
                                 }
                             )
                         } else {
@@ -1325,18 +1340,40 @@ private fun ActiveGameContainerView(
                                 players = room.players,
                                 blockedFeedbackTrigger = blockedFeedbackTrigger,
                                 onShoot = { x, angle, power ->
-                                    val act = JSONObject()
-                                        .put("x", x.toDouble())
-                                        .put("angle", angle.toDouble())
-                                        .put("power", power.toDouble())
-                                    onSendAction(act) {
-                                        blockedFeedbackTrigger++
+                                    if (!isActionInFlight) {
+                                        onSendAction(
+                                            GameActions.carromShoot(
+                                                x = x.toDouble(),
+                                                angle = angle.toDouble(),
+                                                power = power.toDouble()
+                                            )
+                                        ) {
+                                            blockedFeedbackTrigger++
+                                        }
                                     }
                                 }
                             )
                         } else {
                             CircularProgressIndicator(color = funkyColors.mango)
                         }
+                    }
+                }
+                if (showSlowHint) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp)
+                            .testTag("game_slow_connection_hint")
+                    ) {
+                        Text(
+                            text = "Slow connection…",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }

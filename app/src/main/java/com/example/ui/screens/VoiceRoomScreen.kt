@@ -589,6 +589,68 @@ private fun buildRoomMentionUsers(
         .toList()
 }
 
+private suspend fun kickRoomParticipantAsync(
+    context: android.content.Context,
+    activeRoomId: String,
+    targetUserId: String
+): Boolean {
+    val bearerToken = SupabaseSessionManager.getBearerToken(context)
+    var kicked = false
+    try {
+        val req = ModeratorActionRequest(
+            target_user_id = targetUserId,
+            action_type = "kick_from_room",
+            room_id = activeRoomId,
+            reason = "Host removed participant"
+        )
+        val res = SupabaseClient.api.executeModeratorAction(auth = bearerToken, request = req)
+        if (res.isSuccessful) {
+            kicked = true
+        } else {
+            val leaveRes = SupabaseClient.api.leaveRoomParticipant(
+                auth = bearerToken,
+                roomIdEq = "eq.$activeRoomId",
+                userIdEq = "eq.$targetUserId"
+            )
+            kicked = leaveRes.isSuccessful
+        }
+    } catch (_: Exception) {
+        try {
+            val leaveRes = SupabaseClient.api.leaveRoomParticipant(
+                auth = bearerToken,
+                roomIdEq = "eq.$activeRoomId",
+                userIdEq = "eq.$targetUserId"
+            )
+            kicked = leaveRes.isSuccessful
+        } catch (_: Exception) {}
+    }
+    return kicked
+}
+
+private suspend fun fetchPeopleSheetParticipantsAsync(
+    context: android.content.Context,
+    activeRoomId: String,
+    viewModel: AuthViewModel?
+): List<com.example.SupabaseRoomParticipant>? {
+    return try {
+        val token = SupabaseSessionManager.getBearerToken(context)
+        val partsRes = SupabaseClient.api.getRoomParticipants(auth = token, roomIdEq = "eq.$activeRoomId")
+        if (partsRes.isSuccessful) {
+            val list = partsRes.body() ?: emptyList()
+            val uids = list.map { it.user_id }.filter { it.isNotBlank() }.distinct()
+            if (uids.isNotEmpty()) {
+                com.example.realtime.VoiceRoomProfileManager.loadParticipants(context, uids, viewModel)
+                com.example.repository.LevelRepository.prefetchLevels(context, uids)
+            }
+            list
+        } else {
+            null
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceRoomScreen(
@@ -904,14 +966,14 @@ fun VoiceRoomScreen(
         else -> "listener"
     }
 
-    LaunchedEffect(activeRoomId, appFlags.gamesHubEnabled) {
-        if (activeRoomId.isNotBlank() && appFlags.gamesHubEnabled) {
+    LaunchedEffect(activeRoomId, appFlags.gamesHubEnabled, appFlags.roomSongsEnabled) {
+        if (activeRoomId.isNotBlank() && (appFlags.gamesHubEnabled || appFlags.roomSongsEnabled)) {
             GameHubRepository.watchVoiceRoom(context, activeRoomId, vroomRole)
         }
     }
 
     LaunchedEffect(vroomRole) {
-        if (activeRoomId.isNotBlank() && appFlags.gamesHubEnabled) {
+        if (activeRoomId.isNotBlank() && (appFlags.gamesHubEnabled || appFlags.roomSongsEnabled)) {
             GameHubRepository.onVoiceRoleChanged(vroomRole)
         }
     }
@@ -1898,36 +1960,7 @@ fun VoiceRoomScreen(
     val handleKickParticipant: (String, String) -> Unit = { targetUserId, targetUserName ->
         if (targetUserId.isNotBlank() && activeRoomId.isNotBlank()) {
             scope.launch(Dispatchers.IO) {
-                val bearerToken = SupabaseSessionManager.getBearerToken(context)
-                var kicked = false
-                try {
-                    val req = ModeratorActionRequest(
-                        target_user_id = targetUserId,
-                        action_type = "kick_from_room",
-                        room_id = activeRoomId,
-                        reason = "Host removed participant"
-                    )
-                    val res = SupabaseClient.api.executeModeratorAction(auth = bearerToken, request = req)
-                    if (res.isSuccessful) {
-                        kicked = true
-                    } else {
-                        val leaveRes = SupabaseClient.api.leaveRoomParticipant(
-                            auth = bearerToken,
-                            roomIdEq = "eq.$activeRoomId",
-                            userIdEq = "eq.$targetUserId"
-                        )
-                        kicked = leaveRes.isSuccessful
-                    }
-                } catch (_: Exception) {
-                    try {
-                        val leaveRes = SupabaseClient.api.leaveRoomParticipant(
-                            auth = bearerToken,
-                            roomIdEq = "eq.$activeRoomId",
-                            userIdEq = "eq.$targetUserId"
-                        )
-                        kicked = leaveRes.isSuccessful
-                    } catch (_: Exception) {}
-                }
+                val kicked = kickRoomParticipantAsync(context, activeRoomId, targetUserId)
                 withContext(Dispatchers.Main) {
                     if (kicked) {
                         participantsData = participantsData.filterNot { it.user_id == targetUserId }
@@ -1949,23 +1982,10 @@ fun VoiceRoomScreen(
             if (isHost) {
                 viewModel?.checkPendingSpeakerRequestsForHost(activeRoomId, context)
             }
-            withContext(Dispatchers.IO) {
-                try {
-                    val token = SupabaseSessionManager.getBearerToken(context)
-                    val partsRes = SupabaseClient.api.getRoomParticipants(auth = token, roomIdEq = "eq.$activeRoomId")
-                    if (partsRes.isSuccessful) {
-                        val list = partsRes.body() ?: emptyList()
-                        val uids = list.map { it.user_id }.filter { it.isNotBlank() }.distinct()
-                        if (uids.isNotEmpty()) {
-                            com.example.realtime.VoiceRoomProfileManager.loadParticipants(context, uids, viewModel)
-                            com.example.repository.LevelRepository.prefetchLevels(context, uids)
-                        }
-                        withContext(Dispatchers.Main) {
-                            participantsData = list
-                        }
-                    }
-                } catch (_: Exception) {}
+            val list = withContext(Dispatchers.IO) {
+                fetchPeopleSheetParticipantsAsync(context, activeRoomId, viewModel)
             }
+            if (list != null) participantsData = list
         }
     }
 
@@ -2453,6 +2473,10 @@ fun VoiceRoomScreen(
                 numberGuessState = numberGuessState
             )
 
+            if (appFlags.roomSongsEnabled && !isRoomHudCleared) {
+                com.example.ui.screens.songs.NowPlayingRoomCardHost()
+            }
+
             // 2. SPEAKERS & STAGE / CHAT VISUAL SYSTEM
             val currentParticipant = participantsData.find { it.user_id == currentUserId }
             val isCurrentUserSpeakerOrHost = (currentUserId == roomHostId || currentParticipant?.role == "speaker" || speakerSeats.any { it.userId == currentUserId })
@@ -2729,11 +2753,19 @@ fun VoiceRoomScreen(
                     },
                     activeRoomIdForMentions = activeRoomId,
                     currentUserIdForMentions = currentUserId,
-                    roomMentionUsers = roomMentionUsers
+                    roomMentionUsers = roomMentionUsers,
+                    roomSongsEnabled = appFlags.roomSongsEnabled,
+                    onMusicClick = com.example.ui.screens.songs.RoomSongsUiState::openMusicSheet
                 )
             )
         }
     }
+
+    com.example.ui.screens.songs.VoiceRoomSongsHost(
+        activeRoomId = activeRoomId,
+        roomSongsEnabled = appFlags.roomSongsEnabled,
+        isCurrentUserHost = isCurrentUserHost
+    )
 
     if (!isScreenShareUiCleared) {
         Box(

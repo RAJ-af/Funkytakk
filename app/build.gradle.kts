@@ -21,6 +21,31 @@ android {
 
     buildConfigField("String", "GROUP_INVITE_HOST", "\"funkytalk-f1aae.web.app\"")
 
+    val expectedReleaseSha256 = run {
+      val envVal = System.getenv("EXPECTED_RELEASE_SIGNING_SHA256")?.trim().orEmpty()
+      if (envVal.isNotEmpty()) {
+        envVal.replace("\\", "\\\\").replace("\"", "\\\"")
+      } else {
+        val envFile = rootProject.file(".env")
+        var found = ""
+        if (envFile.exists()) {
+          envFile.readLines().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.startsWith("EXPECTED_RELEASE_SIGNING_SHA256=")) {
+              found = trimmed.substringAfter("EXPECTED_RELEASE_SIGNING_SHA256=")
+                .trim()
+                .removeSurrounding("\"")
+                .removeSurrounding("'")
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+            }
+          }
+        }
+        found
+      }
+    }
+    buildConfigField("String", "EXPECTED_RELEASE_SIGNING_SHA256", "\"$expectedReleaseSha256\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -138,6 +163,7 @@ secrets {
   ignoreList.add("BREVO_API_KEY")
   ignoreList.add("BREVO_TEMPLATE_ID")
   ignoreList.add("QA_TEST_VAULT_PASSWORD")
+  ignoreList.add("EXPECTED_RELEASE_SIGNING_SHA256")
 }
 
 // Some unused dependencies are commented out below instead of being removed.

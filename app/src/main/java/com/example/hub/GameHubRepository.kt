@@ -2,11 +2,14 @@ package com.example.hub
 
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
 import com.example.AppFlagsRepository
 import com.example.GameRoomPassRequest
 import com.example.R
 import com.example.SupabaseClient
 import com.example.SupabaseSessionManager
+import com.example.songs.RoomSongLogic
+import com.example.songs.RoomSongState
 import io.socket.client.Socket
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,11 +28,51 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
+ * Exact server-required lowercase action payload builders for `game:act`.
+ */
+object GameActions {
+    val QUIET_REFUSAL_ERRORS: Set<String> = setOf(
+        "in_flight",
+        "not_your_turn",
+        "bad_phase",
+        "illegal_move",
+        "not_playing"
+    )
+
+    fun xoPlace(cell: Int): JSONObject =
+        JSONObject().put("type", "place").put("cell", cell)
+
+    fun snakesRoll(): JSONObject =
+        JSONObject().put("type", "roll")
+
+    fun ludoRoll(): JSONObject =
+        JSONObject().put("type", "roll")
+
+    fun ludoMove(token: Int): JSONObject =
+        JSONObject().put("type", "move").put("token", token)
+
+    fun carromShoot(x: Double, angle: Double, power: Double): JSONObject =
+        JSONObject()
+            .put("type", "shoot")
+            .put("x", x)
+            .put("angle", angle)
+            .put("power", power)
+
+    fun isQuietRefusal(errorCode: String?): Boolean {
+        val norm = errorCode?.trim()?.lowercase() ?: return false
+        return norm in QUIET_REFUSAL_ERRORS
+    }
+}
+
+/**
  * Domain repository for Games Hub & Voice Room board games backed by [HubClient] as the
  * single source of truth for socket connectivity, `hub:hello` handshake, and `hubCall` RPCs.
  */
 object GameHubRepository {
+    private const val HUB_LOG_TAG = "FT_HUB"
     private const val PASS_REFRESH_THRESHOLD_MS = 10L * 60L * 1000L
+    const val GAME_ACT_TIMEOUT_MS = 4_000L
+    const val GAME_ACT_SLOW_HINT_MS = 1_500L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -73,6 +116,18 @@ object GameHubRepository {
 
     private val _vroomState = MutableStateFlow<VroomGameState?>(null)
     val vroomState: StateFlow<VroomGameState?> = _vroomState.asStateFlow()
+
+    private val _isGameActionInFlight = MutableStateFlow(false)
+    val isGameActionInFlight: StateFlow<Boolean> = _isGameActionInFlight.asStateFlow()
+
+    private val _showSlowGameConnectionHint = MutableStateFlow(false)
+    val showSlowGameConnectionHint: StateFlow<Boolean> = _showSlowGameConnectionHint.asStateFlow()
+
+    private val _songState = MutableStateFlow<RoomSongState?>(null)
+    val songState: StateFlow<RoomSongState?> = _songState.asStateFlow()
+
+    private val _hasStaffRoomClaim = MutableStateFlow(false)
+    val hasStaffRoomClaim: StateFlow<Boolean> = _hasStaffRoomClaim.asStateFlow()
 
     @Volatile
     private var watchedVoiceRoomId: String? = null
@@ -335,6 +390,18 @@ object GameHubRepository {
             val obj = args.firstOrNull() as? JSONObject ?: return@on
             _storyReactedEvents.tryEmit(obj)
         }
+
+        s.on("song:state") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val parsed = RoomSongLogic.parseRoomSongState(obj, SystemClock.elapsedRealtime()) ?: return@on
+            if (watchedVoiceRoomId == null || watchedVoiceRoomId == parsed.roomId) {
+                _songState.value = parsed
+                Log.d(
+                    HUB_LOG_TAG,
+                    "song:state room=${parsed.roomId} status=${parsed.status} track=${parsed.trackId ?: "-"} queue=${parsed.queue.size}"
+                )
+            }
+        }
     }
 
     private fun applyResumedPayload(resumedObj: JSONObject) {
@@ -371,6 +438,7 @@ object GameHubRepository {
                 if (vObj != null) {
                     _vroomState.value = HubParsers.parseVroomGameState(vObj)
                 }
+                syncRoomSong(activeVoiceRoom)
             } else {
                 com.example.diagnostics.CrashAndErrorReporter.recordRoomOrGameVerbose(
                     isError = false,
@@ -646,8 +714,49 @@ object GameHubRepository {
 
     suspend fun emitLeaveGame(): HubAck = leaveRoom()
 
-    suspend fun sendGameAction(action: JSONObject): HubAck =
-        emitAck("game:act", JSONObject().put("action", action))
+    suspend fun sendGameAction(action: JSONObject): HubAck {
+        if (!_isGameActionInFlight.compareAndSet(false, true)) {
+            return HubAck(ok = false, error = "in_flight")
+        }
+        val slowHintJob = scope.launch {
+            delay(GAME_ACT_SLOW_HINT_MS)
+            if (_isGameActionInFlight.value) {
+                _showSlowGameConnectionHint.value = true
+            }
+        }
+        try {
+            val payload = JSONObject().put("action", action)
+            var ack = emitSingleGameActAttempt(payload, attempt = 1)
+            if (!ack.ok && ack.error.equals("timeout", ignoreCase = true)) {
+                Log.d(HUB_LOG_TAG, "retrying ev=game:act once after timeout")
+                ack = emitSingleGameActAttempt(payload, attempt = 2)
+                if (!ack.ok && ack.error.equals("timeout", ignoreCase = true)) {
+                    Log.d(HUB_LOG_TAG, "ev=game:act timed out twice; triggering hub:hello resync")
+                    HubClient.resyncHelloOrReconnect()
+                }
+            }
+            return ack
+        } finally {
+            slowHintJob.cancel()
+            _showSlowGameConnectionHint.value = false
+            _isGameActionInFlight.value = false
+        }
+    }
+
+    private suspend fun emitSingleGameActAttempt(payload: JSONObject, attempt: Int): HubAck {
+        Log.d(HUB_LOG_TAG, "emit ev=game:act attempt=$attempt payload=$payload")
+        val startMs = SystemClock.elapsedRealtime()
+        val ack = emitAck("game:act", payload, timeoutMs = GAME_ACT_TIMEOUT_MS)
+        val elapsedMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+        val err = ack.error?.takeIf { it.isNotBlank() } ?: "-"
+        val hint = ack.data?.optString("hint")?.takeIf { it.isNotBlank() && it != "null" } ?: "-"
+        val got = ack.data?.opt("got")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: "-"
+        Log.d(
+            HUB_LOG_TAG,
+            "FT_HUB ack ev=game:act ms=$elapsedMs ok=${ack.ok} error=$err hint=$hint got=$got"
+        )
+        return ack
+    }
 
     suspend fun sendEmote(emoji: String): HubAck =
         emitAck("room:emote", JSONObject().put("e", emoji))
@@ -671,7 +780,8 @@ object GameHubRepository {
         watchedVoiceRole = role
 
         scope.launch {
-            if (!AppFlagsRepository.flags.value.gamesHubEnabled) return@launch
+            val flags = AppFlagsRepository.flags.value
+            if (!flags.gamesHubEnabled && !flags.roomSongsEnabled) return@launch
             ensureConnected()
             val pass = fetchVoiceRoomPass(ctx, voiceRoomId, forceRefresh = changedRoom)
             if (pass.isNullOrBlank() || watchedVoiceRoomId != voiceRoomId) return@launch
@@ -688,6 +798,7 @@ object GameHubRepository {
                     if (vObj != null) {
                         _vroomState.value = HubParsers.parseVroomGameState(vObj)
                     }
+                    syncRoomSong(voiceRoomId)
                 }
             }
         }
@@ -699,15 +810,66 @@ object GameHubRepository {
         watchedVoiceRole = role
         val ctx = HubClient.currentContext() ?: return
         scope.launch {
-            val pass = fetchVoiceRoomPass(ctx, roomId, forceRefresh = isWatchedPassExpiringSoon()) ?: return@launch
+            val pass = fetchVoiceRoomPass(ctx, roomId, forceRefresh = true) ?: return@launch
             if (watchedVoiceRoomId == roomId && HubClient.currentSocket()?.connected() == true) {
-                emitAck(
+                val ack = emitAck(
                     "vroom:watch",
                     JSONObject()
                         .put("roomId", roomId)
                         .put("pass", pass)
                         .put("role", role)
                 )
+                if (ack.ok) {
+                    syncRoomSong(roomId)
+                }
+            }
+        }
+    }
+
+    suspend fun emitSongControl(
+        roomId: String,
+        action: String,
+        positionMs: Long? = null,
+        queueId: String? = null
+    ): HubAck {
+        val payload = JSONObject()
+            .put("room_id", roomId)
+            .put("action", action)
+        if (positionMs != null) payload.put("position_ms", positionMs.coerceAtLeast(0L))
+        if (!queueId.isNullOrBlank()) payload.put("queue_id", queueId)
+        val ack = emitAck("song:control", payload, timeoutMs = GAME_ACT_TIMEOUT_MS)
+        Log.d(HUB_LOG_TAG, "song:control action=$action ok=${ack.ok} err=${ack.error ?: "-"}")
+        return ack
+    }
+
+    fun emitSongEnded(roomId: String, trackId: String) {
+        if (roomId.isBlank() || trackId.isBlank()) return
+        scope.launch {
+            val payload = JSONObject()
+                .put("room_id", roomId)
+                .put("track_id", trackId)
+            val ack = emitAck("song:ended", payload, timeoutMs = GAME_ACT_TIMEOUT_MS)
+            Log.d(HUB_LOG_TAG, "song:ended track=$trackId ok=${ack.ok} err=${ack.error ?: "-"}")
+        }
+    }
+
+    fun syncRoomSong(roomId: String) {
+        if (roomId.isBlank()) return
+        scope.launch {
+            if (HubClient.currentSocket()?.connected() != true) return@launch
+            val ack = emitAck(
+                "song:sync",
+                JSONObject().put("room_id", roomId),
+                timeoutMs = GAME_ACT_TIMEOUT_MS
+            )
+            if (ack.ok) {
+                val stObj = ack.data?.optJSONObject("state")
+                if (stObj != null) {
+                    val parsed = RoomSongLogic.parseRoomSongState(stObj, SystemClock.elapsedRealtime())
+                    if (parsed != null && watchedVoiceRoomId == roomId) {
+                        _songState.value = parsed
+                    }
+                }
             }
         }
     }
@@ -741,6 +903,8 @@ object GameHubRepository {
         watchedPass = null
         watchedPassExpiresAtMs = 0L
         _vroomState.value = null
+        _songState.value = null
+        _hasStaffRoomClaim.value = false
     }
 
     private fun isWatchedPassExpiringSoon(): Boolean {
@@ -814,6 +978,8 @@ object GameHubRepository {
                 if (watchedVoiceRoomId == voiceRoomId || watchedVoiceRoomId == null) {
                     watchedPass = pass
                     watchedPassExpiresAtMs = expiresAtMs
+                    val staffClaim = json.optBoolean("staff", false) || RoomSongLogic.parseJwtStaffClaim(pass)
+                    _hasStaffRoomClaim.value = staffClaim
                     schedulePassRefresh(ctx, voiceRoomId, expiresAtMs)
                 }
                 HubClient.recordRoomPassTelemetry(code, roleFromServer, elapsed, true, "ok")

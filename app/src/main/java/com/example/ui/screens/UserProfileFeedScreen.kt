@@ -256,6 +256,8 @@ fun UserProfileFeedScreen(
 
     var showSendGiftSheet by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var showBanUserDialog by remember { mutableStateOf(false) }
+    var isCurrentUserAdmin by remember { mutableStateOf(false) }
     var showMoreOptionsMenu by remember { mutableStateOf(false) }
     var showBlockConfirmDialog by remember { mutableStateOf(false) }
     var isBlockingUser by remember { mutableStateOf(false) }
@@ -289,6 +291,17 @@ fun UserProfileFeedScreen(
     // 1. FETCH REAL SUPABASE DATA ON LAUNCH
     // -------------------------------------------------------------------------
     LaunchedEffect(userId) {
+        if (!isSelfProfile && userId.isNotBlank()) {
+            launch {
+                isCurrentUserAdmin = try {
+                    com.example.ModerationManager.checkIsAdmin(context)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        }
         if (userId.isNotBlank()) {
             launch { com.example.stories.StoriesNotesRepository.prefetchUserStory(userId) }
         }
@@ -950,6 +963,39 @@ fun UserProfileFeedScreen(
                                                 showReportDialog = true
                                             }
                                         )
+                                        if (isCurrentUserAdmin) {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(horizontal = 14.dp),
+                                                thickness = 0.6.dp,
+                                                color = funkyColors.line
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        "Ban user",
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 14.sp,
+                                                        color = funkyColors.danger
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(32.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(funkyColors.danger.copy(alpha = 0.16f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        SoftBlockIcon(size = 17.dp, color = funkyColors.danger)
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("profile_ban_user_menu_item"),
+                                                onClick = {
+                                                    showMoreOptionsMenu = false
+                                                    showBanUserDialog = true
+                                                }
+                                            )
+                                        }
                                     } else {
                                         DropdownMenuItem(
                                             text = {
@@ -2131,6 +2177,14 @@ fun UserProfileFeedScreen(
                     showReportDialog = false
                     Toast.makeText(context, "Report submitted. Thank you for keeping FunkyTalk safe.", Toast.LENGTH_SHORT).show()
                 }
+            )
+        }
+
+        if (showBanUserDialog && isCurrentUserAdmin && !isSelfProfile) {
+            com.example.ui.screens.home.dialogs.AdminBanUserDialog(
+                targetUserId = userId,
+                targetUserName = currentProfileName.ifBlank { currentUsername },
+                onDismiss = { showBanUserDialog = false }
             )
         }
 

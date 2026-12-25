@@ -115,7 +115,9 @@ fun YeetalkRoomMenuSheetContent(
     isSpeakerRequestPending: Boolean = false,
     onRequestMicClick: () -> Unit = {},
     roomThemesEnabled: Boolean = false,
-    onOpenServerThemePicker: () -> Unit = {}
+    onOpenServerThemePicker: () -> Unit = {},
+    roomSongsEnabled: Boolean = true,
+    onMusicClick: () -> Unit = {}
 ) {
     var showDecorationThemes by remember { mutableStateOf(false) }
 
@@ -234,6 +236,24 @@ fun YeetalkRoomMenuSheetContent(
                 }
             )
         )
+        if (roomSongsEnabled) {
+            add(
+                YeetalkMenuItem(
+                    label = stringResource(R.string.room_song_title_music),
+                    testTagName = "more_action_music",
+                    icon = {
+                        com.example.ui.screens.songs.SongNoteIcon(
+                            color = Color(0xFFFFB627),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        onDismiss()
+                        onMusicClick()
+                    }
+                )
+            )
+        }
         if (roomThemesEnabled) {
             if (isCurrentUserHost) {
                 add(

@@ -299,7 +299,9 @@ internal class VoiceRoomBottomControlsAndModalsParams(
     val onServerThemeApplied: (String) -> Unit,
     val activeRoomIdForMentions: String = "",
     val currentUserIdForMentions: String = "",
-    val roomMentionUsers: List<MentionUserRow> = emptyList()
+    val roomMentionUsers: List<MentionUserRow> = emptyList(),
+    val roomSongsEnabled: Boolean = true,
+    val onMusicClick: () -> Unit = {}
 )
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -493,6 +495,8 @@ internal fun VoiceRoomBottomControlsAndModalsHost(p: VoiceRoomBottomControlsAndM
         onOpenServerThemePicker = p.onOpenServerThemePicker,
         onDismissServerThemePicker = p.onDismissServerThemePicker,
         onPreviewThemeChange = p.onPreviewThemeChange,
-        onServerThemeApplied = p.onServerThemeApplied
+        onServerThemeApplied = p.onServerThemeApplied,
+        roomSongsEnabled = p.roomSongsEnabled,
+        onMusicClick = p.onMusicClick
     )
 }

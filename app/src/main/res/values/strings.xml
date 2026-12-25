@@ -352,4 +352,55 @@
     <string name="mention_too_many_toast">You can mention up to 5 people in one message</string>
     <string name="mention_profile_not_found_toast">User profile not found</string>
     <string name="mention_search_empty">No matching users</string>
+
+    <!-- Account & Device Ban Screen and Admin Ban Controls -->
+    <string name="ban_title_device">This device is banned</string>
+    <string name="ban_title_account_suspended">Account suspended</string>
+    <string name="ban_title_account_banned">Account banned</string>
+    <string name="ban_permanent_notice">This ban is permanent.</string>
+    <string name="ban_until_format">Until %1$s</string>
+    <string name="ban_contact_support">Contact support</string>
+    <string name="ban_close_app">Close app</string>
+    <string name="ban_no_email_app_toast">No email app found. Please email %1$s</string>
+    <string name="admin_ban_user_action">Ban user</string>
+    <string name="admin_ban_user_button">Ban User</string>
+    <string name="admin_ban_dialog_title">Ban User</string>
+    <string name="admin_ban_duration_label">Duration</string>
+    <string name="admin_ban_reason_label">Reason (optional)</string>
+    <string name="admin_ban_reason_hint">Enter reason for ban…</string>
+    <string name="admin_ban_account_toggle">Ban account</string>
+    <string name="admin_ban_device_toggle">Also ban this device</string>
+    <string name="admin_ban_submit">Ban</string>
+    <string name="admin_ban_cancel">Cancel</string>
+    <string name="admin_bans_tab_title">Bans</string>
+    <string name="admin_bans_empty_title">No active bans</string>
+    <string name="admin_bans_empty_sub">Users or devices currently banned will appear here.</string>
+    <string name="admin_bans_device_chip">Device</string>
+    <string name="admin_bans_permanent_chip">Permanent</string>
+    <string name="admin_bans_unban_action">Unban</string>
+    <string name="admin_bans_unban_confirm_title">Unban this user?</string>
+    <string name="admin_bans_unban_confirm_body">This will lift the active account ban and any associated device ban for this user.</string>
+
+    <!-- Room Songs & Music Library -->
+    <string name="room_song_title_music">Music</string>
+    <string name="room_song_library_title">Song Library</string>
+    <string name="room_song_library_subtitle">Upload MP3, M4A, or OGG songs to play in voice rooms</string>
+    <string name="room_song_manage_library">Library</string>
+    <string name="room_song_added_by_format">Added by %1$s</string>
+    <string name="room_song_status_playing">Playing</string>
+    <string name="room_song_status_paused">Paused</string>
+    <string name="room_song_mute_music">Mute music</string>
+    <string name="room_song_queue_header">Queue (%1$d)</string>
+    <string name="room_song_your_library">Your Library</string>
+    <string name="room_song_empty_library_title">No songs yet</string>
+    <string name="room_song_empty_library_hint">Upload songs from Library to play in this room.</string>
+    <string name="room_song_formats_hint">MP3, M4A or OGG · Max %1$d MB</string>
+    <string name="room_song_play_now">Play</string>
+    <string name="room_song_enqueue">Queue</string>
+    <string name="room_song_upload_btn">Upload</string>
+    <string name="room_song_quota_songs_format">%1$d / %2$d songs</string>
+    <string name="room_song_quota_daily_format">%1$d / %2$d uploads today</string>
+    <string name="room_song_delete_title">Delete song?</string>
+    <string name="room_song_delete_confirm_format">Remove \"%1$s\" from your library?</string>
+    <string name="room_song_delete_action">Delete</string>
 </resources>

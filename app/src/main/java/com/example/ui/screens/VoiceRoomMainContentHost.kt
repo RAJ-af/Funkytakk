@@ -610,11 +610,17 @@ internal fun VoiceRoomInRoomGameStageSection(
                 scope.launch {
                     val ack = GameHubRepository.sendGameAction(action)
                     if (!ack.ok) {
-                        if (ack.error == "blocked") {
-                            onBlocked()
-                        }
-                        HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
-                            ToastDeduper.showOnce(context, msg)
+                        when {
+                            ack.error?.equals("blocked", ignoreCase = true) == true -> onBlocked()
+                            com.example.hub.GameActions.isQuietRefusal(ack.error) -> Unit
+                            ack.error?.equals("bad_action", ignoreCase = true) == true -> {
+                                ToastDeduper.showOnce(context, "Try again")
+                            }
+                            else -> {
+                                HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
+                                    ToastDeduper.showOnce(context, msg)
+                                }
+                            }
                         }
                     }
                 }

@@ -241,6 +241,15 @@ class MainActivity : FragmentActivity() {
                                     },
                                     async {
                                         try {
+                                            com.example.util.StartupTimingTracker.measure("device_ban_check") {
+                                                com.example.security.DeviceBanManager.checkAppStartBanAndSignals(applicationContext)
+                                            }
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {}
+                                    },
+                                    async {
+                                        try {
                                             com.example.util.StartupTimingTracker.measure("account_review") {
                                                 authViewModel.checkAccountReview(applicationContext)
                                             }
@@ -304,7 +313,7 @@ class MainActivity : FragmentActivity() {
                         if (remoteSignOutCounter > 0L) {
                             authViewModel.clearStateOnRemoteSignOut()
                             val msg = com.example.repository.DeviceSessionRepository.deviceRevokedNotice.value
-                            if (!msg.isNullOrBlank()) {
+                            if (!msg.isNullOrBlank() && com.example.security.DeviceBanManager.banState.value == null) {
                                 activeRevokedDialogMessage = msg
                                 com.example.repository.DeviceSessionRepository.consumeDeviceRevokedNotice()
                             }
@@ -416,6 +425,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
+                    val activeBanState by com.example.security.DeviceBanManager.banState.collectAsState()
                     val appFlags by AppFlagsRepository.flags.collectAsState()
                     val updateRequired = appFlags.minSupportedVersionCode > 0 &&
                         BuildConfig.VERSION_CODE < appFlags.minSupportedVersionCode
@@ -515,6 +525,15 @@ class MainActivity : FragmentActivity() {
                                         try {
                                             com.example.util.StartupTimingTracker.measure("push_token_register") {
                                                 com.example.service.PushNotificationManager.registerCurrentToken(applicationContext, force = false)
+                                            }
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {}
+                                    },
+                                    async {
+                                        try {
+                                            com.example.util.StartupTimingTracker.measure("device_ban_check_post_auth") {
+                                                com.example.security.DeviceBanManager.checkAppStartBanAndSignals(applicationContext)
                                             }
                                         } catch (ce: kotlinx.coroutines.CancellationException) {
                                             throw ce
@@ -623,7 +642,10 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    if (updateRequired) {
+                    val banStateSnapshot = activeBanState
+                    if (banStateSnapshot != null) {
+                        com.example.ui.screens.BannedScreen(banState = banStateSnapshot)
+                    } else if (updateRequired) {
                         UpdateRequiredGateScreen(
                             onOpenUpdateUrl = {
                                 try {

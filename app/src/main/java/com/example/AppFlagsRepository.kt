@@ -27,7 +27,8 @@ data class AppFlags(
     val chatR2MediaEnabled: Boolean = false,
     val gamesHubEnabled: Boolean = false,
     val gamesHubUrl: String = "",
-    val roomThemesEnabled: Boolean = false
+    val roomThemesEnabled: Boolean = false,
+    val roomSongsEnabled: Boolean = true
 )
 
 /**
@@ -56,6 +57,7 @@ object AppFlagsRepository {
     private const val KEY_GAMES_HUB = "games_hub_enabled"
     private const val KEY_GAMES_HUB_URL = "games_hub_url"
     private const val KEY_ROOM_THEMES = "room_themes_enabled"
+    private const val KEY_ROOM_SONGS = "room_songs_enabled"
     private const val STALE_AFTER_MS = 10L * 60L * 1000L
     private const val RPC_TIMEOUT_MS = 3000L
 
@@ -131,7 +133,8 @@ object AppFlagsRepository {
                     chatR2MediaEnabled = prefs.getBoolean(KEY_CHAT_R2_MEDIA, false),
                     gamesHubEnabled = prefs.getBoolean(KEY_GAMES_HUB, false),
                     gamesHubUrl = prefs.getString(KEY_GAMES_HUB_URL, "").orEmpty(),
-                    roomThemesEnabled = prefs.getBoolean(KEY_ROOM_THEMES, false)
+                    roomThemesEnabled = prefs.getBoolean(KEY_ROOM_THEMES, false),
+                    roomSongsEnabled = prefs.getBoolean(KEY_ROOM_SONGS, true)
                 )
                 publishEffectiveFlags()
             } else {
@@ -208,6 +211,7 @@ object AppFlagsRepository {
                     .putBoolean(KEY_GAMES_HUB, fetched.gamesHubEnabled)
                     .putString(KEY_GAMES_HUB_URL, fetched.gamesHubUrl)
                     .putBoolean(KEY_ROOM_THEMES, fetched.roomThemesEnabled)
+                    .putBoolean(KEY_ROOM_SONGS, fetched.roomSongsEnabled)
                     .apply()
             } else {
                 // Fail closed when RPC fails, times out, or returns an unexpected payload.
@@ -275,6 +279,11 @@ object AppFlagsRepository {
                 is String -> v.equals("true", ignoreCase = true)
                 else -> false
             }
+            val roomSongs = when (val v = obj.opt(KEY_ROOM_SONGS)) {
+                is Boolean -> v
+                is String -> v.equals("true", ignoreCase = true)
+                else -> true
+            }
             AppFlags(
                 coinStoreEnabled = coinStore,
                 vipEnabled = vip,
@@ -288,7 +297,8 @@ object AppFlagsRepository {
                 chatR2MediaEnabled = chatR2Media,
                 gamesHubEnabled = gamesHub,
                 gamesHubUrl = gamesHubUrl,
-                roomThemesEnabled = roomThemes
+                roomThemesEnabled = roomThemes,
+                roomSongsEnabled = roomSongs
             )
         } catch (_: Exception) {
             null
@@ -310,7 +320,8 @@ object AppFlagsRepository {
                 chatR2MediaEnabled = debugOverrideChatR2Media ?: serverFlags.chatR2MediaEnabled,
                 gamesHubEnabled = debugOverrideGamesHub ?: serverFlags.gamesHubEnabled,
                 gamesHubUrl = serverFlags.gamesHubUrl,
-                roomThemesEnabled = serverFlags.roomThemesEnabled
+                roomThemesEnabled = serverFlags.roomThemesEnabled,
+                roomSongsEnabled = serverFlags.roomSongsEnabled
             )
         } else {
             serverFlags

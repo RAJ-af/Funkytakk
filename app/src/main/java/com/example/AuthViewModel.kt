@@ -2611,6 +2611,9 @@ class AuthViewModel : ViewModel() {
                                                     )
                                                 )
                                                 onVerificationSent()
+                                            } else if (exchange is SupabaseSessionManager.ExchangeResult.Banned) {
+                                                try { auth.signOut() } catch (_: Exception) {}
+                                                _authState.value = AuthState.Idle
                                             } else if (exchange is SupabaseSessionManager.ExchangeResult.DeviceRevoked) {
                                                 _authState.value = AuthState.Idle
                                             } else {
@@ -2758,6 +2761,9 @@ class AuthViewModel : ViewModel() {
                                                         onSignUpNeeded()
                                                     }
                                                 }
+                                            } else if (exchange is SupabaseSessionManager.ExchangeResult.Banned) {
+                                                try { auth.signOut() } catch (_: Exception) {}
+                                                _authState.value = AuthState.Idle
                                             } else if (exchange is SupabaseSessionManager.ExchangeResult.DeviceRevoked) {
                                                 _authState.value = AuthState.Idle
                                             } else {
@@ -3168,6 +3174,13 @@ class AuthViewModel : ViewModel() {
                                     }
 
                                     when (exchange) {
+                                        is SupabaseSessionManager.ExchangeResult.Banned -> {
+                                            try { auth.signOut() } catch (_: Exception) {}
+                                            withContext(Dispatchers.Main) {
+                                                _authState.value = AuthState.Idle
+                                            }
+                                            return@launch
+                                        }
                                         is SupabaseSessionManager.ExchangeResult.DeviceRevoked -> {
                                             withContext(Dispatchers.Main) {
                                                 _authState.value = AuthState.Idle

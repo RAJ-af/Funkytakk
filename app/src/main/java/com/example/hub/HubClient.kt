@@ -490,6 +490,15 @@ object HubClient {
         }
     }
 
+    fun resyncHelloOrReconnect() {
+        val active = socket
+        if (active != null && active.connected()) {
+            launchHelloHandshake(active)
+        } else {
+            reconnectNow()
+        }
+    }
+
     private fun onForeground() {
         val ctx = appContext ?: return
         if (!AppFlagsRepository.flags.value.gamesHubEnabled) {

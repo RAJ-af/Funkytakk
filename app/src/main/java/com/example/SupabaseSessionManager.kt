@@ -55,6 +55,10 @@ object SupabaseSessionManager {
             val message: String = com.example.repository.DeviceSessionRepository.DEVICE_REVOKED_MESSAGE
         ) : ExchangeResult()
 
+        data class Banned(
+            val banState: com.example.security.DeviceBanState
+        ) : ExchangeResult()
+
         data class Failure(
             val httpCode: Int? = null,
             val code: String? = null,
@@ -328,22 +332,46 @@ object SupabaseSessionManager {
             com.example.repository.DeviceSessionRepository.resetRevokedGuardForInteractiveSignIn()
         }
         val devicePayload = DeviceIdentity.getVerifyDevicePayload(context)
+        val signalsPayload = com.example.security.DeviceSignalsCollector.collectSignals(context)
+        val metaPayload = com.example.security.DeviceSignalsCollector.collectMeta(context)
         return@withContext refreshMutex.withLock {
             val outcome = verifyTokenWithBackoff(
                 firebaseIdToken = firebaseIdToken,
                 devicePayload = devicePayload,
-                kind = kind
+                kind = kind,
+                signals = signalsPayload,
+                meta = metaPayload
             )
             when (outcome) {
                 is ExchangeResult.Success -> {
                     val resolvedUid = outcome.userId.takeIf { isValidUuid(it) } ?: fallbackUserId
                     setSession(context, outcome.accessToken, outcome.refreshToken, resolvedUid)
                     val finalUid = getUserId(context) ?: resolvedUid ?: outcome.userId
+                    if (kind == KIND_LOGIN) {
+                        val signalOutcome = com.example.security.DeviceBanManager.registerDeviceSignals(
+                            context = context,
+                            force = true,
+                            bearerAuthOverride = "Bearer ${outcome.accessToken}",
+                            userIdOverride = finalUid
+                        )
+                        val activeBan = signalOutcome.banState
+                            ?: com.example.security.DeviceBanManager.banState.value
+                        if (!signalOutcome.allowed && activeBan != null) {
+                            return@withLock ExchangeResult.Banned(activeBan)
+                        }
+                    }
                     ExchangeResult.Success(
                         accessToken = outcome.accessToken,
                         refreshToken = outcome.refreshToken,
                         userId = finalUid
                     )
+                }
+                is ExchangeResult.Banned -> {
+                    com.example.security.DeviceBanManager.activateBanAndSignOut(
+                        context = context,
+                        state = outcome.banState
+                    )
+                    outcome
                 }
                 is ExchangeResult.DeviceRevoked -> {
                     com.example.repository.DeviceSessionRepository.triggerLocalSignOutForRevocation(
@@ -361,6 +389,8 @@ object SupabaseSessionManager {
         firebaseIdToken: String,
         devicePayload: VerifyDevicePayload,
         kind: String,
+        signals: DeviceSignalsPayload? = null,
+        meta: DeviceMetaPayload? = null,
         invokeVerify: suspend (VerifyFirebaseTokenRequest) -> retrofit2.Response<VerifyFirebaseTokenResponse> = { req ->
             SupabaseClient.api.verifyFirebaseToken(request = req)
         }
@@ -378,7 +408,9 @@ object SupabaseSessionManager {
                     VerifyFirebaseTokenRequest(
                         firebase_token = firebaseIdToken,
                         device = devicePayload,
-                        kind = kind
+                        kind = kind,
+                        signals = signals,
+                        meta = meta
                     )
                 )
                 if (verifyRes.isSuccessful && verifyRes.body() != null) {
@@ -394,7 +426,7 @@ object SupabaseSessionManager {
                         )
                     }
                     lastCode = verifyRes.code()
-                    lastErrorCode = body.code
+                    lastErrorCode = body.code ?: body.error
                     lastMessage = body.error ?: com.example.repository.DeviceSessionRepository.SESSION_MINT_FAILED_MESSAGE
                     if (BuildConfig.DEBUG) {
                         Log.w(TAG, "verify-firebase-token attempt ${attempt + 1} missing access_token")
@@ -403,6 +435,12 @@ object SupabaseSessionManager {
                     lastCode = verifyRes.code()
                     val rawErrorBody = try { verifyRes.errorBody()?.string() } catch (_: Exception) { null }
                     lastErrorCode = com.example.repository.DeviceSessionRepository.extractErrorCode(rawErrorBody)
+
+                    val banState = com.example.security.DeviceBanManager.parseBanPayload(lastCode, rawErrorBody)
+                    if (banState != null) {
+                        Log.w(TAG, "verify-firebase-token returned HTTP 403 ${banState.error}; stopping immediately")
+                        return ExchangeResult.Banned(banState)
+                    }
 
                     if (lastCode == 403 && lastErrorCode == "device_revoked") {
                         Log.w(TAG, "verify-firebase-token returned HTTP 403 device_revoked; stopping immediately")
@@ -465,8 +503,18 @@ object SupabaseSessionManager {
             val exchangeResult = verifyTokenWithBackoff(
                 firebaseIdToken = idToken,
                 devicePayload = DeviceIdentity.getVerifyDevicePayload(context),
-                kind = KIND_REFRESH
+                kind = KIND_REFRESH,
+                signals = com.example.security.DeviceSignalsCollector.collectSignals(context),
+                meta = com.example.security.DeviceSignalsCollector.collectMeta(context)
             )
+
+            if (exchangeResult is ExchangeResult.Banned) {
+                com.example.security.DeviceBanManager.activateBanAndSignOut(
+                    context = context,
+                    state = exchangeResult.banState
+                )
+                return null
+            }
 
             if (exchangeResult is ExchangeResult.DeviceRevoked) {
                 com.example.repository.DeviceSessionRepository.triggerLocalSignOutForRevocation(

@@ -87,6 +87,10 @@ fun AdminReportDetailDialog(
     var actionReasonInput by remember { mutableStateOf("") }
     var isSubmittingAction by remember { mutableStateOf(false) }
 
+    var showBanUserDialog by remember { mutableStateOf(false) }
+    var banTargetUserId by remember { mutableStateOf("") }
+    var banTargetUserName by remember { mutableStateOf<String?>(null) }
+
     var showDismissDialog by remember { mutableStateOf(false) }
     var dismissReasonInput by remember { mutableStateOf("") }
     var isDismissing by remember { mutableStateOf(false) }
@@ -772,6 +776,22 @@ fun AdminReportDetailDialog(
                                     Text("Message User", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
+
+                            Button(
+                                onClick = {
+                                    banTargetUserId = reportedUserId
+                                    banTargetUserName = reportedName
+                                    showBanUserDialog = true
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF991B1B), contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("report_ban_user_button")
+                            ) {
+                                Text("Ban User", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
 
                         // 6. Reopens & Challenges Section
@@ -963,6 +983,15 @@ fun AdminReportDetailDialog(
                 )
             }
         }
+    }
+
+    if (showBanUserDialog && banTargetUserId.isNotBlank()) {
+        AdminBanUserDialog(
+            targetUserId = banTargetUserId,
+            targetUserName = banTargetUserName,
+            onDismiss = { showBanUserDialog = false },
+            onBanCompleted = { onReportUpdated() }
+        )
     }
 
     // Modal Action Dialog (Warning, Mute, Suspend)

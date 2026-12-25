@@ -257,7 +257,9 @@ fun YeetalkRoomModalSheetsHost(
     onOpenServerThemePicker: () -> Unit = {},
     onDismissServerThemePicker: () -> Unit = {},
     onPreviewThemeChange: (String?) -> Unit = {},
-    onServerThemeApplied: (String) -> Unit = {}
+    onServerThemeApplied: (String) -> Unit = {},
+    roomSongsEnabled: Boolean = true,
+    onMusicClick: () -> Unit = {}
 ) {
     if (showReactionsBar) {
         val emojiSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -310,7 +312,9 @@ fun YeetalkRoomModalSheetsHost(
                 isSpeakerRequestPending = isSpeakerRequestPending,
                 onRequestMicClick = onRequestMicClick,
                 roomThemesEnabled = roomThemesEnabled,
-                onOpenServerThemePicker = onOpenServerThemePicker
+                onOpenServerThemePicker = onOpenServerThemePicker,
+                roomSongsEnabled = roomSongsEnabled,
+                onMusicClick = onMusicClick
             )
         }
     }
