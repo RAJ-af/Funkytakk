@@ -17,12 +17,23 @@ import androidx.compose.runtime.setValue
 object ModerationManager {
     private const val TAG = "ModerationManager"
 
+    const val REPORT_NOT_AVAILABLE_MESSAGE = "This report is not available"
+
+    private val _sessionEpoch = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val sessionEpoch: kotlinx.coroutines.flow.StateFlow<Long> = _sessionEpoch
+
     var pendingReportIdToOpen: String? by mutableStateOf<String?>(null)
     var showModerationHubDialog: Boolean by mutableStateOf(false)
 
     fun resetForLogout() {
         pendingReportIdToOpen = null
         showModerationHubDialog = false
+        _sessionEpoch.value = _sessionEpoch.value + 1L
+    }
+
+    fun isReportNotFoundError(message: String?): Boolean {
+        val m = message?.lowercase().orEmpty()
+        return m.contains("report_not_found") || m.contains("this report is not available")
     }
 
     suspend fun fetchMyModerationStatus(context: Context): MyModerationStatus? = withContext(Dispatchers.IO) {
@@ -134,6 +145,40 @@ object ModerationManager {
         }
     }
 
+    /**
+     * Parses `user_moderation_status` rows returned by `app_bootstrap` (same shape as direct table GET).
+     */
+    fun parseModerationRowsJson(rawJson: String?, myUserId: String?): MyModerationStatus? {
+        val bodyStr = rawJson?.trim().orEmpty()
+        if (bodyStr.isBlank() || bodyStr == "[]" || bodyStr == "null") return null
+        return try {
+            val item: JSONObject? = when {
+                bodyStr.startsWith("[") -> {
+                    val arr = JSONArray(bodyStr)
+                    if (arr.length() > 0) arr.getJSONObject(0) else null
+                }
+                bodyStr.startsWith("{") -> JSONObject(bodyStr)
+                else -> null
+            }
+            if (item == null) return null
+            val returnedUserId = item.optString("user_id").takeIf { it.isNotBlank() && it != "null" }
+            if (returnedUserId != null && !myUserId.isNullOrBlank() && !returnedUserId.equals(myUserId, ignoreCase = true)) {
+                return null
+            }
+            val action = item.optString("action_type").takeIf { it.isNotBlank() && it != "null" } ?: return null
+            MyModerationStatus(
+                user_id = returnedUserId,
+                action_type = action,
+                started_at = item.optString("started_at").takeIf { it.isNotBlank() && it != "null" },
+                expires_at = item.optString("expires_at").takeIf { it.isNotBlank() && it != "null" },
+                reason = item.optString("reason").takeIf { it.isNotBlank() && it != "null" },
+                report_id = item.optString("report_id").takeIf { it.isNotBlank() && it != "null" }
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun isActionActive(status: MyModerationStatus?): Boolean {
         if (status == null) return false
         val action = status.action_type?.lowercase()?.trim() ?: return false
@@ -173,7 +218,7 @@ object ModerationManager {
             err.contains("already_claimed") -> "This report is already claimed by another admin."
             err.contains("conflict_of_interest") -> "You cannot moderate or reopen a report where you are the reporter or reported user."
             err.contains("report_closed") -> "This report is already resolved or closed."
-            err.contains("report_not_found") -> "Report not found."
+            err.contains("report_not_found") -> REPORT_NOT_AVAILABLE_MESSAGE
             err.contains("target_mismatch") -> "Target user does not match the reported user."
             err.contains("brief_too_short") -> "Brief must be at least 10 characters."
             err.contains("brief_too_long") -> "Brief cannot exceed 2000 characters."
@@ -182,7 +227,7 @@ object ModerationManager {
             err.contains("already_reopened") -> "This report already has an active reopen request."
             err.contains("not_original_admin") -> "Only the original admin who resolved this report can challenge the reopen."
             err.contains("not_open") -> "This reopen request is no longer open for challenge."
-            err.contains("owner_required") -> "Only the owner (superadmin) can decide disputes."
+            err.contains("owner_required") -> "Only owners can do this."
             err.contains("already_decided") -> "This dispute has already been decided."
             err.contains("staff_required") -> "Administrator permissions required."
             err.contains("empty_message") -> "Message cannot be empty."
@@ -655,6 +700,40 @@ object ModerationManager {
         } catch (e: Exception) {
             Log.e(TAG, "Error checking staff/admin role", e)
             false
+        }
+    }
+
+    /**
+     * Fetches the highest role ("superadmin", "admin", "staff", "moderator", or null)
+     * for [userId] via `user_roles`. Safe to fail gracefully when RLS restricts reading other users.
+     */
+    suspend fun fetchUserRole(context: Context, userId: String): String? = withContext(Dispatchers.IO) {
+        if (userId.isBlank()) return@withContext null
+        try {
+            SupabaseSessionManager.ensureActiveSession(context)
+            val auth = SupabaseSessionManager.getAuthenticatedBearerToken(context) ?: return@withContext null
+            val response = SupabaseClient.api.getUserRolesForUser(
+                auth = auth,
+                userIdEq = "eq.$userId"
+            )
+            if (response.isSuccessful) {
+                val roles = response.body().orEmpty()
+                    .mapNotNull { it.role?.trim()?.lowercase()?.takeIf(String::isNotEmpty) }
+                when {
+                    roles.contains("superadmin") || roles.contains("owner") -> "superadmin"
+                    roles.contains("admin") -> "admin"
+                    roles.contains("staff") -> "staff"
+                    roles.contains("moderator") -> "moderator"
+                    else -> roles.firstOrNull()
+                }
+            } else {
+                null
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.d(TAG, "fetchUserRole note: ${e.javaClass.simpleName}")
+            null
         }
     }
 }

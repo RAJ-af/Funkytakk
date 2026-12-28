@@ -190,13 +190,22 @@ class MainActivity : FragmentActivity() {
                             TelemetryManager.onLogin(authedUid)
                             com.example.call.DirectCallManager.ensureInitialized(applicationContext)
                             com.example.realtime.VoiceRoomRealtimeManager.subscribeDmCalls(authedUid)
-                            com.example.call.DirectCallManager.syncActiveCallOnStart(applicationContext)
+                            com.example.SupportChatManager.ensureListening(applicationContext)
+                            com.example.NotificationsManager.init(applicationContext, fetchImmediately = false)
                             com.example.stories.StoriesNotesRepository.init(applicationContext)
                             com.example.hub.GameHubRepository.onSignedIn(applicationContext)
                             launch {
+                                com.example.util.StartupTimingTracker.measure("app_bootstrap") {
+                                    com.example.data.AppBootstrapManager.runCoreBootstrap(
+                                        context = applicationContext,
+                                        uid = authedUid,
+                                        authViewModel = authViewModel
+                                    )
+                                }
                                 com.example.repository.GamificationRepository.claimDailyCheckinOncePerStart(
                                     applicationContext,
-                                    authedUid
+                                    authedUid,
+                                    skipRedundantStatusFetch = com.example.data.AppBootstrapManager.hasRecentGamificationBootstrap(authedUid)
                                 )
                             }
 
@@ -232,44 +241,11 @@ class MainActivity : FragmentActivity() {
                                     },
                                     async {
                                         try {
-                                            com.example.util.StartupTimingTracker.measure("moderation_status") {
-                                                authViewModel.refreshModerationStatus(applicationContext)
-                                            }
-                                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                                            throw ce
-                                        } catch (_: Throwable) {}
-                                    },
-                                    async {
-                                        try {
-                                            com.example.util.StartupTimingTracker.measure("device_ban_check") {
-                                                com.example.security.DeviceBanManager.checkAppStartBanAndSignals(applicationContext)
-                                            }
-                                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                                            throw ce
-                                        } catch (_: Throwable) {}
-                                    },
-                                    async {
-                                        try {
-                                            com.example.util.StartupTimingTracker.measure("account_review") {
-                                                authViewModel.checkAccountReview(applicationContext)
-                                            }
-                                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                                            throw ce
-                                        } catch (_: Throwable) {}
-                                    },
-                                    async {
-                                        try {
-                                            com.example.util.StartupTimingTracker.measure("deletion_status") {
-                                                authViewModel.checkDeletionStatus(applicationContext)
-                                            }
-                                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                                            throw ce
-                                        } catch (_: Throwable) {}
-                                    },
-                                    async {
-                                        try {
-                                            com.example.util.StartupTimingTracker.measure("support_init") {
-                                                com.example.SupportChatManager.init(applicationContext)
+                                            com.example.util.StartupTimingTracker.measure("device_ban_signals") {
+                                                com.example.security.DeviceBanManager.checkAppStartBanAndSignals(
+                                                    applicationContext,
+                                                    skipBanStatusRpc = true
+                                                )
                                             }
                                         } catch (ce: kotlinx.coroutines.CancellationException) {
                                             throw ce
@@ -334,16 +310,15 @@ class MainActivity : FragmentActivity() {
                     DisposableEffect(lifecycleOwner) {
                         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                                AppFlagsRepository.refreshIfStale(applicationContext)
+                                val hasAuthedSession = SupabaseSessionManager.hasStoredAccount(applicationContext) && authState is AuthState.Success
+                                if (!hasAuthedSession) {
+                                    AppFlagsRepository.refreshIfStale(applicationContext)
+                                }
                                 // Keep Side Dynamic Island strictly in-app while foregrounded
                                 com.example.service.VoiceRoomOverlayManager.stopService(this@MainActivity)
-                                if (SupabaseSessionManager.hasStoredAccount(applicationContext) && authState is AuthState.Success) {
+                                if (hasAuthedSession) {
                                     fun dispatchResumeCalls() {
                                         com.example.ui.components.AppNetworkManager.requestResumeRefresh(evictPools = false)
-                                        authViewModel.refreshModerationStatus(applicationContext)
-                                        authViewModel.checkAccountReview(applicationContext)
-                                        com.example.SupportChatManager.fetchSupportSession(applicationContext)
-                                        authViewModel.checkDeletionStatus(applicationContext)
                                         com.example.service.PushNotificationManager.onUserLoggedIn(applicationContext)
                                         com.example.repository.EncryptedChatRepository.onAppResumed(applicationContext)
                                         com.example.repository.GroupChatRepository.onAppResumed(applicationContext)
@@ -351,13 +326,18 @@ class MainActivity : FragmentActivity() {
                                         SupabaseSessionManager.getUserId(applicationContext)?.let { uid ->
                                             com.example.realtime.VoiceRoomRealtimeManager.subscribeDmCalls(uid)
                                             lifecycleOwner.lifecycleScope.launch {
+                                                com.example.data.AppBootstrapManager.runCoreBootstrap(
+                                                    context = applicationContext,
+                                                    uid = uid,
+                                                    authViewModel = authViewModel
+                                                )
                                                 com.example.repository.GamificationRepository.claimDailyCheckinOncePerStart(
                                                     applicationContext,
-                                                    uid
+                                                    uid,
+                                                    skipRedundantStatusFetch = com.example.data.AppBootstrapManager.hasRecentGamificationBootstrap(uid)
                                                 )
                                             }
                                         }
-                                        com.example.call.DirectCallManager.syncActiveCallOnStart(applicationContext)
                                     }
 
                                     val existingToken = SupabaseSessionManager.getAccessToken(applicationContext)
@@ -532,24 +512,6 @@ class MainActivity : FragmentActivity() {
                                     },
                                     async {
                                         try {
-                                            com.example.util.StartupTimingTracker.measure("device_ban_check_post_auth") {
-                                                com.example.security.DeviceBanManager.checkAppStartBanAndSignals(applicationContext)
-                                            }
-                                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                                            throw ce
-                                        } catch (_: Throwable) {}
-                                    },
-                                    async {
-                                        try {
-                                            com.example.util.StartupTimingTracker.measure("cosmetics_me") {
-                                                com.example.store.CosmeticsManager.refreshMyCosmetics(applicationContext, user.uid)
-                                            }
-                                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                                            throw ce
-                                        } catch (_: Throwable) {}
-                                    },
-                                    async {
-                                        try {
                                             com.example.data.StartupPrefsStore.recordActiveUid(applicationContext, user.uid, user.onboardingComplete)
                                         } catch (ce: kotlinx.coroutines.CancellationException) {
                                             throw ce
@@ -558,12 +520,6 @@ class MainActivity : FragmentActivity() {
                                     async {
                                         try {
                                             AppFlagsRepository.init(applicationContext)
-                                            if (!AppFlagsRepository.flags.value.cloudBackupEnabled ||
-                                                !AppFlagsRepository.flags.value.zeroPinBackupEnabled ||
-                                                !AppFlagsRepository.flags.value.chatAblyEnabled
-                                            ) {
-                                                AppFlagsRepository.refresh(applicationContext)
-                                            }
                                             val flagsNow = AppFlagsRepository.flags.value
                                             if (flagsNow.chatAblyEnabled) {
                                                 com.example.realtime.AblyManager.onSessionReady(applicationContext)

@@ -166,6 +166,14 @@ object AblyManager : DefaultLifecycleObserver {
         val code = stateChange.reason?.code ?: 0
         val msg = stateChange.reason?.message.orEmpty()
         Log.i(FT_TAG, "channelState channel=$chName prev=${stateChange.previous} curr=${stateChange.current} reasonCode=$code reasonMsg=$msg")
+        if (BuildConfig.DEBUG) {
+            AblyDiagnosticsStore.recordChannelState(
+                channelName = chName,
+                attachState = stateChange.current.name,
+                errorCode = stateChange.reason?.code,
+                errorMessage = stateChange.reason?.message
+            )
+        }
         if (stateChange.current == ChannelState.failed && (code == 40160 || code == 40140 || code == 40142)) {
             refreshAuthorization("retry")
         }
@@ -176,6 +184,13 @@ object AblyManager : DefaultLifecycleObserver {
         val errCode = stateChange.reason?.code ?: 0
         val errStatus = stateChange.reason?.statusCode ?: 0
         val errMsg = stateChange.reason?.message.orEmpty()
+        if (BuildConfig.DEBUG) {
+            AblyDiagnosticsStore.recordConnectionState(
+                state = stateChange.current.name,
+                errorCode = stateChange.reason?.code,
+                errorMessage = stateChange.reason?.message
+            )
+        }
         Log.i(
             FT_TAG,
             "connState prev=${stateChange.previous} curr=${stateChange.current} reasonCode=$errCode status=$errStatus reasonMsg=$errMsg"
@@ -300,6 +315,9 @@ object AblyManager : DefaultLifecycleObserver {
         hasFetchedInitialToken.set(false)
         pendingAuthReason = null
         clearAllTyping()
+        if (BuildConfig.DEBUG) {
+            AblyDiagnosticsStore.reset()
+        }
         scope.launch {
             shutdownClient()
         }
@@ -413,6 +431,12 @@ object AblyManager : DefaultLifecycleObserver {
                 channel.subscribe(eventName, channelMessageListener)
             }
         }
+        if (BuildConfig.DEBUG) {
+            AblyDiagnosticsStore.recordChannelState(
+                channelName = targetChannelName,
+                attachState = channel.state.name
+            )
+        }
         attachChannelInternal(channel, targetChannelName)
         subscribedChannel = channel
         subscribedChannelName = targetChannelName
@@ -422,10 +446,21 @@ object AblyManager : DefaultLifecycleObserver {
         runCatching {
             channel.attach(object : CompletionListener {
                 override fun onSuccess() {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordChannelState(channelName, ChannelState.attached.name)
+                    }
                     Log.i(FT_TAG, "subscribed+attached channel=$channelName events=${AblyProtocolHelper.ALL_EVENT_NAMES.joinToString(",")}")
                 }
 
                 override fun onError(reason: ErrorInfo?) {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordChannelState(
+                            channelName = channelName,
+                            attachState = ChannelState.failed.name,
+                            errorCode = reason?.code,
+                            errorMessage = reason?.message
+                        )
+                    }
                     Log.w(
                         FT_TAG,
                         "channel attach failed channel=$channelName code=${reason?.code ?: -1} status=${reason?.statusCode ?: -1} msg=${reason?.message.orEmpty()}"
@@ -740,6 +775,9 @@ object AblyManager : DefaultLifecycleObserver {
                     result = publishRawEvent(client, channelName, eventName, payloadJson)
                     if (result.isSuccess) {
                         Log.i(FT_TAG, "publish event=$eventName channel=$channelName success=true (after authorize retry)")
+                        if (BuildConfig.DEBUG) {
+                            AblyDiagnosticsStore.recordEvent("publish", eventName, ok = true, detail = "OK (retry)")
+                        }
                     } else {
                         val retryErr = result.exceptionOrNull()
                         val retryInfo = (retryErr as? AblyPublishException)?.errorInfo
@@ -747,13 +785,35 @@ object AblyManager : DefaultLifecycleObserver {
                             FT_TAG,
                             "publish retry failed event=$eventName channel=$channelName code=${retryInfo?.code ?: -1} status=${retryInfo?.statusCode ?: -1}"
                         )
+                        if (BuildConfig.DEBUG) {
+                            val codeTxt = formatDiagError(retryInfo, retryErr)
+                            AblyDiagnosticsStore.recordEvent("publish", eventName, ok = false, detail = codeTxt)
+                        }
                     }
+                } else if (BuildConfig.DEBUG) {
+                    AblyDiagnosticsStore.recordEvent("publish", eventName, ok = false, detail = formatDiagError(info, err))
                 }
+            } else if (BuildConfig.DEBUG) {
+                AblyDiagnosticsStore.recordEvent("publish", eventName, ok = false, detail = formatDiagError(info, err))
             }
         } else {
             Log.i(FT_TAG, "publish event=$eventName channel=$channelName success=true")
+            if (BuildConfig.DEBUG) {
+                AblyDiagnosticsStore.recordEvent("publish", eventName, ok = true, detail = "OK")
+            }
         }
         return result
+    }
+
+    private fun formatDiagError(info: ErrorInfo?, err: Throwable?): String {
+        val code = info?.code ?: 0
+        val status = info?.statusCode ?: 0
+        return when {
+            code > 0 -> "code $code"
+            status > 0 -> "HTTP $status"
+            err != null -> err.javaClass.simpleName
+            else -> "error"
+        }
     }
 
     private suspend fun publishRawEvent(
@@ -806,6 +866,9 @@ object AblyManager : DefaultLifecycleObserver {
         val senderId = AblyProtocolHelper.normalizeUid(rawClientId)
         if (senderId.isBlank()) {
             Log.w(FT_TAG, "Dropping Ably event=${message.name} without clientId")
+            if (BuildConfig.DEBUG) {
+                AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "no_client_id")
+            }
             return
         }
         val selfId = activeUserId
@@ -814,24 +877,68 @@ object AblyManager : DefaultLifecycleObserver {
         }
         if (BlockRepository.isBlockedLocally(senderId)) {
             Log.i(FT_TAG, "Dropped Ably event=${message.name} from blocked peer")
+            if (BuildConfig.DEBUG) {
+                AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "blocked_peer")
+            }
             return
         }
 
         when (message.name) {
-            AblyProtocolHelper.EVENT_TYPING -> onIncomingTyping(senderId)
+            AblyProtocolHelper.EVENT_TYPING -> {
+                if (BuildConfig.DEBUG) {
+                    AblyDiagnosticsStore.recordEvent("receive", message.name, ok = true, detail = "OK")
+                }
+                onIncomingTyping(senderId)
+            }
             AblyProtocolHelper.EVENT_ACK -> {
-                val json = parseAblyPayloadJson(message.data) ?: return
+                val json = parseAblyPayloadJson(message.data) ?: run {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "bad_payload")
+                    }
+                    return
+                }
                 val cid = json.optString("cid").trim()
-                if (cid.isBlank()) return
-                val handler = incomingHandler ?: return
+                if (cid.isBlank()) {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "missing_cid")
+                    }
+                    return
+                }
+                val handler = incomingHandler ?: run {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "no_handler")
+                    }
+                    return
+                }
+                if (BuildConfig.DEBUG) {
+                    AblyDiagnosticsStore.recordEvent("receive", message.name, ok = true, detail = "OK")
+                }
                 scope.launch {
                     handler.onAblyAckReceived(cid = cid, senderId = senderId)
                 }
             }
             AblyProtocolHelper.EVENT_READ -> {
-                val json = parseAblyPayloadJson(message.data) ?: return
-                val parsed = AblyProtocolHelper.parseReadPayload(json) ?: return
-                val handler = incomingHandler ?: return
+                val json = parseAblyPayloadJson(message.data) ?: run {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "bad_payload")
+                    }
+                    return
+                }
+                val parsed = AblyProtocolHelper.parseReadPayload(json) ?: run {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "bad_payload")
+                    }
+                    return
+                }
+                val handler = incomingHandler ?: run {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "no_handler")
+                    }
+                    return
+                }
+                if (BuildConfig.DEBUG) {
+                    AblyDiagnosticsStore.recordEvent("receive", message.name, ok = true, detail = "OK")
+                }
                 scope.launch {
                     handler.onAblyReadReceived(
                         senderId = senderId,
@@ -841,15 +948,33 @@ object AblyManager : DefaultLifecycleObserver {
                 }
             }
             AblyProtocolHelper.EVENT_MSG -> {
-                val json = parseAblyPayloadJson(message.data) ?: return
+                val json = parseAblyPayloadJson(message.data) ?: run {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "bad_payload")
+                    }
+                    return
+                }
                 val cid = json.optString("cid").trim()
                 val ct = json.optString("ct").trim()
                 val n = json.optString("n")
                 val t = json.optString("t", "text").trim().ifBlank { "text" }
-                if (cid.isBlank() || ct.isBlank()) return
+                if (cid.isBlank() || ct.isBlank()) {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "bad_payload")
+                    }
+                    return
+                }
                 clearTypingForPeer(senderId)
                 val ctx = appContext ?: return
-                val handler = incomingHandler ?: return
+                val handler = incomingHandler ?: run {
+                    if (BuildConfig.DEBUG) {
+                        AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "no_handler")
+                    }
+                    return
+                }
+                if (BuildConfig.DEBUG) {
+                    AblyDiagnosticsStore.recordEvent("receive", message.name, ok = true, detail = "OK")
+                }
                 val ts = if (message.timestamp > 0L) message.timestamp else System.currentTimeMillis()
                 scope.launch {
                     handler.onAblyMessageReceived(
@@ -900,6 +1025,9 @@ object AblyManager : DefaultLifecycleObserver {
             }
             if (bearer.isNullOrBlank()) {
                 Log.w(FT_TAG, "authCallback reason=$reason tokenReceived=false httpStatus=401 (no_session)")
+                if (BuildConfig.DEBUG) {
+                    AblyDiagnosticsStore.recordTokenFetch(status = "no_session (HTTP 401)")
+                }
                 throw AblyException.fromErrorInfo(ErrorInfo("Not authenticated", 401, 40100))
             }
 
@@ -918,15 +1046,32 @@ object AblyManager : DefaultLifecycleObserver {
                         val token = parseAblyTokenFromJson(bodyStr)
                         if (!token.isNullOrBlank()) {
                             hasFetchedInitialToken.set(true)
+                            if (BuildConfig.DEBUG) {
+                                val peersCount = AblyDiagnosticsStore.extractPeersCountFromTokenResponse(
+                                    rawJson = bodyStr,
+                                    tokenJwt = token,
+                                    ownUid = activeUserId
+                                )
+                                AblyDiagnosticsStore.recordTokenFetch(
+                                    status = "HTTP ${resp.code}",
+                                    peersCount = peersCount
+                                )
+                            }
                             Log.i(FT_TAG, "authCallback reason=$reason tokenReceived=true httpStatus=${resp.code}")
                             return token
                         }
                         lastErr = "Empty Ably token response"
+                        if (BuildConfig.DEBUG) {
+                            AblyDiagnosticsStore.recordTokenFetch(status = "empty_token (HTTP ${resp.code})")
+                        }
                     } else if (resp.code == 401 && attempt == 0) {
                         attempt++
                         return@use
                     } else {
                         lastErr = "ably-token HTTP ${resp.code}"
+                        if (BuildConfig.DEBUG) {
+                            AblyDiagnosticsStore.recordTokenFetch(status = "HTTP ${resp.code}")
+                        }
                         Log.w(FT_TAG, "authCallback reason=$reason tokenReceived=false httpStatus=${resp.code}")
                         throw AblyException.fromErrorInfo(ErrorInfo(lastErr, resp.code, 40100))
                     }
@@ -935,6 +1080,9 @@ object AblyManager : DefaultLifecycleObserver {
                 throw ae
             } catch (e: Exception) {
                 lastErr = "ably-token ${e.javaClass.simpleName}"
+                if (BuildConfig.DEBUG) {
+                    AblyDiagnosticsStore.recordTokenFetch(status = e.javaClass.simpleName)
+                }
                 Log.w(FT_TAG, "authCallback reason=$reason tokenReceived=false httpStatus=$lastStatus err=${e.javaClass.simpleName}")
                 throw AblyException.fromErrorInfo(ErrorInfo(lastErr, if (lastStatus > 0) lastStatus else 500, 50000))
             }

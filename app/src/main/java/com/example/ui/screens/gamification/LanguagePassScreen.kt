@@ -105,7 +105,10 @@ fun LanguagePassScreen(
     BackHandler { onBack() }
 
     LaunchedEffect(Unit) {
-        MissionsAndPassRepository.refreshLanguagePass(context)
+        com.example.data.AppBootstrapManager.runExtraBootstrap(
+            context = context,
+            sections = listOf(com.example.data.AppBootstrapHelper.SEC_LANGUAGE_PASS)
+        )
     }
 
     // Auto-scroll to the first claimable tier when tiers load cleanly

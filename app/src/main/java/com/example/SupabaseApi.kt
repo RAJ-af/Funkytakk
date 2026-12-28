@@ -286,7 +286,9 @@ data class SupabaseProfile(
     val native_languages: List<String>? = null,
     val learning_languages: List<String>? = null,
     val hobbies: List<String>? = null,
-    val onboarding_complete: Boolean? = null
+    val onboarding_complete: Boolean? = null,
+    val is_banned: Boolean? = null,
+    val banned_until: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -308,7 +310,9 @@ data class DiscoverableProfile(
     val is_online: Boolean? = null,
     val last_seen: String? = null,
     val created_at: String? = null,
-    val is_verified: Boolean? = false
+    val is_verified: Boolean? = false,
+    val is_banned: Boolean? = null,
+    val banned_until: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -1024,6 +1028,13 @@ interface SupabaseApi {
     suspend fun getMyUserRoles(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String
+    ): Response<List<UserRoleItem>>
+
+    @GET("rest/v1/user_roles?select=user_id,role")
+    suspend fun getUserRolesForUser(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Query("user_id") userIdEq: String
     ): Response<List<UserRoleItem>>
 
     @Multipart
@@ -1958,6 +1969,13 @@ interface SupabaseApi {
     suspend fun getAppFlags(
         @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
         @Header("Authorization") auth: String = "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/app_bootstrap")
+    suspend fun appBootstrapRpc(
+        @Header("apikey") apiKey: String = BuildConfig.SUPABASE_ANON_KEY,
+        @Header("Authorization") auth: String,
+        @Body body: AppBootstrapRequest
     ): Response<ResponseBody>
 
     // ----------------------------------------------------
@@ -3822,3 +3840,10 @@ data class MentionUserRow(
 data class GroupMentionGroupIdRow(
     val group_id: String = ""
 )
+
+@JsonClass(generateAdapter = true)
+data class AppBootstrapRequest(
+    val p_known: Map<String, String> = emptyMap(),
+    val p_extra: List<String> = emptyList()
+)
+

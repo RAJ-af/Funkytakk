@@ -449,6 +449,21 @@ object DirectCallManager {
         }
     }
 
+    suspend fun applyBootstrapActiveCallJson(context: Context, rawJson: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        val ctx = context.applicationContext
+        ensureInitialized(ctx)
+        if (!AppFlagsRepository.flags.value.callsEnabled) return true
+        if (trimmed == "null" || trimmed == "{}" || trimmed == "[]") {
+            reconcileActiveCallPayload(ctx, null)
+            return true
+        }
+        val active = parseActiveCallPayload(trimmed)
+        reconcileActiveCallPayload(ctx, active)
+        return true
+    }
+
     fun syncActiveCallOnStart(context: Context) {
         val ctx = context.applicationContext
         ensureInitialized(ctx)
@@ -457,43 +472,47 @@ object DirectCallManager {
 
         scope.launch {
             val active = fetchActiveCallFromServer(ctx)
-            val current = _state.value
-            if (active == null) {
-                // If we thought we were in a call/ringing, server says no active call exists
-                if (current.callId != null &&
-                    current.phase != DirectCallPhase.IDLE &&
-                    current.phase != DirectCallPhase.ENDED
-                ) {
-                    callMutex.withLock {
-                        finishCallLocked(
-                            context = ctx,
-                            callId = current.callId,
-                            statusMessage = "Call ended",
-                            toastMessage = null,
-                            callBackendEndCall = false
-                        )
-                    }
-                }
-                return@launch
-            }
+            reconcileActiveCallPayload(ctx, active)
+        }
+    }
 
-            if (active.status == "ringing" && !active.isCaller && current.phase == DirectCallPhase.IDLE) {
-                presentIncomingCall(
-                    context = ctx,
-                    callId = active.callId,
-                    callerId = active.otherUserId,
-                    callerName = active.otherName,
-                    callerAvatar = active.otherAvatarUrl,
-                    callerCountry = active.otherCountryCode,
-                    ringSeconds = DEFAULT_RING_SECONDS
-                )
-            } else if (active.status == "accepted" &&
-                (current.phase == DirectCallPhase.IDLE ||
-                    (current.callId == active.callId && current.isCaller && current.phase == DirectCallPhase.OUTGOING_RINGING))
+    private suspend fun reconcileActiveCallPayload(ctx: Context, active: ActiveCallPayload?) {
+        val current = _state.value
+        if (active == null) {
+            // If we thought we were in a call/ringing, server says no active call exists
+            if (current.callId != null &&
+                current.phase != DirectCallPhase.IDLE &&
+                current.phase != DirectCallPhase.ENDED
             ) {
                 callMutex.withLock {
-                    resumeAcceptedCallLocked(ctx, active)
+                    finishCallLocked(
+                        context = ctx,
+                        callId = current.callId,
+                        statusMessage = "Call ended",
+                        toastMessage = null,
+                        callBackendEndCall = false
+                    )
                 }
+            }
+            return
+        }
+
+        if (active.status == "ringing" && !active.isCaller && current.phase == DirectCallPhase.IDLE) {
+            presentIncomingCall(
+                context = ctx,
+                callId = active.callId,
+                callerId = active.otherUserId,
+                callerName = active.otherName,
+                callerAvatar = active.otherAvatarUrl,
+                callerCountry = active.otherCountryCode,
+                ringSeconds = DEFAULT_RING_SECONDS
+            )
+        } else if (active.status == "accepted" &&
+            (current.phase == DirectCallPhase.IDLE ||
+                (current.callId == active.callId && current.isCaller && current.phase == DirectCallPhase.OUTGOING_RINGING))
+        ) {
+            callMutex.withLock {
+                resumeAcceptedCallLocked(ctx, active)
             }
         }
     }

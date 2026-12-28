@@ -358,6 +358,28 @@ object MissionsAndPassRepository {
         _claimingPassTiers.value = emptySet()
     }
 
+    fun applyBootstrapMissionsJson(rawJson: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        if (trimmed == "null") return true
+        val parsed = MissionsAndPassParser.parseDailyMissions(trimmed) ?: return false
+        _missionsState.value = parsed
+        _missionsError.value = null
+        _missionsLoading.value = false
+        return true
+    }
+
+    fun applyBootstrapLanguagePassJson(rawJson: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        if (trimmed == "null") return true
+        val parsed = MissionsAndPassParser.parseLanguagePass(trimmed) ?: return false
+        _passState.value = parsed
+        _passError.value = null
+        _passLoading.value = false
+        return true
+    }
+
     suspend fun refreshMissionsAndPass(context: Context) {
         val appCtx = context.applicationContext
         try {

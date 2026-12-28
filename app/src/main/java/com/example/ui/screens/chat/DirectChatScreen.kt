@@ -17,9 +17,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -87,6 +89,20 @@ private fun mapDmStatus(msg: LocalDmMessage, readReceiptsEnabled: Boolean): Mess
         LocalMessageStatus.FAILED -> MessageStatus.Failed
         else -> MessageStatus.Sent
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.partnerHeaderClickable(
+    partnerUserId: String,
+    onOpenProfile: () -> Unit,
+    onOpenDebugDiagnostics: () -> Unit
+): Modifier = if (BuildConfig.DEBUG) {
+    this.combinedClickable(
+        onClick = { if (partnerUserId.isNotBlank()) onOpenProfile() },
+        onLongClick = onOpenDebugDiagnostics
+    )
+} else {
+    this.clickable(enabled = partnerUserId.isNotBlank(), onClick = onOpenProfile)
 }
 
 sealed interface DmTimelineItem {
@@ -196,6 +212,7 @@ fun DirectChatScreen(
     var isPreparingMediaLabel by remember { mutableStateOf<String?>(null) }
     var showReportUserDialog by remember { mutableStateOf(false) }
     var showPartnerProfile by remember(partnerUserId) { mutableStateOf(false) }
+    var showAblyDiagnostics by remember { mutableStateOf(false) }
     val appFlags by com.example.AppFlagsRepository.flags.collectAsState()
     var showTopMenu by remember { mutableStateOf(false) }
     var showBlockConfirmDialog by remember { mutableStateOf(false) }
@@ -837,9 +854,11 @@ fun DirectChatScreen(
                                         .weight(1f)
                                         .defaultMinSize(minHeight = 48.dp)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .clickable(enabled = partnerUserId.isNotBlank()) {
-                                            showPartnerProfile = true
-                                        }
+                                        .partnerHeaderClickable(
+                                            partnerUserId = partnerUserId,
+                                            onOpenProfile = { showPartnerProfile = true },
+                                            onOpenDebugDiagnostics = { showAblyDiagnostics = true }
+                                        )
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
                                         .testTag("direct_chat_partner_header"),
                                     verticalAlignment = Alignment.CenterVertically
@@ -2435,6 +2454,7 @@ fun DirectChatScreen(
         if (showBlockConfirmDialog) {
             BlockUserConfirmDialog(
                 displayName = partnerName,
+                avatarUrl = resolvedAvatarUrl.ifBlank { partnerAvatarUrl },
                 isBlocking = isBlockingUser,
                 onDismiss = { if (!isBlockingUser) showBlockConfirmDialog = false },
                 onConfirm = {
@@ -2472,6 +2492,11 @@ fun DirectChatScreen(
                     onStartChat = { showPartnerProfile = false }
                 )
             }
+        }
+        if (BuildConfig.DEBUG && showAblyDiagnostics) {
+            AblyDiagnosticsDialog(
+                onDismiss = { showAblyDiagnostics = false }
+            )
         }
         }
     }

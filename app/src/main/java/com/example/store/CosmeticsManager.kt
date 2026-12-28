@@ -530,6 +530,51 @@ object CosmeticsManager {
         }
     }
 
+    /**
+     * Hydrates the `cosmetics` section returned by `app_bootstrap` (same shape as `get_user_cosmetics_v2`).
+     */
+    fun applyBootstrapJson(context: Context, myUserId: String, rawJson: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        if (trimmed == "null" || trimmed == "[]") return true
+        return try {
+            val listType = com.squareup.moshi.Types.newParameterizedType(List::class.java, UserCosmeticsRow::class.java)
+            val adapter = com.example.data.AppBootstrapHelper.moshi.adapter<List<UserCosmeticsRow>>(listType)
+            val rows: List<UserCosmeticsRow> = when {
+                trimmed.startsWith("[") -> adapter.fromJson(trimmed).orEmpty()
+                trimmed.startsWith("{") -> {
+                    val single = com.example.data.AppBootstrapHelper.moshi.adapter(UserCosmeticsRow::class.java).fromJson(trimmed)
+                    if (single != null) listOf(single) else emptyList()
+                }
+                else -> return false
+            }
+            val now = System.currentTimeMillis()
+            val updates = HashMap<String, UserCosmeticsRow>(rows.size)
+            for (row in rows) {
+                if (row.user_id.isBlank()) continue
+                cosmeticsCache.put(row.user_id, CachedCosmetic(now, row))
+                updates[row.user_id] = row
+                if (myUserId.isNotBlank() && row.user_id.equals(myUserId, ignoreCase = true)) {
+                    _myCosmetics.value = row
+                }
+                val frameRaw = row.avatar_frame?.config
+                if (frameRaw != null) {
+                    val parsed = runCatching { CosmeticsConfigParser.parseAvatarFrame(frameRaw) }.getOrNull()
+                    val asset = parsed?.asset
+                    if (asset != null && asset.url.isNotBlank()) {
+                        preloadFrameAsset(context, asset.url, asset.version)
+                    }
+                }
+            }
+            if (updates.isNotEmpty()) {
+                _userCosmeticsMap.value = _userCosmeticsMap.value + updates
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun batchFetchUserCosmetics(context: Context, userIds: List<String>) {
         getUserCosmetics(context, userIds)
     }

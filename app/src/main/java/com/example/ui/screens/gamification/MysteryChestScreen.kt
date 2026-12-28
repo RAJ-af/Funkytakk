@@ -104,7 +104,10 @@ fun MysteryChestScreen(
     BackHandler { if (!isOpening) onBack() }
 
     LaunchedEffect(Unit) {
-        AchievementsChestReferralRepository.refreshMyChests(context)
+        com.example.data.AppBootstrapManager.runExtraBootstrap(
+            context = context,
+            sections = listOf(com.example.data.AppBootstrapHelper.SEC_CHESTS)
+        )
     }
 
     val currentChest = chestsState.chests.firstOrNull()

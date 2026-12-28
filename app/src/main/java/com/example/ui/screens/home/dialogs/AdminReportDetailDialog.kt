@@ -116,6 +116,21 @@ fun AdminReportDetailDialog(
     var disputeNoteInput by remember { mutableStateOf("") }
     var isSubmittingDecision by remember { mutableStateOf(false) }
 
+    fun handleReportError(rawMsg: String?, fallback: String, closeOnNotFound: Boolean = true) {
+        val msg = rawMsg ?: fallback
+        if (ModerationManager.isReportNotFoundError(msg)) {
+            val notAvail = ModerationManager.REPORT_NOT_AVAILABLE_MESSAGE
+            Toast.makeText(context, notAvail, Toast.LENGTH_LONG).show()
+            errorMessage = notAvail
+            onReportUpdated()
+            if (closeOnNotFound) {
+                onDismiss()
+            }
+        } else {
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
     fun loadDetail() {
         isLoading = true
         errorMessage = null
@@ -129,7 +144,13 @@ fun AdminReportDetailDialog(
                 if (res.isSuccess) {
                     detailJson = res.getOrNull()
                 } else {
-                    errorMessage = res.exceptionOrNull()?.message ?: "Failed to load report detail."
+                    val err = res.exceptionOrNull()?.message ?: "Failed to load report detail."
+                    if (ModerationManager.isReportNotFoundError(err)) {
+                        errorMessage = ModerationManager.REPORT_NOT_AVAILABLE_MESSAGE
+                        onReportUpdated()
+                    } else {
+                        errorMessage = err
+                    }
                 }
             }
         }
@@ -231,11 +252,20 @@ fun AdminReportDetailDialog(
                                 textAlign = TextAlign.Center
                             )
                             Spacer(modifier = Modifier.height(16.dp))
-                            Button(
-                                onClick = { loadDetail() },
-                                colors = ButtonDefaults.buttonColors(containerColor = funkyColors.mango, contentColor = funkyColors.onMango)
-                            ) {
-                                Text("Retry", fontWeight = FontWeight.Bold)
+                            if (ModerationManager.isReportNotFoundError(errorMessage)) {
+                                Button(
+                                    onClick = onDismiss,
+                                    colors = ButtonDefaults.buttonColors(containerColor = funkyColors.mango, contentColor = funkyColors.onMango)
+                                ) {
+                                    Text("Close", fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                Button(
+                                    onClick = { loadDetail() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = funkyColors.mango, contentColor = funkyColors.onMango)
+                                ) {
+                                    Text("Retry", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -373,7 +403,7 @@ fun AdminReportDetailDialog(
                                                             loadDetail()
                                                             onReportUpdated()
                                                         } else {
-                                                            Toast.makeText(context, res.exceptionOrNull()?.message ?: "Failed to release", Toast.LENGTH_SHORT).show()
+                                                            handleReportError(res.exceptionOrNull()?.message, "Failed to release")
                                                         }
                                                     }
                                                 }
@@ -422,7 +452,7 @@ fun AdminReportDetailDialog(
                                                         loadDetail()
                                                         onReportUpdated()
                                                     } else {
-                                                        Toast.makeText(context, res.exceptionOrNull()?.message ?: "Failed to take charge", Toast.LENGTH_LONG).show()
+                                                        handleReportError(res.exceptionOrNull()?.message, "Failed to take charge")
                                                     }
                                                 }
                                             }
@@ -989,6 +1019,7 @@ fun AdminReportDetailDialog(
         AdminBanUserDialog(
             targetUserId = banTargetUserId,
             targetUserName = banTargetUserName,
+            isViewerOwner = isSuperAdmin,
             onDismiss = { showBanUserDialog = false },
             onBanCompleted = { onReportUpdated() }
         )
@@ -1078,7 +1109,8 @@ fun AdminReportDetailDialog(
                                     loadDetail()
                                     onReportUpdated()
                                 } else {
-                                    Toast.makeText(context, res.exceptionOrNull()?.message ?: "Action failed", Toast.LENGTH_LONG).show()
+                                    showActionDialog = false
+                                    handleReportError(res.exceptionOrNull()?.message, "Action failed")
                                 }
                             }
                         }
@@ -1130,7 +1162,8 @@ fun AdminReportDetailDialog(
                                     loadDetail()
                                     onReportUpdated()
                                 } else {
-                                    Toast.makeText(context, res.exceptionOrNull()?.message ?: "Dismiss failed", Toast.LENGTH_LONG).show()
+                                    showDismissDialog = false
+                                    handleReportError(res.exceptionOrNull()?.message, "Dismiss failed")
                                 }
                             }
                         }
@@ -1216,7 +1249,8 @@ fun AdminReportDetailDialog(
                                     loadDetail()
                                     onReportUpdated()
                                 } else {
-                                    Toast.makeText(context, res.exceptionOrNull()?.message ?: "Reopen failed", Toast.LENGTH_LONG).show()
+                                    showReopenDialog = false
+                                    handleReportError(res.exceptionOrNull()?.message, "Reopen failed")
                                 }
                             }
                         }

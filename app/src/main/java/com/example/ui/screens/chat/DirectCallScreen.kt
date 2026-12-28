@@ -702,43 +702,15 @@ fun DirectCallScreen(
         }
 
         if (showBlockDialog) {
-            AlertDialog(
-                onDismissRequest = { showBlockDialog = false },
-                containerColor = Color(0xFF161922),
-                titleContentColor = Color.White,
-                textContentColor = Color(0xFFD1D5DB),
-                title = {
-                    Text(
-                        text = "Block ${state.peerName}?",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
-                },
-                text = {
-                    Text(
-                        text = "This will end the call right away. Blocked users can no longer message or call you.",
-                        fontSize = 14.sp
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            showBlockDialog = false
-                            onBlockAndHangUp()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFEF4444),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("direct_call_confirm_block_button")
-                    ) {
-                        Text("Block & End", fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showBlockDialog = false }) {
-                        Text("Cancel", color = Color(0xFF9CA3AF))
-                    }
+            com.example.ui.components.BlockUserConfirmDialog(
+                displayName = state.peerName,
+                avatarUrl = state.peerAvatarUrl,
+                confirmLabel = "Block & End",
+                subtitleText = "This will end the call right away and prevent future contact",
+                onDismiss = { showBlockDialog = false },
+                onConfirm = {
+                    showBlockDialog = false
+                    onBlockAndHangUp()
                 }
             )
         }

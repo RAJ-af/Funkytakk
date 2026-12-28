@@ -193,26 +193,7 @@ object AppFlagsRepository {
             }
 
             if (fetched != null) {
-                serverFlags = fetched
-                lastFetchAtMs = System.currentTimeMillis()
-                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_HAS_CACHED, true)
-                    .putBoolean(KEY_COIN_STORE, fetched.coinStoreEnabled)
-                    .putBoolean(KEY_VIP, fetched.vipEnabled)
-                    .putInt(KEY_MIN_VERSION, fetched.minSupportedVersionCode)
-                    .putBoolean(KEY_SCREEN_SHARE, fetched.screenShareEnabled)
-                    .putBoolean(KEY_CALLS, fetched.callsEnabled)
-                    .putBoolean(KEY_ROOM_GAMES, fetched.roomGamesEnabled)
-                    .putBoolean(KEY_CLOUD_BACKUP, fetched.cloudBackupEnabled)
-                    .putBoolean(KEY_ZERO_PIN_BACKUP, fetched.zeroPinBackupEnabled)
-                    .putBoolean(KEY_CHAT_ABLY, fetched.chatAblyEnabled)
-                    .putBoolean(KEY_CHAT_R2_MEDIA, fetched.chatR2MediaEnabled)
-                    .putBoolean(KEY_GAMES_HUB, fetched.gamesHubEnabled)
-                    .putString(KEY_GAMES_HUB_URL, fetched.gamesHubUrl)
-                    .putBoolean(KEY_ROOM_THEMES, fetched.roomThemesEnabled)
-                    .putBoolean(KEY_ROOM_SONGS, fetched.roomSongsEnabled)
-                    .apply()
+                saveAndPublishFlags(appContext, fetched)
             } else {
                 // Fail closed when RPC fails, times out, or returns an unexpected payload.
                 serverFlags = AppFlags()
@@ -220,6 +201,41 @@ object AppFlagsRepository {
             publishEffectiveFlags()
             _flags.value
         }
+    }
+
+    /**
+     * Hydrates remote flags from `app_bootstrap` without issuing a redundant `get_app_flags` RPC.
+     */
+    fun applyBootstrapJson(context: Context, rawJson: String): Boolean {
+        val appContext = context.applicationContext
+        init(appContext)
+        val parsed = parseFlagsJson(rawJson) ?: return false
+        saveAndPublishFlags(appContext, parsed)
+        return true
+    }
+
+    private fun saveAndPublishFlags(appContext: Context, fetched: AppFlags) {
+        serverFlags = fetched
+        lastFetchAtMs = System.currentTimeMillis()
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_HAS_CACHED, true)
+            .putBoolean(KEY_COIN_STORE, fetched.coinStoreEnabled)
+            .putBoolean(KEY_VIP, fetched.vipEnabled)
+            .putInt(KEY_MIN_VERSION, fetched.minSupportedVersionCode)
+            .putBoolean(KEY_SCREEN_SHARE, fetched.screenShareEnabled)
+            .putBoolean(KEY_CALLS, fetched.callsEnabled)
+            .putBoolean(KEY_ROOM_GAMES, fetched.roomGamesEnabled)
+            .putBoolean(KEY_CLOUD_BACKUP, fetched.cloudBackupEnabled)
+            .putBoolean(KEY_ZERO_PIN_BACKUP, fetched.zeroPinBackupEnabled)
+            .putBoolean(KEY_CHAT_ABLY, fetched.chatAblyEnabled)
+            .putBoolean(KEY_CHAT_R2_MEDIA, fetched.chatR2MediaEnabled)
+            .putBoolean(KEY_GAMES_HUB, fetched.gamesHubEnabled)
+            .putString(KEY_GAMES_HUB_URL, fetched.gamesHubUrl)
+            .putBoolean(KEY_ROOM_THEMES, fetched.roomThemesEnabled)
+            .putBoolean(KEY_ROOM_SONGS, fetched.roomSongsEnabled)
+            .apply()
+        publishEffectiveFlags()
     }
 
     internal fun parseFlagsJson(raw: String): AppFlags? {

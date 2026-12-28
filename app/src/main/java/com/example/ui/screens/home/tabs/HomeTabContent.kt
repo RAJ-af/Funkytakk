@@ -8,6 +8,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,17 +89,20 @@ fun HomeTabContent(
     hubAvailability: com.example.hub.HubAvailability = com.example.hub.HubAvailability.Unavailable,
     onOpenStoryViewer: (String) -> Unit = {},
     onOpenCreateStory: () -> Unit = {},
-    onOpenNoteEditor: () -> Unit = {}
+    onOpenNoteEditor: () -> Unit = {},
+    onOpenProfile: (() -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val funkyColors = LocalFunkyColors.current
     val uiExperiments = com.example.ui.theme.LocalUiExperiments.current
+    val isClassic = uiExperiments.isClassicActive
     val missionsState by MissionsAndPassRepository.missionsState.collectAsState()
     val missionsLoading by MissionsAndPassRepository.missionsLoading.collectAsState()
     val missionsError by MissionsAndPassRepository.missionsError.collectAsState()
     val claimingMissionCodes by MissionsAndPassRepository.claimingMissionCodes.collectAsState()
     val passState by MissionsAndPassRepository.passState.collectAsState()
+    val chestsState by com.example.repository.AchievementsChestReferralRepository.chestsState.collectAsState()
     val chipSelectedLanguage = when (selectedLanguageFilters.size) {
         0 -> "All"
         1 -> selectedLanguageFilters.first()
@@ -122,7 +128,7 @@ fun HomeTabContent(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 96.dp)
     ) {
-        // 1. BRAND HEADER & CREATION PILL
+        // 1. UNIFIED HEADER (avatar greeting + 3 circular icons on non-classic; classic brand header for rollback)
         item {
             HomeHeader(
                 hasActiveEvents = hasActiveEvents,
@@ -131,20 +137,22 @@ fun HomeTabContent(
                 onOpenNotifications = onOpenNotifications,
                 onOpenChests = onOpenChests,
                 onCreateRoom = onCreateRoom,
-                onJoinWithCode = onJoinWithCode
-            )
-        }
-
-        // 2. GREETING + LEADERBOARD/SPIN CHIPS
-        item {
-            HomeGreetingCard(
+                onJoinWithCode = onJoinWithCode,
                 currentUserProfile = currentUserProfile,
-                onOpenLeaderboard = if (uiExperiments.useModernHome) onOpenLeaderboard else null,
-                onOpenSpinOffers = if (uiExperiments.useModernHome) onOpenSpinOffers else null
+                onProfileClick = onOpenProfile
             )
         }
 
-        if (!uiExperiments.useModernHome) {
+        if (isClassic) {
+            // CLASSIC ROLLBACK: Greeting card + quick access strip
+            item {
+                HomeGreetingCard(
+                    currentUserProfile = currentUserProfile,
+                    onOpenLeaderboard = null,
+                    onOpenSpinOffers = null
+                )
+            }
+
             item {
                 HomeQuickAccessStrip(
                     onOpenLeaderboard = onOpenLeaderboard,
@@ -153,12 +161,15 @@ fun HomeTabContent(
             }
         }
 
-        // 3. UNIFIED "FRIENDS YOU FOLLOW" + STORIES STRIP (square cards for stories, clean circles for online)
+        // 2. UNIFIED "FRIENDS YOU FOLLOW" + STORIES STRIP
         item {
             FollowedStoriesAndPresenceRow(
                 currentUserId = currentUserProfile.uid,
                 currentUserAvatarUrl = currentUserProfile.avatar,
                 currentUserCountryCode = currentUserProfile.countryCode ?: "",
+                currentUserDisplayName = currentUserProfile.displayName?.ifBlank { null }
+                    ?: currentUserProfile.username?.ifBlank { null }
+                    ?: "",
                 activeFriendsList = activeFriendsList,
                 authors = storyAuthors,
                 notes = userNotes,
@@ -168,20 +179,37 @@ fun HomeTabContent(
                 onOpenNoteEditor = onOpenNoteEditor,
                 onFriendClick = onFriendClick,
                 showNoteQuickChip = false,
-                rowTestTag = "active_friends_row"
+                rowTestTag = "active_friends_row",
+                compactHomeStyle = !isClassic
             )
         }
 
-        // 4. MERGED 64 dp TODAY'S MISSIONS + SEASON STRIP
-        item {
-            CompactMissionsAndSeasonStrip(
-                missionsState = missionsState,
-                missionsLoading = missionsLoading,
-                missionsError = missionsError,
-                passState = passState,
-                onOpenMissions = { showMissionsSheet = true },
-                onOpenSeason = onOpenLanguagePass
-            )
+        // 3. QUICK ACTION ROW (4 balanced rounded tiles on non-classic; merged strip in classic)
+        if (!isClassic) {
+            item {
+                HomeQuickTilesGridRow(
+                    missionsState = missionsState,
+                    missionsLoading = missionsLoading,
+                    passState = passState,
+                    unopenedChestsCount = chestsState.unopenedCount,
+                    onOpenMissions = { showMissionsSheet = true },
+                    onOpenSeason = onOpenLanguagePass,
+                    onOpenSpin = onOpenSpinOffers,
+                    onOpenRanks = onOpenLeaderboard,
+                    onOpenChests = onOpenChests
+                )
+            }
+        } else {
+            item {
+                CompactMissionsAndSeasonStrip(
+                    missionsState = missionsState,
+                    missionsLoading = missionsLoading,
+                    missionsError = missionsError,
+                    passState = passState,
+                    onOpenMissions = { showMissionsSheet = true },
+                    onOpenSeason = onOpenLanguagePass
+                )
+            }
         }
 
         // 6. SEARCH & FILTER ROW
@@ -432,6 +460,230 @@ fun HomeTabContent(
                             MissionsAndPassRepository.refreshDailyMissions(context)
                         }
                     }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickTilesGridRow(
+    missionsState: DailyMissionsState?,
+    missionsLoading: Boolean,
+    passState: LanguagePassState?,
+    unopenedChestsCount: Int,
+    onOpenMissions: () -> Unit,
+    onOpenSeason: () -> Unit,
+    onOpenSpin: () -> Unit,
+    onOpenRanks: () -> Unit,
+    onOpenChests: () -> Unit
+) {
+    val funkyColors = LocalFunkyColors.current
+
+    val missionsTotal = (missionsState?.missions?.size ?: 0).coerceAtLeast(1)
+    val missionsDone = missionsState?.completedCount ?: 0
+    val missionsClaimable = missionsState?.claimableCount ?: 0
+    val missionsSubtitle = when {
+        missionsClaimable > 0 -> stringResource(R.string.home_ready_chip_format, missionsClaimable)
+        missionsState != null -> "$missionsDone/$missionsTotal"
+        missionsLoading -> "…"
+        else -> "Daily"
+    }
+
+    val seasonClaimable = passState?.claimableCount ?: 0
+    val seasonSubtitle = when {
+        seasonClaimable > 0 -> stringResource(R.string.home_ready_chip_format, seasonClaimable)
+        passState?.active == true -> "Tier ${passState.tier}/${passState.maxTier}"
+        else -> "Pass"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HomeQuickActionTile(
+                title = "Missions",
+                subtitle = missionsSubtitle,
+                highlightSubtitle = missionsClaimable > 0,
+                testTag = "compact_missions_strip_btn",
+                onClick = onOpenMissions,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Missions",
+                    tint = funkyColors.onMango,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            HomeQuickActionTile(
+                title = "Season",
+                subtitle = seasonSubtitle,
+                highlightSubtitle = seasonClaimable > 0,
+                testTag = "compact_season_strip_btn",
+                onClick = onOpenSeason,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.StarOutline,
+                    contentDescription = "Season",
+                    tint = funkyColors.onMango,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            HomeQuickActionTile(
+                title = "Spin",
+                subtitle = "New",
+                highlightSubtitle = false,
+                testTag = "home_spin_offers_card",
+                onClick = onOpenSpin,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_gift),
+                    contentDescription = "Spin Offers",
+                    tint = funkyColors.onMango,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            HomeQuickActionTile(
+                title = "Ranks",
+                subtitle = "Live",
+                highlightSubtitle = false,
+                testTag = "home_leaderboard_card",
+                onClick = onOpenRanks,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_crown_filled),
+                    contentDescription = "Leaderboard",
+                    tint = funkyColors.onMango,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
+
+        if (unopenedChestsCount > 0) {
+            Surface(
+                onClick = onOpenChests,
+                shape = RoundedCornerShape(14.dp),
+                color = if (funkyColors.isMinimalGradient) {
+                    funkyColors.glassSurfaceColor(if (funkyColors.isDark) 0.86f else 0.94f)
+                } else {
+                    funkyColors.surface
+                },
+                border = BorderStroke(1.dp, funkyColors.line),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("home_mystery_chest_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    com.example.ui.components.SoftGiftBoxIcon(
+                        size = 18.dp,
+                        color = funkyColors.inkAccent
+                    )
+                    Text(
+                        text = if (unopenedChestsCount == 1) "1 Mystery Chest ready" else "$unopenedChestsCount Mystery Chests ready",
+                        color = funkyColors.ink,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Open",
+                        color = funkyColors.inkAccent,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickActionTile(
+    title: String,
+    subtitle: String,
+    highlightSubtitle: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconContent: @Composable () -> Unit
+) {
+    val funkyColors = LocalFunkyColors.current
+    val cardBg = if (funkyColors.isMinimalGradient) {
+        funkyColors.glassSurfaceColor(if (funkyColors.isDark) 0.84f else 0.94f)
+    } else {
+        funkyColors.surface
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(22.dp),
+        color = cardBg,
+        border = BorderStroke(1.dp, funkyColors.line),
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .heightIn(min = 104.dp)
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(funkyColors.accentBrush()),
+                contentAlignment = Alignment.Center
+            ) {
+                iconContent()
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = funkyColors.ink,
+                    fontSize = 12.5.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    color = if (highlightSubtitle) funkyColors.ok else funkyColors.mute,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = if (highlightSubtitle) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

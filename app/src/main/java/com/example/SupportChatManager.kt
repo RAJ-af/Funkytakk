@@ -110,6 +110,92 @@ object SupportChatManager {
         fetchSupportSession(context)
     }
 
+    fun ensureListening(context: Context) {
+        val uid = SupabaseSessionManager.getUserId(context)?.trim().orEmpty()
+        if (uid.isBlank()) {
+            resetForLogout()
+            return
+        }
+        if (initializedUid != uid) {
+            resetStateFlows()
+            initializedUid = uid
+            val prefs = context.applicationContext.getSharedPreferences(
+                ActiveUserManager.supportPrefsName(uid),
+                Context.MODE_PRIVATE
+            )
+            lastAutoOpenMsgId = prefs.getString(KEY_LAST_AUTO_OPEN_ADMIN_MSG_ID, "").orEmpty()
+        }
+        if (!isListening) {
+            isListening = true
+            scope.launch {
+                VoiceRoomRealtimeManager.events.collect { event ->
+                    when (event) {
+                        is RealtimeTableEvent.SupportMessageChanged -> {
+                            Log.d(TAG, "Support message changed via Realtime: ${event.eventType}")
+                            fetchSupportSession(context)
+                            fetchSupportMessages(context)
+                        }
+                        is RealtimeTableEvent.SupportConversationChanged -> {
+                            Log.d(TAG, "Support conversation changed via Realtime: until=${event.chatOpenUntil}")
+                            fetchSupportSession(context)
+                        }
+                        is RealtimeTableEvent.NotificationChanged -> {
+                            val record = event.record
+                            val notifType = record?.optString("type")
+                            val actionType = record?.optString("action_type")
+                            if (notifType == "support_message" && actionType == "support_chat_open") {
+                                Log.d(TAG, "Received support_chat_open notification event")
+                                fetchSupportSession(context)
+                            }
+                        }
+                        is RealtimeTableEvent.Reconnected -> {
+                            fetchSupportSession(context)
+                            fetchSupportMessages(context)
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Hydrates the `support` section returned by `app_bootstrap` (same shape as `get_my_support_session`).
+     */
+    fun applyBootstrapSessionJson(context: Context, rawJson: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        ensureListening(context)
+        if (trimmed == "null") {
+            _session.value = null
+            _unreadCount.value = 0
+            return true
+        }
+        return try {
+            val adapter = com.example.data.AppBootstrapHelper.moshi.adapter(GetMySupportSessionResponse::class.java)
+            val sess = adapter.fromJson(trimmed) ?: return false
+            applySessionObject(context, sess)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun applySessionObject(context: Context, sess: GetMySupportSessionResponse) {
+        _session.value = sess
+        _unreadCount.value = sess.unread
+
+        val convId = sess.conversation_id
+        if (!convId.isNullOrBlank() && convId != subscribedConversationId) {
+            subscribedConversationId = convId
+            VoiceRoomRealtimeManager.subscribeSupportMessages(convId)
+        }
+
+        if (sess.open || !convId.isNullOrBlank()) {
+            fetchSupportMessages(context)
+        }
+    }
+
     /**
      * Calls get_my_support_session() RPC -> {"open": bool, "reason": "support_opened"|"appeal", "until": timestamp, "conversation_id": uuid, "unread": number, "can_appeal": bool}
      */
@@ -126,19 +212,7 @@ object SupportChatManager {
                 val response = SupabaseClient.api.getMySupportSession(auth = token)
                 if (response.isSuccessful && response.body() != null) {
                     val sess = response.body()!!
-                    _session.value = sess
-                    _unreadCount.value = sess.unread
-
-                    val convId = sess.conversation_id
-                    if (!convId.isNullOrBlank() && convId != subscribedConversationId) {
-                        subscribedConversationId = convId
-                        VoiceRoomRealtimeManager.subscribeSupportMessages(convId)
-                    }
-
-                    if (sess.open || !convId.isNullOrBlank()) {
-                        fetchSupportMessages(context)
-                    }
-
+                    applySessionObject(context, sess)
                     withContext(Dispatchers.Main) { onComplete?.invoke(sess) }
                 } else {
                     Log.w(TAG, "getMySupportSession failed: ${response.code()}")

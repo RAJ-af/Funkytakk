@@ -218,7 +218,11 @@ object GamificationRepository {
      * Transient offline/auth failures do NOT lock out retries on resume or network recovery,
      * while successful claims persist today's IST date lock so the streak screen never shows twice in one day.
      */
-    suspend fun claimDailyCheckinOncePerStart(context: Context, userId: String) {
+    suspend fun claimDailyCheckinOncePerStart(
+        context: Context,
+        userId: String,
+        skipRedundantStatusFetch: Boolean = false
+    ) {
         val cleanUid = userId.trim()
         if (cleanUid.isBlank() || cleanUid == "guest") return
 
@@ -289,7 +293,9 @@ object GamificationRepository {
         }
 
         if (shouldHydrateStatusOnly) {
-            refreshMyGamification(appCtx)
+            if (!skipRedundantStatusFetch) {
+                refreshMyGamification(appCtx)
+            }
             return
         }
 
@@ -345,5 +351,15 @@ object GamificationRepository {
         } catch (t: Throwable) {
             Log.d(TAG, "get_my_gamification ignored error: ${t.javaClass.simpleName}")
         }
+    }
+
+    fun applyBootstrapJson(rawJson: String?, ownUid: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        if (trimmed == "null") return true
+        val parsed = GamificationJsonParser.parseStatus(trimmed) ?: return false
+        _myStatus.value = parsed
+        LevelRepository.updateOwnLevel(ownUid, parsed)
+        return true
     }
 }

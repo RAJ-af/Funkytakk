@@ -36,20 +36,22 @@ import java.time.Instant
 @Composable
 fun AdminReportQueueView(
     onReportClick: (reportId: String) -> Unit,
+    refreshSignal: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val funkyColors = LocalFunkyColors.current
+    val sessionEpoch by ModerationManager.sessionEpoch.collectAsState()
 
     // 3 Tabs: "Free" (pending), "Taken" (in_review), "Mine" (mine)
     val tabs = remember { listOf("Free", "Taken", "Mine") }
     var selectedTabIdx by remember { mutableIntStateOf(0) }
 
-    var queueItems by remember { mutableStateOf<List<AdminReportQueueItem>>(emptyList()) }
+    var queueItems by remember(sessionEpoch) { mutableStateOf<List<AdminReportQueueItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var pageOffset by remember { mutableIntStateOf(0) }
+    var pageOffset by remember(sessionEpoch) { mutableIntStateOf(0) }
     val pageLimit = 50
 
     val currentStatusParam = remember(selectedTabIdx) {
@@ -91,7 +93,7 @@ fun AdminReportQueueView(
         }
     }
 
-    LaunchedEffect(selectedTabIdx, pageOffset) {
+    LaunchedEffect(selectedTabIdx, pageOffset, refreshSignal, sessionEpoch) {
         loadQueue()
     }
 

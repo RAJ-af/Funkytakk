@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.security.DeviceBanManager
 import com.example.security.DeviceBanState
+import com.example.ui.theme.LocalFunkyColors
 
 @Composable
 fun BannedScreen(
@@ -69,24 +69,37 @@ fun BannedScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val funkyColors = LocalFunkyColors.current
 
-    // Strictly block back navigation while banned
+    // Strictly block back navigation while banned/restricted
     BackHandler(enabled = true) { }
 
+    val isEnvironmentBlock = banState.isEmulatorBlock || banState.isClonedBlock
+
     val titleText = when {
+        banState.isEmulatorBlock -> stringResource(id = R.string.ban_title_emulator)
+        banState.isClonedBlock -> stringResource(id = R.string.ban_title_cloned)
         banState.isDeviceBan -> stringResource(id = R.string.ban_title_device)
         !banState.isPermanent -> stringResource(id = R.string.ban_title_account_suspended)
         else -> stringResource(id = R.string.ban_title_account_banned)
     }
 
-    val durationText = remember(banState.expiresAt) {
-        if (!banState.expiresAt.isNullOrBlank()) {
-            context.getString(
+    val subtitleText = when {
+        banState.isEmulatorBlock -> "For community safety, FunkyTalk must be run on a physical Android device."
+        banState.isClonedBlock -> "Please install the official FunkyTalk app to keep your account safe."
+        banState.isDeviceBan -> "Access from this phone has been restricted."
+        !banState.isPermanent -> "Your account is temporarily restricted from FunkyTalk."
+        else -> "Your account can no longer access FunkyTalk."
+    }
+
+    val durationText = remember(banState.expiresAt, banState.scope) {
+        when {
+            banState.isEmulatorBlock || banState.isClonedBlock -> null
+            !banState.expiresAt.isNullOrBlank() -> context.getString(
                 R.string.ban_until_format,
                 DeviceBanManager.formatBanTimestamp(banState.expiresAt)
             )
-        } else {
-            context.getString(R.string.ban_permanent_notice)
+            else -> context.getString(R.string.ban_permanent_notice)
         }
     }
 
@@ -105,13 +118,13 @@ fun BannedScreen(
         label = "ban_shield_float"
     )
 
-    val colorScheme = MaterialTheme.colorScheme
-    val dangerColor = colorScheme.error
-    val dangerSoft = dangerColor.copy(alpha = 0.12f)
-    val surfaceBg = colorScheme.surface
-    val cardBg = colorScheme.background
-    val onSurface = colorScheme.onSurface
-    val onMuted = colorScheme.onSurfaceVariant
+    val dangerColor = funkyColors.danger
+    val dangerDeep = if (funkyColors.isDark) Color(0xFF7F1D1D) else Color(0xFFB91C1C)
+    val dangerSoft = dangerColor.copy(alpha = if (funkyColors.isDark) 0.16f else 0.10f)
+    val surfaceBg = funkyColors.surface
+    val cardBg = funkyColors.bg
+    val onSurface = funkyColors.ink
+    val onMuted = funkyColors.mute
 
     Box(
         modifier = Modifier
@@ -120,19 +133,19 @@ fun BannedScreen(
                 brush = Brush.verticalGradient(
                     colors = listOf(
                         cardBg,
-                        dangerColor.copy(alpha = 0.06f),
+                        dangerColor.copy(alpha = if (funkyColors.isDark) 0.10f else 0.06f),
                         cardBg
                     )
                 )
             )
             .testTag("banned_screen_root")
     ) {
-        // Subtle ambient glow behind the shield badge
+        // Subtle ambient glow behind the emblem
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        dangerColor.copy(alpha = 0.16f),
+                        dangerColor.copy(alpha = if (funkyColors.isDark) 0.22f else 0.14f),
                         dangerColor.copy(alpha = 0.04f),
                         Color.Transparent
                     ),
@@ -162,24 +175,21 @@ fun BannedScreen(
             ) {
                 Spacer(modifier = Modifier.height(52.dp))
 
-                // Custom drawn 3D ban shield / device icon (zero Material icons)
+                // Custom drawn emblem (zero Material icons)
                 Box(
                     modifier = Modifier
                         .size(116.dp)
                         .offset(y = floatOffset.dp)
                         .shadow(
-                            elevation = 16.dp,
+                            elevation = 18.dp,
                             shape = CircleShape,
-                            spotColor = dangerColor.copy(alpha = 0.35f),
-                            ambientColor = dangerColor.copy(alpha = 0.18f)
+                            spotColor = dangerColor.copy(alpha = 0.42f),
+                            ambientColor = dangerColor.copy(alpha = 0.20f)
                         )
                         .clip(CircleShape)
                         .background(
                             brush = Brush.linearGradient(
-                                colors = listOf(
-                                    dangerColor,
-                                    Color(0xFF991B1B)
-                                )
+                                colors = listOf(dangerColor, dangerDeep)
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -187,8 +197,8 @@ fun BannedScreen(
                     Canvas(modifier = Modifier.size(56.dp)) {
                         val w = size.width
                         val h = size.height
-                        if (banState.isDeviceBan) {
-                            // Stylized phone outline with slash
+                        if (banState.isDeviceBan || banState.isEmulatorBlock || banState.isClonedBlock) {
+                            // Stylized device outline with diagonal slash
                             drawRoundRect(
                                 color = Color.White,
                                 topLeft = Offset(w * 0.24f, h * 0.08f),
@@ -246,7 +256,7 @@ fun BannedScreen(
                     shape = RoundedCornerShape(28.dp),
                     color = surfaceBg,
                     tonalElevation = 2.dp,
-                    border = BorderStroke(1.dp, colorScheme.outlineVariant)
+                    border = BorderStroke(1.dp, funkyColors.line)
                 ) {
                     Column(
                         modifier = Modifier
@@ -260,33 +270,48 @@ fun BannedScreen(
                             fontWeight = FontWeight.Black,
                             color = onSurface,
                             textAlign = TextAlign.Center,
+                            lineHeight = 30.sp,
                             modifier = Modifier.testTag("banned_screen_title")
                         )
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = dangerSoft,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = durationText,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = dangerColor,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                                    .testTag("banned_screen_duration")
-                            )
+                        Text(
+                            text = subtitleText,
+                            fontSize = 14.sp,
+                            color = onMuted,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp
+                        )
+
+                        if (!durationText.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = dangerSoft,
+                                border = BorderStroke(1.dp, dangerColor.copy(alpha = 0.26f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = durationText,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = dangerColor,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                                        .testTag("banned_screen_duration")
+                                )
+                            }
                         }
 
                         if (!cleanReason.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(16.dp))
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                color = funkyColors.soft,
+                                border = BorderStroke(1.dp, funkyColors.line),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -324,59 +349,61 @@ fun BannedScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Button(
-                    onClick = {
-                        val subject = Uri.encode(
-                            if (banState.isDeviceBan) "Device ban appeal" else "Account ban appeal"
-                        )
-                        val body = Uri.encode(
-                            buildString {
-                                append("Hello Support,\n\n")
-                                append("I would like to appeal a ban.\n")
-                                append("Type: ${if (banState.isDeviceBan) "Device ban" else "Account ban"}\n")
-                                if (!banState.expiresAt.isNullOrBlank()) {
-                                    append("Until: ${banState.expiresAt}\n")
+                if (!isEnvironmentBlock) {
+                    Button(
+                        onClick = {
+                            val subject = Uri.encode(
+                                if (banState.isDeviceBan) "Device ban appeal" else "Account ban appeal"
+                            )
+                            val body = Uri.encode(
+                                buildString {
+                                    append("Hello Support,\n\n")
+                                    append("I would like to appeal a ban.\n")
+                                    append("Type: ${if (banState.isDeviceBan) "Device ban" else "Account ban"}\n")
+                                    if (!banState.expiresAt.isNullOrBlank()) {
+                                        append("Until: ${banState.expiresAt}\n")
+                                    }
+                                    if (!cleanReason.isNullOrBlank()) {
+                                        append("Reason shown: $cleanReason\n")
+                                    }
                                 }
-                                if (!cleanReason.isNullOrBlank()) {
-                                    append("Reason shown: $cleanReason\n")
-                                }
+                            )
+                            val mailUri = Uri.parse("mailto:${DeviceBanManager.SUPPORT_EMAIL}?subject=$subject&body=$body")
+                            val intent = Intent(Intent.ACTION_SENDTO, mailUri).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.ban_no_email_app_toast, DeviceBanManager.SUPPORT_EMAIL),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
+                        shape = RoundedCornerShape(100.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = dangerColor,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("banned_contact_support_button")
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.ban_contact_support),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        val mailUri = Uri.parse("mailto:${DeviceBanManager.SUPPORT_EMAIL}?subject=$subject&body=$body")
-                        val intent = Intent(Intent.ACTION_SENDTO, mailUri).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        try {
-                            context.startActivity(intent)
-                        } catch (_: Exception) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.ban_no_email_app_toast, DeviceBanManager.SUPPORT_EMAIL),
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    },
-                    shape = RoundedCornerShape(100.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = dangerColor,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("banned_contact_support_button")
-                ) {
-                    Text(
-                        text = stringResource(id = R.string.ban_contact_support),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    }
                 }
 
                 OutlinedButton(
                     onClick = { activity?.finishAffinity() },
                     shape = RoundedCornerShape(100.dp),
-                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                    border = BorderStroke(1.dp, funkyColors.line),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)

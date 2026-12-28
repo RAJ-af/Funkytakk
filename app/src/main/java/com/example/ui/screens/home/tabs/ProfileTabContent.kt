@@ -448,17 +448,28 @@ fun ProfileTabContent(
                     runCatching { com.example.repository.FeedbackRepository.refreshMyUpdatesCount(context) }
                 }
                 val gamificationJob = async {
-                    runCatching { com.example.repository.GamificationRepository.refreshMyGamification(context) }
-                    runCatching { com.example.repository.AchievementsChestReferralRepository.refreshMyChests(context) }
+                    if (profileRetryTrigger > 0 || !com.example.data.AppBootstrapManager.hasRecentGamificationBootstrap(userId)) {
+                        runCatching { com.example.repository.GamificationRepository.refreshMyGamification(context) }
+                    }
+                    runCatching {
+                        com.example.data.AppBootstrapManager.runExtraBootstrap(
+                            context = context,
+                            sections = listOf(
+                                com.example.data.AppBootstrapHelper.SEC_CHESTS,
+                                com.example.data.AppBootstrapHelper.SEC_REFERRAL,
+                                com.example.data.AppBootstrapHelper.SEC_LANGUAGE_PASS
+                            )
+                        )
+                    }
                     runCatching { com.example.repository.AchievementsChestReferralRepository.refreshMyBadges(context) }
-                    runCatching { com.example.repository.AchievementsChestReferralRepository.refreshMyReferral(context) }
-                    runCatching { com.example.repository.MissionsAndPassRepository.refreshLanguagePass(context) }
                 }
                 val cosmeticsJob = async {
                     val effectiveCosmeticsUid = SupabaseSessionManager.getUserId(context)
                         ?.takeIf { it.isNotBlank() } ?: userId
                     runCatching {
-                        com.example.store.CosmeticsManager.refreshMyCosmetics(context, effectiveCosmeticsUid)
+                        if (profileRetryTrigger > 0 || !com.example.data.AppBootstrapManager.hasRecentGamificationBootstrap(effectiveCosmeticsUid)) {
+                            com.example.store.CosmeticsManager.refreshMyCosmetics(context, effectiveCosmeticsUid)
+                        }
                         com.example.store.CosmeticsManager.batchFetchUserCosmetics(context, listOf(effectiveCosmeticsUid))
                     }
                 }

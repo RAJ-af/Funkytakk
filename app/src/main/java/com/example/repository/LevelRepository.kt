@@ -171,6 +171,23 @@ object LevelRepository {
         _levelsByUserId.value = HashMap(cache)
     }
 
+    fun applyBootstrapJson(rawJson: String?, ownUid: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        if (trimmed == "null" || trimmed == "[]") return true
+        val reqIds = ownUid?.trim()?.takeIf { LevelCacheHelper.isValidUuid(it) }?.let { listOf(it) } ?: emptyList()
+        val parsed = LevelCacheHelper.parseBatchResponse(
+            jsonStr = trimmed,
+            requestedIds = reqIds,
+            nowMs = System.currentTimeMillis()
+        )
+        if (parsed.isNotEmpty()) {
+            cache.putAll(parsed)
+            _levelsByUserId.value = HashMap(cache)
+        }
+        return true
+    }
+
     fun requestLevel(context: Context, userId: String?) {
         val clean = userId?.trim() ?: return
         if (!LevelCacheHelper.isValidUuid(clean)) return

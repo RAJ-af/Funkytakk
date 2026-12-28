@@ -993,6 +993,7 @@ fun StoryViewerOverlay(
     blockTarget?.let { targetAuthor ->
         BlockUserConfirmDialog(
             displayName = targetAuthor.name,
+            avatarUrl = targetAuthor.avatar,
             isBlocking = isBlocking,
             onConfirm = {
                 if (isBlocking) return@BlockUserConfirmDialog

@@ -357,6 +357,8 @@
     <string name="ban_title_device">This device is banned</string>
     <string name="ban_title_account_suspended">Account suspended</string>
     <string name="ban_title_account_banned">Account banned</string>
+    <string name="ban_title_emulator">This app can\'t run on emulators.</string>
+    <string name="ban_title_cloned">Please use the original app.</string>
     <string name="ban_permanent_notice">This ban is permanent.</string>
     <string name="ban_until_format">Until %1$s</string>
     <string name="ban_contact_support">Contact support</string>
@@ -372,6 +374,8 @@
     <string name="admin_ban_device_toggle">Also ban this device</string>
     <string name="admin_ban_submit">Ban</string>
     <string name="admin_ban_cancel">Cancel</string>
+    <string name="admin_ban_only_owners_can_ban_admins">Only owners can ban admins</string>
+    <string name="admin_ban_cannot_ban_owner">Owner accounts cannot be banned.</string>
     <string name="admin_bans_tab_title">Bans</string>
     <string name="admin_bans_empty_title">No active bans</string>
     <string name="admin_bans_empty_sub">Users or devices currently banned will appear here.</string>
@@ -380,6 +384,7 @@
     <string name="admin_bans_unban_action">Unban</string>
     <string name="admin_bans_unban_confirm_title">Unban this user?</string>
     <string name="admin_bans_unban_confirm_body">This will lift the active account ban and any associated device ban for this user.</string>
+    <string name="report_not_available">This report is not available</string>
 
     <!-- Room Songs & Music Library -->
     <string name="room_song_title_music">Music</string>

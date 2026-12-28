@@ -69,9 +69,10 @@ class FunkyTalkApplication : Application(), ImageLoaderFactory {
         }
         LegacySecurityMigration.runIfNeeded(this)
         AppFlagsRepository.init(this)
-        AppFlagsRepository.refreshAsync(this)
+        if (SupabaseSessionManager.getUserId(this).isNullOrBlank()) {
+            AppFlagsRepository.refreshAsync(this)
+        }
         GhostModeRepository.init(this)
-        GhostModeRepository.refreshAsync(this)
         com.example.voiceroom.RoomThemesRepository.refreshAsync(this)
         com.example.ui.theme.AppThemeManager.init(this)
         TelemetryManager.init(this)

@@ -82,7 +82,11 @@ fun InviteFriendsScreen(
 
     LaunchedEffect(Unit) {
         isLoading = referralInfo == null
-        val loaded = AchievementsChestReferralRepository.refreshMyReferral(context)
+        com.example.data.AppBootstrapManager.runExtraBootstrap(
+            context = context,
+            sections = listOf(com.example.data.AppBootstrapHelper.SEC_REFERRAL)
+        )
+        val loaded = AchievementsChestReferralRepository.referralInfo.value
         isLoading = false
         if (loaded != null && !loaded.enabled) {
             onBack()

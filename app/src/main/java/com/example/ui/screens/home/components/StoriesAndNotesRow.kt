@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
@@ -131,7 +132,9 @@ fun FollowedStoriesAndPresenceRow(
     onFriendClick: (FollowedFriend) -> Unit = {},
     showNoteQuickChip: Boolean = false,
     rowTestTag: String = "active_friends_row",
-    currentUserCountryCode: String = ""
+    currentUserCountryCode: String = "",
+    compactHomeStyle: Boolean = false,
+    currentUserDisplayName: String = ""
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -243,16 +246,17 @@ fun FollowedStoriesAndPresenceRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 8.dp),
+                .padding(horizontal = if (compactHomeStyle) 16.dp else 20.dp)
+                .padding(bottom = if (compactHomeStyle) 10.dp else 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "Friends you follow",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = funkyColors.mute
+                fontSize = if (compactHomeStyle) 16.sp else 14.sp,
+                fontWeight = if (compactHomeStyle) FontWeight.ExtraBold else FontWeight.Bold,
+                letterSpacing = if (compactHomeStyle) (-0.2).sp else 0.sp,
+                color = if (compactHomeStyle) funkyColors.ink else funkyColors.mute
             )
 
             Row(
@@ -307,7 +311,8 @@ fun FollowedStoriesAndPresenceRow(
                     }
                 }
 
-                // Small right-corner + button to post Story or Note cleanly
+                // Small right-corner + button (hidden in compactHomeStyle since trailing dashed Add tile handles it)
+                if (!compactHomeStyle) {
                 var showHeaderAddMenu by remember { mutableStateOf(false) }
                 val headerAddCd = stringResource(R.string.cd_friends_strip_add)
                 Box(contentAlignment = Alignment.Center) {
@@ -360,23 +365,26 @@ fun FollowedStoriesAndPresenceRow(
                         )
                     }
                 }
+                }
             }
         }
 
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compactHomeStyle) 12.dp else 10.dp),
             verticalAlignment = Alignment.Top
         ) {
             item(key = "self_unified_tile") {
                 SelfStoryNoteTile(
                     avatarUrl = currentUserAvatarUrl?.takeIf { it.isNotBlank() } ?: ownAuthor?.avatar,
+                    displayName = currentUserDisplayName,
                     ownAuthor = ownAuthor,
                     ownNote = ownNote,
                     isHubAvailable = isHubAvailable,
                     hasPendingOutbox = hasPendingOutbox,
                     countryCode = currentUserCountryCode,
+                    compactHomeStyle = compactHomeStyle,
                     onOpenOwnStory = {
                         if (currentUserId.isNotBlank()) onOpenStoryViewer(currentUserId)
                     },
@@ -399,10 +407,21 @@ fun FollowedStoriesAndPresenceRow(
                 FollowedFriendStoryNoteTile(
                     item = entry,
                     isHubAvailable = isHubAvailable,
+                    compactHomeStyle = compactHomeStyle,
                     onOpenStory = { onOpenStoryViewer(entry.uid) },
                     onOpenProfile = { onFriendClick(entry.friend) },
                     onOpenNoteDetail = { inspectedNoteItem = entry }
                 )
+            }
+
+            if (compactHomeStyle) {
+                item(key = "home_friends_add_tile") {
+                    FriendsStripAddTile(
+                        hasOwnNote = ownNote != null,
+                        onOpenCreateStory = onOpenCreateStory,
+                        onOpenNoteEditor = onOpenNoteEditor
+                    )
+                }
             }
         }
     }
@@ -490,11 +509,13 @@ fun MessagesNotesStoriesStrip(
 @Composable
 private fun SelfStoryNoteTile(
     avatarUrl: String?,
+    displayName: String = "",
     ownAuthor: StoryAuthor?,
     ownNote: UserNote?,
     isHubAvailable: Boolean,
     hasPendingOutbox: Boolean,
     countryCode: String,
+    compactHomeStyle: Boolean = false,
     onOpenOwnStory: () -> Unit,
     onOpenCreateStory: () -> Unit,
     onOpenNoteEditor: () -> Unit,
@@ -518,22 +539,24 @@ private fun SelfStoryNoteTile(
         }
     }
 
-    val addStoryCd = stringResource(R.string.cd_story_add)
     val editNoteCd = stringResource(R.string.cd_story_note_edit)
     val youLabel = stringResource(R.string.stories_you_label)
+    val selfInitial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "Y"
+    val tileWidth = if (compactHomeStyle) 68.dp else 78.dp
+    val boxHeight = if (compactHomeStyle) 98.dp else 92.dp
 
     Column(
-        modifier = Modifier.width(78.dp),
+        modifier = Modifier.width(tileWidth),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(width = 76.dp, height = 92.dp),
+            modifier = Modifier.size(width = tileWidth, height = boxHeight),
             contentAlignment = Alignment.BottomCenter
         ) {
             val ghostState by com.example.GhostModeRepository.state.collectAsState()
             val ghostFadeSeq by com.example.GhostModeRepository.fadeTriggerSeq.collectAsState()
 
-            // Circular avatar (folded top-right corner when self has an active story)
+            // Circular avatar (dashed accent ring when compactHomeStyle & no active story; folded top-right corner when self has an active story)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -547,33 +570,90 @@ private fun SelfStoryNoteTile(
                     badgeAlignment = Alignment.BottomStart,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    StoryCircularAvatarCore(
-                        avatarUrl = avatarUrl,
-                        contentDesc = youLabel,
-                        hasStory = hasOwnStories,
-                        hasUnseenStory = showUnseenFold,
-                        foldBadgeTestTag = "story_fold_badge_self",
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .combinedClickable(
-                                onClick = if (hasOwnStories) onOpenOwnStory else onOpenCreateStory,
-                                onLongClick = { showLongPressMenu = true }
-                            )
-                            .testTag("your_story_avatar")
-                    )
+                    if (compactHomeStyle && !hasOwnStories) {
+                        val dashColor = funkyColors.mango
+                        val innerFill = if (funkyColors.isMinimalGradient) {
+                            funkyColors.soft.copy(alpha = if (funkyColors.isDark) 0.55f else 0.72f)
+                        } else {
+                            funkyColors.soft
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(innerFill)
+                                .combinedClickable(
+                                    onClick = onOpenCreateStory,
+                                    onLongClick = { showLongPressMenu = true }
+                                )
+                                .testTag("your_story_avatar"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!avatarUrl.isNullOrBlank()) {
+                                UserAvatarImage(
+                                    avatarUrl = avatarUrl,
+                                    contentDescription = youLabel,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(4.dp)
+                                        .clip(CircleShape)
+                                )
+                            } else {
+                                Text(
+                                    text = selfInitial,
+                                    color = funkyColors.ink,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val strokePx = 2.2.dp.toPx()
+                                drawCircle(
+                                    color = dashColor,
+                                    radius = (size.minDimension - strokePx) / 2f,
+                                    style = Stroke(
+                                        width = strokePx,
+                                        pathEffect = PathEffect.dashPathEffect(
+                                            floatArrayOf(5.dp.toPx(), 4.dp.toPx()),
+                                            0f
+                                        ),
+                                        cap = StrokeCap.Round
+                                    )
+                                )
+                            }
+                        }
+                    } else {
+                        StoryCircularAvatarCore(
+                            avatarUrl = avatarUrl,
+                            contentDesc = youLabel,
+                            hasStory = hasOwnStories,
+                            hasUnseenStory = showUnseenFold,
+                            foldBadgeTestTag = "story_fold_badge_self",
+                            accentRingWhenNoStory = compactHomeStyle,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .combinedClickable(
+                                    onClick = if (hasOwnStories) onOpenOwnStory else onOpenCreateStory,
+                                    onLongClick = { showLongPressMenu = true }
+                                )
+                                .testTag("your_story_avatar")
+                        )
+                    }
                 }
 
-                // Country / globe badge strictly pinned to BottomEnd (RIGHT side)
-                FlagOrGlobeBadge(
-                    flagCode = countryCode,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset(x = 2.dp, y = 2.dp)
-                        .testTag("your_story_flag_badge")
-                )
+                // Country / globe badge pinned to BottomEnd (keep cleaner self dashed circle in compactHomeStyle when no story)
+                if (!compactHomeStyle || hasOwnStories) {
+                    FlagOrGlobeBadge(
+                        flagCode = countryCode,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 2.dp, y = 2.dp)
+                            .testTag("your_story_flag_badge")
+                    )
+                }
             }
 
-            // Floating Thought-Bubble Note pill at top-left so sharing/editing a note is 1 tap
+            // Floating Thought-Bubble Note pill above avatar
             val noteDisplayText = remember(ownNote) {
                 if (ownNote == null) null
                 else listOf(ownNote.emoji.trim(), ownNote.text.trim())
@@ -587,9 +667,10 @@ private fun SelfStoryNoteTile(
                 isPlaceholder = noteDisplayText == null,
                 contentDesc = editNoteCd,
                 testTag = "self_note_pill",
+                compactStyle = compactHomeStyle,
                 onClick = onOpenNoteEditor,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(if (compactHomeStyle) Alignment.TopCenter else Alignment.TopStart)
                     .zIndex(8f)
             )
 
@@ -636,31 +717,33 @@ private fun SelfStoryNoteTile(
             }
         }
 
-        Spacer(modifier = Modifier.height(5.dp))
+        Spacer(modifier = Modifier.height(if (compactHomeStyle) 6.dp else 5.dp))
 
         Text(
             text = youLabel,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = if (compactHomeStyle) 12.5.sp else 12.sp,
+            fontWeight = if (compactHomeStyle) FontWeight.Bold else FontWeight.SemiBold,
             color = funkyColors.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
 
-        Box(
-            modifier = Modifier.height(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (hasOwnStories) {
-                Text(
-                    text = stringResource(R.string.story_watch_label),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = StoryWatchPink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        if (!compactHomeStyle || hasOwnStories) {
+            Box(
+                modifier = Modifier.height(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (hasOwnStories) {
+                    Text(
+                        text = stringResource(R.string.story_watch_label),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = StoryWatchPink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -671,6 +754,7 @@ private fun SelfStoryNoteTile(
 private fun FollowedFriendStoryNoteTile(
     item: UnifiedFriendStripItem,
     isHubAvailable: Boolean,
+    compactHomeStyle: Boolean = false,
     onOpenStory: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenNoteDetail: () -> Unit
@@ -681,13 +765,20 @@ private fun FollowedFriendStoryNoteTile(
     val avatarTestTag = if (hasStory) "story_avatar_${item.uid}" else "followed_online_circle_${item.uid}"
     val watchCd = stringResource(R.string.cd_story_watch_format, item.displayName)
     val noteCd = stringResource(R.string.cd_note_from_format, item.displayName)
+    val tileWidth = if (compactHomeStyle) 68.dp else 78.dp
+    val boxHeight = if (compactHomeStyle) 98.dp else 92.dp
+    val shortLabel = if (compactHomeStyle) {
+        item.displayName.trim().substringBefore(" ").ifBlank { item.displayName }
+    } else {
+        item.displayName
+    }
 
     Column(
-        modifier = Modifier.width(78.dp),
+        modifier = Modifier.width(tileWidth),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(width = 76.dp, height = 92.dp),
+            modifier = Modifier.size(width = tileWidth, height = boxHeight),
             contentAlignment = Alignment.BottomCenter
         ) {
             Box(
@@ -702,6 +793,10 @@ private fun FollowedFriendStoryNoteTile(
                     hasUnseenStory = hasUnseen,
                     isSpeaking = item.friend.isSpeaking,
                     foldBadgeTestTag = "story_fold_badge_${item.uid}",
+                    accentRingWhenNoStory = compactHomeStyle,
+                    fallbackInitial = if (compactHomeStyle && item.avatarUrl.isNullOrBlank()) {
+                        shortLabel.firstOrNull()?.uppercaseChar()?.toString()
+                    } else null,
                     modifier = Modifier
                         .fillMaxSize()
                         .combinedClickable(
@@ -736,7 +831,7 @@ private fun FollowedFriendStoryNoteTile(
                 )
             }
 
-            // Floating friend Note pill anchored top-left so top-right pink page-fold remains clear
+            // Floating friend Note pill
             if (item.hasNote && item.note != null) {
                 val noteSummary = remember(item.note) {
                     listOf(item.note.emoji.trim(), item.note.text.trim())
@@ -749,51 +844,169 @@ private fun FollowedFriendStoryNoteTile(
                         isPlaceholder = false,
                         contentDesc = noteCd,
                         testTag = "friend_note_pill_${item.uid}",
+                        compactStyle = compactHomeStyle,
                         onClick = onOpenNoteDetail,
                         modifier = Modifier
-                            .align(Alignment.TopStart)
+                            .align(if (compactHomeStyle) Alignment.TopCenter else Alignment.TopStart)
                             .zIndex(8f)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(5.dp))
+        Spacer(modifier = Modifier.height(if (compactHomeStyle) 6.dp else 5.dp))
 
         Text(
-            text = item.displayName,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            text = shortLabel,
+            fontSize = if (compactHomeStyle) 12.5.sp else 12.sp,
+            fontWeight = if (compactHomeStyle) FontWeight.Bold else FontWeight.SemiBold,
             color = funkyColors.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
 
+        if (!compactHomeStyle || hasStory) {
+            Box(
+                modifier = Modifier.height(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (hasStory) {
+                    Text(
+                        text = stringResource(R.string.story_watch_label),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = StoryWatchPink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (item.hasNote && !compactHomeStyle) {
+                    Text(
+                        text = stringResource(R.string.story_note_label),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = funkyColors.mute,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FriendsStripAddTile(
+    hasOwnNote: Boolean,
+    onOpenCreateStory: () -> Unit,
+    onOpenNoteEditor: () -> Unit
+) {
+    val funkyColors = LocalFunkyColors.current
+    var showAddMenu by remember { mutableStateOf(false) }
+    val dashColor = funkyColors.mango
+    val innerFill = if (funkyColors.isMinimalGradient) {
+        funkyColors.soft.copy(alpha = if (funkyColors.isDark) 0.55f else 0.72f)
+    } else {
+        funkyColors.soft
+    }
+    val addCd = stringResource(R.string.cd_friends_strip_add)
+
+    Column(
+        modifier = Modifier.width(68.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Box(
-            modifier = Modifier.height(16.dp),
-            contentAlignment = Alignment.Center
+            modifier = Modifier.size(width = 68.dp, height = 98.dp),
+            contentAlignment = Alignment.BottomCenter
         ) {
-            if (hasStory) {
-                Text(
-                    text = stringResource(R.string.story_watch_label),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = StoryWatchPink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .size(62.dp)
+                    .clip(CircleShape)
+                    .background(innerFill)
+                    .clickable { showAddMenu = true }
+                    .semantics { contentDescription = addCd }
+                    .testTag("friends_strip_add_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                FunkyPlusIcon(
+                    color = funkyColors.ink,
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.6f
                 )
-            } else if (item.hasNote) {
-                Text(
-                    text = stringResource(R.string.story_note_label),
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = funkyColors.mute,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 2.2.dp.toPx()
+                    drawCircle(
+                        color = dashColor,
+                        radius = (size.minDimension - strokePx) / 2f,
+                        style = Stroke(
+                            width = strokePx,
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(5.dp.toPx(), 4.dp.toPx()),
+                                0f
+                            ),
+                            cap = StrokeCap.Round
+                        )
+                    )
+                }
+            }
+
+            NoteThoughtPill(
+                text = "Say hi",
+                isPlaceholder = true,
+                contentDesc = "Say hi with a note",
+                testTag = "friends_strip_say_hi_pill",
+                compactStyle = true,
+                onClick = onOpenNoteEditor,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(8f)
+            )
+
+            DropdownMenu(
+                expanded = showAddMenu,
+                onDismissRequest = { showAddMenu = false }
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.friends_add_story_option),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    onClick = {
+                        showAddMenu = false
+                        onOpenCreateStory()
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (hasOwnNote) stringResource(R.string.story_menu_edit_note)
+                            else stringResource(R.string.friends_add_note_option),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    onClick = {
+                        showAddMenu = false
+                        onOpenNoteEditor()
+                    }
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = "Add",
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = funkyColors.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -805,21 +1018,25 @@ private fun StoryCircularAvatarCore(
     hasUnseenStory: Boolean,
     modifier: Modifier = Modifier,
     isSpeaking: Boolean = false,
-    foldBadgeTestTag: String? = null
+    foldBadgeTestTag: String? = null,
+    accentRingWhenNoStory: Boolean = false,
+    fallbackInitial: String? = null
 ) {
     val funkyColors = LocalFunkyColors.current
     val cutFraction = 0.36f
     val avatarShape = remember(hasStory) {
         if (hasStory) CircularPageFoldShape(cutFraction) else CircleShape
     }
-    val speakingBrush = remember {
-        Brush.sweepGradient(listOf(Color(0xFFBBEF1F), Color(0xFFF59E0B), Color(0xFFBBEF1F)))
+    val speakingBrush = remember(funkyColors.mango, funkyColors.secondaryAccent) {
+        Brush.sweepGradient(listOf(funkyColors.mango, funkyColors.secondaryAccent, funkyColors.mango))
     }
     val ringColor = when {
         hasUnseenStory -> StoryWatchPink.copy(alpha = 0.85f)
         hasStory -> funkyColors.line.copy(alpha = 0.9f)
+        accentRingWhenNoStory -> funkyColors.mango
         else -> funkyColors.line.copy(alpha = 0.65f)
     }
+    val ringWidth = if (accentRingWhenNoStory && !hasStory) 2.2.dp else 1.5.dp
 
     Box(modifier = modifier) {
         // Clipped circular photo (with top-right corner cleanly cut out if hasStory)
@@ -831,15 +1048,25 @@ private fun StoryCircularAvatarCore(
                 .then(
                     when {
                         isSpeaking && !hasStory -> Modifier.border(2.dp, speakingBrush, avatarShape)
-                        else -> Modifier.border(1.5.dp, ringColor, avatarShape)
+                        else -> Modifier.border(ringWidth, ringColor, avatarShape)
                     }
-                )
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            UserAvatarImage(
-                avatarUrl = avatarUrl,
-                contentDescription = contentDesc,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (!fallbackInitial.isNullOrBlank()) {
+                Text(
+                    text = fallbackInitial,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = funkyColors.ink
+                )
+            } else {
+                UserAvatarImage(
+                    avatarUrl = avatarUrl,
+                    contentDescription = contentDesc,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // Top-right 3D pink folded-corner ("dog-ear") flap overlay when user has an active story
@@ -925,17 +1152,23 @@ private fun NoteThoughtPill(
     contentDesc: String,
     testTag: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compactStyle: Boolean = false
 ) {
     val funkyColors = LocalFunkyColors.current
     val isDark = LocalAppDarkTheme.current
     val pillBg = when {
+        compactStyle -> if (isDark) funkyColors.surface.copy(alpha = 0.94f) else funkyColors.soft
         isPlaceholder && isDark -> funkyColors.surface.copy(alpha = 0.92f)
         isPlaceholder -> Color(0xFFF8FAFC)
         isDark -> Color(0xFF27223B)
         else -> funkyColors.surface
     }
-    val borderColor = if (isPlaceholder) funkyColors.line else StoryWatchPink.copy(alpha = 0.38f)
+    val borderColor = when {
+        compactStyle -> funkyColors.line.copy(alpha = 0.85f)
+        isPlaceholder -> funkyColors.line
+        else -> StoryWatchPink.copy(alpha = 0.38f)
+    }
 
     Column(
         modifier = modifier
@@ -943,46 +1176,52 @@ private fun NoteThoughtPill(
             .clickable { onClick() }
             .semantics { contentDescription = contentDesc }
             .testTag(testTag),
-        horizontalAlignment = Alignment.Start
+        horizontalAlignment = if (compactStyle) Alignment.CenterHorizontally else Alignment.Start
     ) {
         Surface(
             shape = RoundedCornerShape(100.dp),
             color = pillBg,
             border = BorderStroke(0.9.dp, borderColor),
-            shadowElevation = if (isPlaceholder) 1.dp else 3.dp,
-            modifier = Modifier.widthIn(max = 64.dp)
+            shadowElevation = if (compactStyle || isPlaceholder) 0.dp else 3.dp,
+            modifier = Modifier.widthIn(max = if (compactStyle) 66.dp else 64.dp)
         ) {
             Text(
                 text = text,
-                fontSize = 10.sp,
+                fontSize = if (compactStyle) 10.5.sp else 10.sp,
                 lineHeight = 12.sp,
-                fontWeight = if (isPlaceholder) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (isPlaceholder) funkyColors.mute else funkyColors.ink,
+                fontWeight = if (compactStyle || isPlaceholder) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (compactStyle) funkyColors.ink else if (isPlaceholder) funkyColors.mute else funkyColors.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(
+                    horizontal = if (compactStyle) 8.dp else 7.dp,
+                    vertical = if (compactStyle) 4.dp else 3.dp
+                )
             )
         }
-        // Subtle thought bubble tail dots
-        Row(
-            modifier = Modifier.padding(start = 10.dp, top = 1.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(pillBg)
-                    .border(0.6.dp, borderColor, CircleShape)
-            )
-            Box(
-                modifier = Modifier
-                    .size(2.5.dp)
-                    .clip(CircleShape)
-                    .background(pillBg)
-                    .border(0.5.dp, borderColor, CircleShape)
-            )
+        if (!compactStyle) {
+            // Subtle thought bubble tail dots
+            Row(
+                modifier = Modifier.padding(start = 10.dp, top = 1.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(pillBg)
+                        .border(0.6.dp, borderColor, CircleShape)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(2.5.dp)
+                        .clip(CircleShape)
+                        .background(pillBg)
+                        .border(0.5.dp, borderColor, CircleShape)
+                )
+            }
         }
     }
 }

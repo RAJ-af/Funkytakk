@@ -224,6 +224,14 @@ object GhostModeRepository {
 
     fun shouldSuppressReadReceipts(active: Boolean = _state.value.active): Boolean = active
 
+    fun applyBootstrapJson(context: Context, uid: String, rawJson: String): Boolean {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) return false
+        val parsed = parseGhostModeJson(rawJson) ?: return false
+        cacheAndPublish(context.applicationContext, cleanUid, rawJson, parsed)
+        return true
+    }
+
     internal fun setStateForTest(newState: GhostModeState) {
         _state.value = newState
     }

@@ -68,6 +68,9 @@ import com.example.security.DeviceBanManager
 import com.example.ui.components.SoftBlockIcon
 import com.example.ui.components.SoftCopyIcon
 import com.example.ui.components.SoftShieldIcon
+import androidx.compose.runtime.collectAsState
+import com.example.ModerationManager
+import com.example.security.BanPermissionDecision
 import com.example.ui.theme.LocalFunkyColors
 import kotlinx.coroutines.launch
 
@@ -90,12 +93,43 @@ private val BAN_DURATION_OPTIONS = listOf(
 fun AdminBanUserDialog(
     targetUserId: String,
     targetUserName: String? = null,
+    targetRole: String? = null,
+    isViewerOwner: Boolean? = null,
     onDismiss: () -> Unit,
     onBanCompleted: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val funkyColors = LocalFunkyColors.current
+
+    var resolvedIsOwner by remember(isViewerOwner) { mutableStateOf(isViewerOwner ?: false) }
+    var resolvedTargetRole by remember(targetUserId, targetRole) { mutableStateOf(targetRole) }
+    var isCheckingPermissions by remember(targetUserId, targetRole, isViewerOwner) {
+        mutableStateOf(isViewerOwner == null || targetRole == null)
+    }
+
+    LaunchedEffect(targetUserId, targetRole, isViewerOwner) {
+        if (isViewerOwner == null || targetRole == null) {
+            isCheckingPermissions = true
+            try {
+                if (isViewerOwner == null) {
+                    resolvedIsOwner = ModerationManager.checkIsSuperAdmin(context)
+                }
+                if (targetRole == null) {
+                    resolvedTargetRole = ModerationManager.fetchUserRole(context, targetUserId)
+                }
+            } finally {
+                isCheckingPermissions = false
+            }
+        }
+    }
+
+    val banPermission = remember(resolvedIsOwner, resolvedTargetRole) {
+        DeviceBanManager.evaluateBanPermission(
+            isViewerOwner = resolvedIsOwner,
+            targetRole = resolvedTargetRole
+        )
+    }
 
     var selectedDuration by remember { mutableStateOf(BAN_DURATION_OPTIONS.first()) }
     var reasonInput by remember { mutableStateOf("") }
@@ -148,7 +182,54 @@ fun AdminBanUserDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (outcomeMessage != null) {
+                if (isCheckingPermissions) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(100.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = funkyColors.mango,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                } else if (banPermission == BanPermissionDecision.OWNER_CANNOT_BE_BANNED) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = funkyColors.danger.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, funkyColors.danger.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.admin_ban_cannot_ban_owner),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = funkyColors.danger,
+                            modifier = Modifier
+                                .padding(14.dp)
+                                .testTag("admin_ban_owner_blocked_text")
+                        )
+                    }
+                } else if (banPermission == BanPermissionDecision.ONLY_OWNERS_CAN_BAN_ADMINS) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = funkyColors.mango.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, funkyColors.mango.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.admin_ban_only_owners_can_ban_admins),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = funkyColors.ink,
+                            modifier = Modifier
+                                .padding(14.dp)
+                                .testTag("admin_ban_admin_blocked_text")
+                        )
+                    }
+                } else if (outcomeMessage != null) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = funkyColors.mango.copy(alpha = 0.14f),
@@ -343,7 +424,7 @@ fun AdminBanUserDialog(
                 ) {
                     Text("Done", fontWeight = FontWeight.Bold)
                 }
-            } else {
+            } else if (!isCheckingPermissions && banPermission == BanPermissionDecision.ALLOWED) {
                 Button(
                     enabled = !isSubmitting && (banAccount || banDevice),
                     onClick = {
@@ -421,7 +502,8 @@ fun AdminBansTabView(
     val clipboard = LocalClipboardManager.current
     val funkyColors = LocalFunkyColors.current
 
-    var bansList by remember { mutableStateOf<List<AdminBanRecord>>(emptyList()) }
+    val sessionEpoch by ModerationManager.sessionEpoch.collectAsState()
+    var bansList by remember(sessionEpoch) { mutableStateOf<List<AdminBanRecord>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var unbanCandidate by remember { mutableStateOf<AdminBanRecord?>(null) }
@@ -441,7 +523,8 @@ fun AdminBansTabView(
         }
     }
 
-    LaunchedEffect(refreshSignal) {
+    LaunchedEffect(refreshSignal, sessionEpoch) {
+        bansList = emptyList()
         loadBans()
     }
 

@@ -372,6 +372,68 @@ class AuthViewModel : ViewModel() {
         _myModerationStatus.value = status
     }
 
+    fun setAccountUnderReview(underReview: Boolean) {
+        _accountUnderReview.value = underReview
+    }
+
+    fun applyBootstrapAccountReviewJson(rawJson: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        if (trimmed == "null") {
+            _accountUnderReview.value = false
+            return true
+        }
+        return try {
+            val adapter = com.example.data.AppBootstrapHelper.moshi.adapter(MyAccountReviewResponse::class.java)
+            val parsed = adapter.fromJson(trimmed) ?: return false
+            _accountUnderReview.value = parsed.under_review
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun applyBootstrapDeletionJson(context: Context, rawJson: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        val prefs = context.applicationContext.getSharedPreferences("funky_deletion_cache", Context.MODE_PRIVATE)
+        if (trimmed == "null") {
+            prefs.edit().putBoolean("pending_deletion", false).apply()
+            _deletionStatus.value = DeletionStatusState.Clear
+            return true
+        }
+        return try {
+            val json = if (trimmed.startsWith("{")) org.json.JSONObject(trimmed) else return false
+            val pending = json.optBoolean("pending", false)
+            prefs.edit().putBoolean("pending_deletion", pending).apply()
+            if (pending) {
+                val statusResp = DeletionStatusResponse(
+                    pending = true,
+                    receipt_id = json.optString("receipt_id", null),
+                    status = json.optString("status", null),
+                    scheduled_for = json.optString("scheduled_for", null),
+                    can_cancel = if (json.has("can_cancel")) json.optBoolean("can_cancel", true) else true
+                )
+                _deletionStatus.value = DeletionStatusState.Pending(statusResp)
+            } else {
+                _deletionStatus.value = DeletionStatusState.Clear
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun refreshModerationStatusOnly(context: Context) {
+        viewModelScope.launch(safeIoContext) {
+            try {
+                _myModerationStatus.value = ModerationManager.fetchMyModerationStatus(context)
+            } catch (e: Exception) {
+                Log.w("AuthViewModel", "Failed to refresh moderation status: ${e.message}")
+            }
+        }
+    }
+
     init {
         viewModelScope.launch(safeMainExceptionHandler) {
             VoiceRoomRealtimeManager.events.collect { event ->
@@ -3297,6 +3359,7 @@ class AuthViewModel : ViewModel() {
         com.example.realtime.RoomMicController.reset()
         com.example.hub.GameHubRepository.onSignedOut()
         com.example.stories.StoriesNotesRepository.clearOnSignOut()
+        com.example.data.AppBootstrapManager.clear(FunkyTalkApplication.appContext)
         endVoiceSession()
         _authState.value = AuthState.Idle
         _sessionVerificationState.value = SessionVerificationState.Idle
@@ -3356,10 +3419,12 @@ class AuthViewModel : ViewModel() {
             com.example.repository.GamificationRepository.resetForLogout()
             com.example.gifting.GiftManager.resetForLogout()
             com.example.ModerationManager.resetForLogout()
+            com.example.security.DeviceBanManager.resetForLogout(clearActiveBanScreen = false)
             com.example.realtime.VoiceRoomRealtimeManager.resetForLogout()
             com.example.hub.GameHubRepository.onSignedOut()
             com.example.stories.StoriesNotesRepository.clearOnSignOut()
             com.example.realtime.AblyManager.resetForLogout()
+            com.example.data.AppBootstrapManager.clear(context)
         }
     }
 

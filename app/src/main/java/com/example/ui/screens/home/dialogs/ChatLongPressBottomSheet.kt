@@ -252,186 +252,25 @@ fun ChatLongPressBottomSheet(
         }
     }
 
-    // Custom Luxury Premium Block Confirmation Dialog
+    // Redesigned FunkyTalk Block Confirmation Bottom Sheet
     if (showBlockConfirmDialog) {
-        Dialog(
-            onDismissRequest = { showBlockConfirmDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable { showBlockConfirmDialog = false },
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .padding(horizontal = 24.dp)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(32.dp))
-                        .clickable(enabled = false) {},
-                    shape = RoundedCornerShape(32.dp),
-                    color = funkyColors.surface,
-                    shadowElevation = 24.dp,
-                    border = BorderStroke(1.dp, funkyColors.danger.copy(alpha = 0.25f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        // User Avatar with red ban badge
-                        Box(
-                            modifier = Modifier.size(76.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            UserAvatarImage(
-                                avatarUrl = chat.avatar,
-                                contentDescription = chat.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(72.dp)
-                                    .clip(CircleShape)
-                                    .border(2.5.dp, funkyColors.danger.copy(alpha = 0.4f), CircleShape)
-                            )
-
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(funkyColors.danger)
-                                    .border(2.dp, funkyColors.surface, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                SoftBlockIcon(size = 14.dp, color = Color.White)
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Text(
-                            text = "Block ${chat.name}?",
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = funkyColors.ink,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Protection Highlights Card
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
-                            color = funkyColors.danger.copy(alpha = 0.1f),
-                            border = BorderStroke(1.dp, funkyColors.danger.copy(alpha = 0.22f))
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    SoftBlockIcon(size = 15.dp, color = funkyColors.danger)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Cannot send messages or voice notes",
-                                        fontSize = 12.5.sp,
-                                        color = funkyColors.ink,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    SoftMuteIcon(size = 15.dp, color = funkyColors.danger)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Cannot call you or see your online status",
-                                        fontSize = 12.5.sp,
-                                        color = funkyColors.ink,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    SoftShieldIcon(size = 15.dp, color = funkyColors.danger)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Hidden from your conversations list",
-                                        fontSize = 12.5.sp,
-                                        color = funkyColors.ink,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Text(
-                            text = "Tip: You can unblock this user anytime from 3-dots Menu > Blocked Users.",
-                            fontSize = 12.sp,
-                            color = funkyColors.mute,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 16.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(20.dp))
-
-                        // Action Buttons
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { showBlockConfirmDialog = false },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, funkyColors.line)
-                            ) {
-                                Text(
-                                    text = "Cancel",
-                                    color = funkyColors.ink,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
-                                )
-                            }
-
-                            Button(
-                                onClick = {
-                                    showBlockConfirmDialog = false
-                                    ChatPreferencesManager.blockUser(context, chat.id)
-                                    ChatPreferencesManager.markChatDeleted(context, chat.id)
-                                    Toast.makeText(
-                                        context,
-                                        "${chat.name} blocked. You can unblock anytime in 3-dots Menu > Blocked Users.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                    onChatDeleted()
-                                    onDismiss()
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = funkyColors.danger)
-                            ) {
-                                Text(
-                                    text = "Block User",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-                    }
-                }
+        com.example.ui.components.BlockUserConfirmDialog(
+            displayName = chat.name,
+            avatarUrl = chat.avatar,
+            onDismiss = { showBlockConfirmDialog = false },
+            onConfirm = {
+                showBlockConfirmDialog = false
+                ChatPreferencesManager.blockUser(context, chat.id)
+                ChatPreferencesManager.markChatDeleted(context, chat.id)
+                Toast.makeText(
+                    context,
+                    "${chat.name} blocked. You can unblock anytime in Settings.",
+                    Toast.LENGTH_LONG
+                ).show()
+                onChatDeleted()
+                onDismiss()
             }
-        }
+        )
     }
 
     // Custom Delete Confirmation Dialog

@@ -258,6 +258,14 @@ fun UserProfileFeedScreen(
     var showReportDialog by remember { mutableStateOf(false) }
     var showBanUserDialog by remember { mutableStateOf(false) }
     var isCurrentUserAdmin by remember { mutableStateOf(false) }
+    var isCurrentUserOwner by remember { mutableStateOf(false) }
+    var targetUserRole by remember(userId) { mutableStateOf<String?>(null) }
+    var isTargetBanned by remember(userId) { mutableStateOf(false) }
+    var isTargetUnavailable by remember(userId) { mutableStateOf(false) }
+    val cachedBannedIds by com.example.security.DeviceBanManager.cachedBannedUserIds.collectAsState()
+    val isTargetBannedEffective = !isSelfProfile && userId.isNotBlank() && (
+        isTargetBanned || cachedBannedIds.contains(userId.lowercase())
+    )
     var showMoreOptionsMenu by remember { mutableStateOf(false) }
     var showBlockConfirmDialog by remember { mutableStateOf(false) }
     var isBlockingUser by remember { mutableStateOf(false) }
@@ -266,6 +274,13 @@ fun UserProfileFeedScreen(
     var isBlockedWithPair by remember(userId) { mutableStateOf(false) }
     val isBlockedEffective = !isSelfProfile && (isBlockedLocally || isBlockedWithPair)
     val isBlockedByTarget = !isSelfProfile && isBlockedWithPair && !isBlockedLocally
+    val restrictedOverlayMode = when {
+        isTargetBannedEffective -> com.example.ui.components.ProfileRestrictedMode.ACCOUNT_BANNED
+        isBlockedByTarget -> com.example.ui.components.ProfileRestrictedMode.BLOCKED_BY_TARGET
+        isBlockedLocally -> com.example.ui.components.ProfileRestrictedMode.YOU_BLOCKED_USER
+        isTargetUnavailable -> com.example.ui.components.ProfileRestrictedMode.ACCOUNT_UNAVAILABLE
+        else -> null
+    }
     val giftsReceived = remember { mutableStateListOf<GiftTransactionItem>() }
     val userBadges = remember { mutableStateListOf<com.example.ProfileBadge>() }
     var isGiftsLoading by remember { mutableStateOf(false) }
@@ -293,12 +308,49 @@ fun UserProfileFeedScreen(
     LaunchedEffect(userId) {
         if (!isSelfProfile && userId.isNotBlank()) {
             launch {
-                isCurrentUserAdmin = try {
+                val adminStatus = try {
                     com.example.ModerationManager.checkIsAdmin(context)
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
                     false
+                }
+                isCurrentUserAdmin = adminStatus
+                if (adminStatus) {
+                    launch {
+                        isCurrentUserOwner = try {
+                            com.example.ModerationManager.checkIsSuperAdmin(context)
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            false
+                        }
+                    }
+                    launch {
+                        targetUserRole = try {
+                            com.example.ModerationManager.fetchUserRole(context, userId)
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                    launch {
+                        try {
+                            if (com.example.security.DeviceBanManager.isUserInCachedBanList(userId)) {
+                                isTargetBanned = true
+                            } else {
+                                com.example.security.DeviceBanManager.adminListBans(context)
+                                    .onSuccess { list ->
+                                        if (list.any { it.userId.equals(userId, ignoreCase = true) }) {
+                                            isTargetBanned = true
+                                        }
+                                    }
+                            }
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {}
+                    }
                 }
             }
         }
@@ -321,6 +373,9 @@ fun UserProfileFeedScreen(
         val token = authedToken ?: "Bearer ${BuildConfig.SUPABASE_ANON_KEY}"
 
         // A. Fetch profile details from discoverable_profiles
+        var discoverableSucceededEmpty = false
+        var directProfileSucceededEmpty = false
+        var loadedAnyProfileRow = false
         try {
             val profileResp = withContext(Dispatchers.IO) {
                 SupabaseClient.api.getDiscoverableProfiles(
@@ -332,6 +387,13 @@ fun UserProfileFeedScreen(
             if (profileResp.isSuccessful) {
                 val p = profileResp.body()?.firstOrNull()
                 if (p != null) {
+                    loadedAnyProfileRow = true
+                    val activeBannedUntil = !p.banned_until.isNullOrBlank() && runCatching {
+                        java.time.Instant.parse(p.banned_until).isAfter(java.time.Instant.now())
+                    }.getOrDefault(true)
+                    if (p.is_banned == true || activeBannedUntil) {
+                        isTargetBanned = true
+                    }
                     currentProfileName = p.profile_name ?: p.username ?: currentProfileName
                     currentUsername = p.username ?: p.profile_name?.lowercase()?.replace(" ", "") ?: currentUsername
                     p.avatar_url?.let { if (it.isNotBlank()) currentAvatarUrl = it }
@@ -354,8 +416,16 @@ fun UserProfileFeedScreen(
                     if (!p.hobbies.isNullOrEmpty()) {
                         currentHobbies = p.hobbies
                     }
+                } else {
+                    discoverableSucceededEmpty = true
                 }
             } else {
+                if (profileResp.code() == 403) {
+                    val errBody = try { profileResp.errorBody()?.string() } catch (_: Exception) { null }
+                    if (com.example.security.DeviceBanManager.parseBanPayload(403, errBody) != null) {
+                        isTargetBanned = true
+                    }
+                }
                 Log.w("UserProfileFeed", "Failed to fetch profile: ${profileResp.code()} ${profileResp.message()}")
             }
 
@@ -372,12 +442,26 @@ fun UserProfileFeedScreen(
                     if (directResp.isSuccessful) {
                         val p = directResp.body()?.firstOrNull()
                         if (p != null) {
+                            loadedAnyProfileRow = true
+                            val activeBannedUntil = !p.banned_until.isNullOrBlank() && runCatching {
+                                java.time.Instant.parse(p.banned_until).isAfter(java.time.Instant.now())
+                            }.getOrDefault(true)
+                            if (p.is_banned == true || activeBannedUntil) {
+                                isTargetBanned = true
+                            }
                             if (!p.cover_url.isNullOrBlank()) currentCoverUrl = p.cover_url
                             if (!p.city.isNullOrBlank()) currentCity = p.city
                             if (!p.avatar_url.isNullOrBlank()) currentAvatarUrl = p.avatar_url
                             if (!p.profile_name.isNullOrBlank()) currentProfileName = p.profile_name
                             if (!p.username.isNullOrBlank()) currentUsername = p.username
                             if (!p.bio.isNullOrBlank()) currentBio = p.bio
+                        } else {
+                            directProfileSucceededEmpty = true
+                        }
+                    } else if (directResp.code() == 403) {
+                        val errBody = try { directResp.errorBody()?.string() } catch (_: Exception) { null }
+                        if (com.example.security.DeviceBanManager.parseBanPayload(403, errBody) != null) {
+                            isTargetBanned = true
                         }
                     }
                 } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -385,6 +469,9 @@ fun UserProfileFeedScreen(
                 } catch (t: Throwable) {
                     Log.e("UserProfileFeed", "Error fetching direct profile for cover and city", t)
                 }
+            }
+            if (!isSelfProfile && !loadedAnyProfileRow && discoverableSucceededEmpty && directProfileSucceededEmpty) {
+                isTargetUnavailable = true
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
@@ -677,13 +764,14 @@ fun UserProfileFeedScreen(
             .fillMaxSize()
             .background(funkyColors.bg)
     ) {
+        val isRestricted = restrictedOverlayMode != null
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .background(funkyColors.bg)
-                .then(if (isBlockedByTarget) Modifier.blur(20.dp) else Modifier),
-            userScrollEnabled = !isBlockedByTarget,
+                .then(if (isRestricted) Modifier.blur(22.dp) else Modifier),
+            userScrollEnabled = !isRestricted,
             contentPadding = PaddingValues(bottom = 36.dp)
         ) {
             // -----------------------------------------------------------------
@@ -2184,7 +2272,10 @@ fun UserProfileFeedScreen(
             com.example.ui.screens.home.dialogs.AdminBanUserDialog(
                 targetUserId = userId,
                 targetUserName = currentProfileName.ifBlank { currentUsername },
-                onDismiss = { showBanUserDialog = false }
+                targetRole = targetUserRole,
+                isViewerOwner = isCurrentUserOwner,
+                onDismiss = { showBanUserDialog = false },
+                onBanCompleted = { isTargetBanned = true }
             )
         }
 
@@ -2229,6 +2320,7 @@ fun UserProfileFeedScreen(
         if (showBlockConfirmDialog) {
             BlockUserConfirmDialog(
                 displayName = currentProfileName.ifBlank { "User" },
+                avatarUrl = currentAvatarUrl,
                 isBlocking = isBlockingUser,
                 onDismiss = { if (!isBlockingUser) showBlockConfirmDialog = false },
                 onConfirm = {
@@ -2258,9 +2350,30 @@ fun UserProfileFeedScreen(
             )
         }
 
-        if (isBlockedByTarget) {
+        if (restrictedOverlayMode != null) {
             BlockedProfileRibbonOverlay(
                 onBack = onBack,
+                mode = restrictedOverlayMode,
+                displayName = currentProfileName.ifBlank { null },
+                onUnblock = if (restrictedOverlayMode == com.example.ui.components.ProfileRestrictedMode.YOU_BLOCKED_USER) {
+                    {
+                        coroutineScope.launch {
+                            try {
+                                val res = BlockRepository.unblockUser(context, userId)
+                                res.onSuccess {
+                                    isBlockedWithPair = false
+                                    Toast.makeText(context, "$currentProfileName unblocked", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Could not unblock user.", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                Toast.makeText(context, "Could not unblock user.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                } else null,
                 modifier = Modifier.fillMaxSize()
             )
         }

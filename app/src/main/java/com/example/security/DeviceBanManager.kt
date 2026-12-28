@@ -29,8 +29,8 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class DeviceBanState(
-    val error: String,      // "account_banned" or "device_banned"
-    val scope: String,      // "account" or "device"
+    val error: String,      // "account_banned", "device_banned", "emulator", or "cloned"
+    val scope: String,      // "account", "device", "emulator", or "cloned"
     val reason: String? = null,
     val expiresAt: String? = null
 ) {
@@ -38,8 +38,24 @@ data class DeviceBanState(
         get() = scope.equals("device", ignoreCase = true) ||
             error.equals("device_banned", ignoreCase = true)
 
+    val isEmulatorBlock: Boolean
+        get() = scope.equals("emulator", ignoreCase = true) ||
+            error.equals("emulator_blocked", ignoreCase = true) ||
+            error.equals("emulator", ignoreCase = true)
+
+    val isClonedBlock: Boolean
+        get() = scope.equals("cloned", ignoreCase = true) ||
+            error.equals("cloned_app_blocked", ignoreCase = true) ||
+            error.equals("cloned", ignoreCase = true)
+
     val isPermanent: Boolean
         get() = expiresAt.isNullOrBlank()
+}
+
+enum class BanPermissionDecision {
+    ALLOWED,
+    OWNER_CANNOT_BE_BANNED,
+    ONLY_OWNERS_CAN_BAN_ADMINS
 }
 
 data class RegisterSignalsOutcome(
@@ -69,6 +85,7 @@ data class AdminBanRecord(
 
 object DeviceBanManager {
     private const val TAG = "DeviceBanManager"
+    const val FT_BAN_LOG_TAG = "FT_BAN"
     const val SUPPORT_EMAIL = CrashAndErrorReporter.SUPPORT_EMAIL
 
     private const val PREFS_NAME = "funkytalk_device_ban_prefs"
@@ -76,18 +93,67 @@ object DeviceBanManager {
     private const val DAILY_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-    private val appStartChecked = AtomicBoolean(false)
+    private val appStartCheckedForUid = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    private val checkInFlight = AtomicBoolean(false)
 
     private val _banState = MutableStateFlow<DeviceBanState?>(null)
     val banState: StateFlow<DeviceBanState?> = _banState.asStateFlow()
+
+    private val _cachedBannedUserIds = MutableStateFlow<Set<String>>(emptySet())
+    val cachedBannedUserIds: StateFlow<Set<String>> = _cachedBannedUserIds.asStateFlow()
+
+    fun isUserInCachedBanList(userId: String?): Boolean {
+        if (userId.isNullOrBlank()) return false
+        return _cachedBannedUserIds.value.contains(userId.lowercase())
+    }
 
     fun clearBanState() {
         _banState.value = null
     }
 
+    /**
+     * Resets per-session app-start check guards and cached admin ban list on logout
+     * or account switch so the next account is always freshly checked.
+     */
+    fun resetForLogout(clearActiveBanScreen: Boolean = false) {
+        appStartCheckedForUid.set(null)
+        checkInFlight.set(false)
+        _cachedBannedUserIds.value = emptySet()
+        if (clearActiveBanScreen) {
+            _banState.value = null
+        }
+    }
+
+    /**
+     * Resolves whether the logged-in staff user can ban [targetRole].
+     * - Nobody can ban an owner (`superadmin`).
+     * - Only owners (`superadmin`) can ban admins (`admin`).
+     */
+    fun evaluateBanPermission(
+        isViewerOwner: Boolean,
+        targetRole: String?
+    ): BanPermissionDecision {
+        return when (targetRole?.trim()?.lowercase()) {
+            "superadmin", "owner" -> BanPermissionDecision.OWNER_CANNOT_BE_BANNED
+            "admin" -> if (isViewerOwner) {
+                BanPermissionDecision.ALLOWED
+            } else {
+                BanPermissionDecision.ONLY_OWNERS_CAN_BAN_ADMINS
+            }
+            else -> BanPermissionDecision.ALLOWED
+        }
+    }
+
     fun activateBanAndSignOut(context: Context, state: DeviceBanState) {
-        _banState.value = state
         val appCtx = context.applicationContext ?: context
+        // Sign out of BOTH Firebase and Supabase immediately, then display the non-dismissible ban screen.
+        try {
+            com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
+        } catch (_: Throwable) {}
+        try {
+            SupabaseSessionManager.clearSession(appCtx)
+        } catch (_: Throwable) {}
+        _banState.value = state
         try {
             DeviceSessionRepository.triggerLocalSignOutForRevocation(
                 context = appCtx,
@@ -97,21 +163,35 @@ object DeviceBanManager {
     }
 
     /**
-     * Parses HTTP 403 account_banned / device_banned responses from Edge Functions or RPCs.
-     * Inspects both `error` and `code` JSON fields.
+     * Parses HTTP 403 account_banned / device_banned / emulator / cloned responses from Edge Functions or RPCs.
+     * Inspects `error`, `code`, and `scope` JSON fields.
      */
     fun parseBanPayload(httpCode: Int, rawBody: String?): DeviceBanState? {
         if (httpCode != 403 || rawBody.isNullOrBlank()) return null
         return try {
             val json = JSONObject(rawBody)
-            val err = json.optString("error", "").trim()
-            val code = json.optString("code", "").trim()
+            val err = json.optString("error", "").trim().lowercase()
+            val code = json.optString("code", "").trim().lowercase()
+            val rawScope = json.optNonBlank("scope")?.lowercase()
             val isAccountBan = err == "account_banned" || code == "account_banned"
             val isDeviceBan = err == "device_banned" || code == "device_banned"
-            if (!isAccountBan && !isDeviceBan) return null
+            val isEmulator = rawScope == "emulator" || err.contains("emulator") || code.contains("emulator")
+            val isCloned = rawScope == "cloned" || err.contains("cloned") || code.contains("cloned")
+            if (!isAccountBan && !isDeviceBan && !isEmulator && !isCloned) return null
 
-            val resolvedError = if (isDeviceBan) "device_banned" else "account_banned"
-            val scope = json.optNonBlank("scope") ?: if (isDeviceBan) "device" else "account"
+            val scope = when {
+                isEmulator -> "emulator"
+                isCloned -> "cloned"
+                rawScope != null -> rawScope
+                isDeviceBan -> "device"
+                else -> "account"
+            }
+            val resolvedError = when {
+                isEmulator -> "emulator_blocked"
+                isCloned -> "cloned_app_blocked"
+                isDeviceBan -> "device_banned"
+                else -> "account_banned"
+            }
             val reason = json.optNonBlank("reason")
             val expiresAt = json.optNonBlank("expires_at")
             DeviceBanState(
@@ -145,9 +225,13 @@ object DeviceBanManager {
                 )
             }
 
-            val scope = obj.optNonBlank("scope") ?: "account"
-            val err = obj.optNonBlank("error")
-                ?: if (scope.equals("device", ignoreCase = true)) "device_banned" else "account_banned"
+            val scope = (obj.optNonBlank("scope") ?: "account").lowercase()
+            val err = obj.optNonBlank("error") ?: when (scope) {
+                "device" -> "device_banned"
+                "emulator" -> "emulator_blocked"
+                "cloned" -> "cloned_app_blocked"
+                else -> "account_banned"
+            }
             val reason = obj.optNonBlank("reason")
             val expiresAt = obj.optNonBlank("expires_at")
 
@@ -173,11 +257,17 @@ object DeviceBanManager {
             val obj = extractFirstJsonObject(rawBody) ?: return null
             val accountBanned = obj.optBoolean("account_banned", false)
             if (!accountBanned) return null
-            val scope = obj.optNonBlank("scope") ?: "account"
+            val scope = (obj.optNonBlank("scope") ?: "account").lowercase()
             val reason = obj.optNonBlank("reason")
             val expiresAt = obj.optNonBlank("expires_at")
+            val resolvedError = when (scope) {
+                "device" -> "device_banned"
+                "emulator" -> "emulator_blocked"
+                "cloned" -> "cloned_app_blocked"
+                else -> "account_banned"
+            }
             DeviceBanState(
-                error = if (scope.equals("device", ignoreCase = true)) "device_banned" else "account_banned",
+                error = resolvedError,
                 scope = scope,
                 reason = reason,
                 expiresAt = expiresAt
@@ -188,53 +278,118 @@ object DeviceBanManager {
     }
 
     /**
-     * Runs once on app start when an authenticated session is stored:
-     * 1) Calls get_my_ban_status()
-     * 2) Calls register_device_signals() respecting the daily throttle
+     * Runs on app start and after account switch when an authenticated session is stored:
+     * 1) Calls register_device_signals(force = true) so device/emulator/cloned/account bans
+     *    are ALWAYS caught even for a 2nd account or after clearing app data.
+     * 2) Falls back to get_my_ban_status() if register_device_signals allowed the session.
      */
-    suspend fun checkAppStartBanAndSignals(context: Context) = withContext(Dispatchers.IO) {
+    /**
+     * Hydrates the `ban` section returned by `app_bootstrap` (same shape as `get_my_ban_status`).
+     * Returns true if the payload was valid (whether banned or clean).
+     */
+    suspend fun applyBootstrapBanStatusJson(
+        context: Context,
+        uid: String,
+        rawJson: String?
+    ): Boolean = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext ?: context
+        if (rawJson.isNullOrBlank()) return@withContext false
+        if (rawJson.trim() == "null") return@withContext true
+        val banned = parseMyBanStatusResponse(rawJson)
+        if (banned != null) {
+            appStartCheckedForUid.set(uid)
+            activateBanAndSignOut(appCtx, banned)
+        }
+        true
+    }
+
+    suspend fun checkBanStatusFallback(context: Context) = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext ?: context
         if (_banState.value != null) return@withContext
-        if (!SupabaseSessionManager.hasStoredAccount(appCtx)) return@withContext
-        if (!appStartChecked.compareAndSet(false, true)) return@withContext
-
+        val uid = SupabaseSessionManager.ensureActiveSession(appCtx) ?: return@withContext
+        val auth = SupabaseSessionManager.getAuthenticatedBearerToken(appCtx) ?: return@withContext
         try {
-            val uid = SupabaseSessionManager.ensureActiveSession(appCtx)
-            if (_banState.value != null || uid.isNullOrBlank()) return@withContext
-
-            val auth = SupabaseSessionManager.getAuthenticatedBearerToken(appCtx) ?: return@withContext
-            try {
-                val statusRes = SupabaseClient.api.getMyBanStatusRpc(auth = auth, body = emptyMap())
-                if (statusRes.isSuccessful) {
-                    val banned = parseMyBanStatusResponse(statusRes.body()?.string())
-                    if (banned != null) {
-                        activateBanAndSignOut(appCtx, banned)
-                        return@withContext
-                    }
-                } else if (statusRes.code() == 403) {
-                    val errStr = try { statusRes.errorBody()?.string() } catch (_: Exception) { null }
-                    parseBanPayload(403, errStr)?.let { banned ->
-                        activateBanAndSignOut(appCtx, banned)
-                        return@withContext
-                    }
+            val statusRes = SupabaseClient.api.getMyBanStatusRpc(auth = auth, body = emptyMap())
+            if (statusRes.isSuccessful) {
+                val banned = parseMyBanStatusResponse(statusRes.body()?.string())
+                if (banned != null) {
+                    appStartCheckedForUid.set(uid)
+                    activateBanAndSignOut(appCtx, banned)
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "get_my_ban_status note: ${e.javaClass.simpleName}")
+            } else if (statusRes.code() == 403) {
+                val errStr = try { statusRes.errorBody()?.string() } catch (_: Exception) { null }
+                parseBanPayload(403, errStr)?.let { banned ->
+                    appStartCheckedForUid.set(uid)
+                    activateBanAndSignOut(appCtx, banned)
                 }
-            }
-
-            if (_banState.value == null) {
-                registerDeviceSignals(appCtx, force = false)
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            if (BuildConfig.DEBUG) {
-                Log.d(TAG, "checkAppStartBanAndSignals error: ${e.javaClass.simpleName}")
+            Log.d(FT_BAN_LOG_TAG, "get_my_ban_status note: ${e.javaClass.simpleName}")
+        }
+    }
+
+    suspend fun checkAppStartBanAndSignals(
+        context: Context,
+        skipBanStatusRpc: Boolean = false
+    ) = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext ?: context
+        if (_banState.value != null) return@withContext
+        if (!SupabaseSessionManager.hasStoredAccount(appCtx)) return@withContext
+
+        val uid = SupabaseSessionManager.ensureActiveSession(appCtx)
+        if (_banState.value != null || uid.isNullOrBlank()) return@withContext
+        if (appStartCheckedForUid.get() == uid) return@withContext
+        if (!checkInFlight.compareAndSet(false, true)) return@withContext
+
+        try {
+            val auth = SupabaseSessionManager.getAuthenticatedBearerToken(appCtx) ?: return@withContext
+
+            // Always call register_device_signals(force = true) FIRST so device bans catch 2nd accounts too.
+            val signalOutcome = registerDeviceSignals(
+                context = appCtx,
+                force = true,
+                bearerAuthOverride = auth,
+                userIdOverride = uid
+            )
+            if (!signalOutcome.allowed || _banState.value != null) {
+                appStartCheckedForUid.set(uid)
+                return@withContext
             }
+
+            if (!skipBanStatusRpc) {
+                try {
+                    val statusRes = SupabaseClient.api.getMyBanStatusRpc(auth = auth, body = emptyMap())
+                    if (statusRes.isSuccessful) {
+                        val banned = parseMyBanStatusResponse(statusRes.body()?.string())
+                        if (banned != null) {
+                            appStartCheckedForUid.set(uid)
+                            activateBanAndSignOut(appCtx, banned)
+                            return@withContext
+                        }
+                    } else if (statusRes.code() == 403) {
+                        val errStr = try { statusRes.errorBody()?.string() } catch (_: Exception) { null }
+                        parseBanPayload(403, errStr)?.let { banned ->
+                            appStartCheckedForUid.set(uid)
+                            activateBanAndSignOut(appCtx, banned)
+                            return@withContext
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Log.d(FT_BAN_LOG_TAG, "get_my_ban_status note: ${e.javaClass.simpleName}")
+                }
+            }
+
+            appStartCheckedForUid.set(uid)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.d(FT_BAN_LOG_TAG, "checkAppStartBanAndSignals error: ${e.javaClass.simpleName}")
+        } finally {
+            checkInFlight.set(false)
         }
     }
 
@@ -286,7 +441,9 @@ object DeviceBanManager {
             )
 
             if (response.isSuccessful) {
-                val outcome = parseRegisterSignalsResponse(response.body()?.string())
+                val rawBody = response.body()?.string()
+                Log.d(FT_BAN_LOG_TAG, "register_device_signals force=$force uid=$uid raw=$rawBody")
+                val outcome = parseRegisterSignalsResponse(rawBody)
                 if (!outcome.allowed && outcome.banState != null) {
                     activateBanAndSignOut(appCtx, outcome.banState)
                 } else {
@@ -295,6 +452,7 @@ object DeviceBanManager {
                 return@withContext outcome
             } else {
                 val errBody = try { response.errorBody()?.string() } catch (_: Exception) { null }
+                Log.d(FT_BAN_LOG_TAG, "register_device_signals HTTP ${response.code()} force=$force uid=$uid err=$errBody")
                 val ban = parseBanPayload(response.code(), errBody)
                 if (ban != null) {
                     activateBanAndSignOut(appCtx, ban)
@@ -305,16 +463,11 @@ object DeviceBanManager {
                         banState = ban
                     )
                 }
-                if (BuildConfig.DEBUG) {
-                    Log.w(TAG, "register_device_signals HTTP ${response.code()}")
-                }
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            if (BuildConfig.DEBUG) {
-                Log.w(TAG, "register_device_signals exception: ${e.javaClass.simpleName}")
-            }
+            Log.d(FT_BAN_LOG_TAG, "register_device_signals exception: ${e.javaClass.simpleName}")
         }
         RegisterSignalsOutcome(allowed = true, blocked = false, wouldBlock = false)
     }
@@ -400,7 +553,9 @@ object DeviceBanManager {
 
             val response = SupabaseClient.api.adminListBansRpc(auth = auth, body = emptyMap())
             if (response.isSuccessful) {
-                Result.success(parseAdminBanList(response.body()?.string()))
+                val list = parseAdminBanList(response.body()?.string())
+                _cachedBannedUserIds.value = list.map { it.userId.lowercase() }.toSet()
+                Result.success(list)
             } else {
                 val errBody = try { response.errorBody()?.string() } catch (_: Exception) { null }
                 Result.failure(IllegalStateException(formatAdminBanError(errBody, response.code())))
@@ -423,6 +578,7 @@ object DeviceBanManager {
                 body = mapOf("p_target_user_id" to targetUserId)
             )
             if (response.isSuccessful) {
+                _cachedBannedUserIds.value = _cachedBannedUserIds.value - targetUserId.lowercase()
                 Result.success(Unit)
             } else {
                 val errBody = try { response.errorBody()?.string() } catch (_: Exception) { null }
@@ -539,12 +695,16 @@ object DeviceBanManager {
         }
         val combined = "$message $raw".lowercase()
         return when {
+            combined.contains("owner_required") ->
+                "Only owners can do this"
+            combined.contains("cannot_ban_owner") ->
+                "Owner accounts cannot be banned"
+            combined.contains("cannot_ban_admin") ->
+                "Only owners can ban admins"
             combined.contains("admin_required") ->
                 "Admin permission is required for this action."
             combined.contains("cannot_ban_self") ->
                 "You cannot ban your own account."
-            combined.contains("cannot_ban_admin") ->
-                "Admin and superadmin accounts cannot be banned."
             combined.contains("nothing_to_ban") ->
                 "Enable at least one ban target (account or device)."
             combined.contains("target_user_not_found") ->

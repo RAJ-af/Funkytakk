@@ -28,7 +28,14 @@ object NotificationsManager {
     private var currentUserId: String? = null
     private var isListening = false
 
-    fun init(context: Context) {
+    fun init(context: Context, fetchImmediately: Boolean = true) {
+        val uid = SupabaseSessionManager.getUserId(context)
+        if (!uid.isNullOrBlank() && uid != currentUserId) {
+            _notifications.value = emptyList()
+            _unreadCount.value = 0
+            currentUserId = uid
+            VoiceRoomRealtimeManager.subscribeUserNotifications(uid)
+        }
         if (!isListening) {
             isListening = true
             scope.launch {
@@ -48,7 +55,18 @@ object NotificationsManager {
                 }
             }
         }
-        fetchNotifications(context)
+        if (fetchImmediately) {
+            fetchNotifications(context)
+        }
+    }
+
+    fun applyBootstrapUnreadCount(uid: String?, count: Int) {
+        if (!uid.isNullOrBlank() && uid != currentUserId) {
+            _notifications.value = emptyList()
+            currentUserId = uid
+            VoiceRoomRealtimeManager.subscribeUserNotifications(uid)
+        }
+        _unreadCount.value = count.coerceAtLeast(0)
     }
 
     fun clear() {

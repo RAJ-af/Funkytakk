@@ -390,6 +390,24 @@ object AchievementsChestReferralRepository {
         }
     }
 
+    fun applyBootstrapChestsJson(rawJson: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        if (trimmed == "null") return true
+        val parsed = Step2GamificationParser.parseMyChests(trimmed) ?: return false
+        _chestsState.value = parsed
+        return true
+    }
+
+    fun applyBootstrapReferralJson(rawJson: String?): Boolean {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        if (trimmed == "null") return true
+        val parsed = Step2GamificationParser.parseMyReferral(trimmed) ?: return false
+        _referralInfo.value = parsed
+        return true
+    }
+
     suspend fun refreshMyChests(context: Context): ChestsState {
         return try {
             val loaded = withContext(Dispatchers.IO) {

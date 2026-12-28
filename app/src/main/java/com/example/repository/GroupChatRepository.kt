@@ -737,74 +737,104 @@ object GroupChatRepository {
                     mResp.body().orEmpty().mapNotNull { it.group_id.trim().takeIf { id -> id.isNotBlank() } }.toSet()
                 } else emptySet()
             }.getOrDefault(emptySet())
-            val db = database ?: return@withContext
-            val validIds = mutableListOf<String>()
-
-            for (row in rows) {
-                val gid = row.group_id.trim()
-                if (gid.isBlank()) continue
-                validIds.add(gid)
-
-                val existing = db.groupConversationDao().getGroup(gid)
-                val status = row.my_status?.lowercase() ?: "joined"
-                val joinedCount = (row.joined_count ?: existing?.memberCount ?: 1).coerceAtLeast(1)
-                val mutedEpoch = parseIsoTimestampToMillis(row.muted_until)
-                val createdMillis = parseIsoTimestampToMillis(row.created_at) ?: existing?.createdAt ?: System.currentTimeMillis()
-
-                val defaultPreview = when (status) {
-                    "invited" -> "Invited to join group"
-                    "requested" -> "Waiting for admin approval"
-                    else -> "End-to-end encrypted group chat"
-                }
-
-                val localConv = LocalGroupConversation(
-                    id = gid,
-                    name = row.name.ifBlank { existing?.name ?: "Group Chat" },
-                    description = existing?.description.orEmpty(),
-                    avatarUrl = row.avatar_url.orEmpty().ifBlank { existing?.avatarUrl.orEmpty() },
-                    createdBy = existing?.createdBy.orEmpty(),
-                    isCreator = existing?.isCreator ?: false,
-                    myRole = row.my_role ?: existing?.myRole ?: "member",
-                    myStatus = status,
-                    memberCount = joinedCount,
-                    pendingRequestsCount = existing?.pendingRequestsCount ?: 0,
-                    mutedUntil = mutedEpoch,
-                    notifyLevel = row.notify_level ?: existing?.notifyLevel ?: "all",
-                    mediaAutoDownload = existing?.mediaAutoDownload ?: true,
-                    whoCanSend = row.who_can_send ?: existing?.whoCanSend ?: "everyone",
-                    whoCanEditInfo = existing?.whoCanEditInfo ?: "admins",
-                    whoCanAddMembers = existing?.whoCanAddMembers ?: "admins",
-                    approveNewMembers = existing?.approveNewMembers ?: false,
-                    showJoinNotifications = existing?.showJoinNotifications ?: true,
-                    disappearingSeconds = row.disappearing_seconds ?: existing?.disappearingSeconds ?: 0,
-                    memberListVisibility = existing?.memberListVisibility ?: "members",
-                    lastMessageText = existing?.lastMessageText?.takeIf {
-                        it.isNotBlank() &&
-                            !(status == "joined" && (it == "Invited to join group" || it == "Waiting for admin approval"))
-                    } ?: defaultPreview,
-                    lastMessageSenderName = existing?.lastMessageSenderName.orEmpty(),
-                    lastMessageTime = existing?.lastMessageTime ?: createdMillis,
-                    unreadCount = existing?.unreadCount ?: 0,
-                    hasUnreadMention = (existing?.hasUnreadMention == true) || unreadMentionGroupIds.contains(gid),
-                    lastSyncedEventAt = existing?.lastSyncedEventAt.orEmpty(),
-                    createdAt = createdMillis
-                )
-                db.groupConversationDao().insertOrUpdate(localConv)
-
-                if (status == "joined") {
-                    VoiceRoomRealtimeManager.subscribeGroupRealtime(gid)
-                }
-            }
-
-            if (validIds.isEmpty()) {
-                db.groupConversationDao().deleteAllGroups()
-            } else {
-                db.groupConversationDao().deleteGroupsNotIn(validIds)
-            }
-            VoiceRoomRealtimeManager.subscribeGroupInbox(myUserId)
+            persistGroupRows(myUserId, rows, unreadMentionGroupIds)
         } catch (e: Exception) {
             Log.e(TAG, "Error in syncUserGroups (get_my_groups)", e)
         }
+    }
+
+    /**
+     * Hydrates the `groups` section returned by `app_bootstrap` (same shape as `get_my_groups`).
+     */
+    suspend fun applyBootstrapGroupsJson(context: Context, myUserId: String, rawJson: String?): Boolean = withContext(Dispatchers.IO) {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isBlank()) return@withContext false
+        if (myUserId.isBlank()) return@withContext false
+        if (trimmed == "null") {
+            persistGroupRows(myUserId, emptyList(), emptySet())
+            return@withContext true
+        }
+        return@withContext try {
+            val listType = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.MyGroupRow::class.java)
+            val adapter = com.example.data.AppBootstrapHelper.moshi.adapter<List<com.example.MyGroupRow>>(listType)
+            val rows = adapter.fromJson(trimmed) ?: return@withContext false
+            persistGroupRows(myUserId, rows, emptySet())
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun persistGroupRows(
+        myUserId: String,
+        rows: List<com.example.MyGroupRow>,
+        unreadMentionGroupIds: Set<String>
+    ) {
+        val db = database ?: return
+        val validIds = mutableListOf<String>()
+
+        for (row in rows) {
+            val gid = row.group_id.trim()
+            if (gid.isBlank()) continue
+            validIds.add(gid)
+
+            val existing = db.groupConversationDao().getGroup(gid)
+            val status = row.my_status?.lowercase() ?: "joined"
+            val joinedCount = (row.joined_count ?: existing?.memberCount ?: 1).coerceAtLeast(1)
+            val mutedEpoch = parseIsoTimestampToMillis(row.muted_until)
+            val createdMillis = parseIsoTimestampToMillis(row.created_at) ?: existing?.createdAt ?: System.currentTimeMillis()
+
+            val defaultPreview = when (status) {
+                "invited" -> "Invited to join group"
+                "requested" -> "Waiting for admin approval"
+                else -> "End-to-end encrypted group chat"
+            }
+
+            val localConv = LocalGroupConversation(
+                id = gid,
+                name = row.name.ifBlank { existing?.name ?: "Group Chat" },
+                description = existing?.description.orEmpty(),
+                avatarUrl = row.avatar_url.orEmpty().ifBlank { existing?.avatarUrl.orEmpty() },
+                createdBy = existing?.createdBy.orEmpty(),
+                isCreator = existing?.isCreator ?: false,
+                myRole = row.my_role ?: existing?.myRole ?: "member",
+                myStatus = status,
+                memberCount = joinedCount,
+                pendingRequestsCount = existing?.pendingRequestsCount ?: 0,
+                mutedUntil = mutedEpoch,
+                notifyLevel = row.notify_level ?: existing?.notifyLevel ?: "all",
+                mediaAutoDownload = existing?.mediaAutoDownload ?: true,
+                whoCanSend = row.who_can_send ?: existing?.whoCanSend ?: "everyone",
+                whoCanEditInfo = existing?.whoCanEditInfo ?: "admins",
+                whoCanAddMembers = existing?.whoCanAddMembers ?: "admins",
+                approveNewMembers = existing?.approveNewMembers ?: false,
+                showJoinNotifications = existing?.showJoinNotifications ?: true,
+                disappearingSeconds = row.disappearing_seconds ?: existing?.disappearingSeconds ?: 0,
+                memberListVisibility = existing?.memberListVisibility ?: "members",
+                lastMessageText = existing?.lastMessageText?.takeIf {
+                    it.isNotBlank() &&
+                        !(status == "joined" && (it == "Invited to join group" || it == "Waiting for admin approval"))
+                } ?: defaultPreview,
+                lastMessageSenderName = existing?.lastMessageSenderName.orEmpty(),
+                lastMessageTime = existing?.lastMessageTime ?: createdMillis,
+                unreadCount = existing?.unreadCount ?: 0,
+                hasUnreadMention = (existing?.hasUnreadMention == true) || unreadMentionGroupIds.contains(gid),
+                lastSyncedEventAt = existing?.lastSyncedEventAt.orEmpty(),
+                createdAt = createdMillis
+            )
+            db.groupConversationDao().insertOrUpdate(localConv)
+
+            if (status == "joined") {
+                VoiceRoomRealtimeManager.subscribeGroupRealtime(gid)
+            }
+        }
+
+        if (validIds.isEmpty()) {
+            db.groupConversationDao().deleteAllGroups()
+        } else {
+            db.groupConversationDao().deleteGroupsNotIn(validIds)
+        }
+        VoiceRoomRealtimeManager.subscribeGroupInbox(myUserId)
     }
 
     /**

@@ -73,8 +73,8 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         try {
             viewModel.fetchSupabaseProfiles(context)
-            com.example.NotificationsManager.init(context)
-            com.example.SupportChatManager.init(context)
+            com.example.NotificationsManager.init(context, fetchImmediately = false)
+            com.example.SupportChatManager.ensureListening(context)
             com.example.repository.GroupChatRepository.init(context)
             val prefs = context.getSharedPreferences("funky_talk_prefs", android.content.Context.MODE_PRIVATE)
             val savedCode = prefs.getString("pending_group_invite_code", null)
@@ -89,16 +89,8 @@ fun HomeScreen(
     var showCreateRoomBottomSheet by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
-    var myModerationStatus by remember { mutableStateOf<com.example.MyModerationStatus?>(null) }
+    val myModerationStatus by viewModel.myModerationStatus.collectAsState()
     val homeScope = rememberCoroutineScope()
-
-    LaunchedEffect(Unit) {
-        try {
-            myModerationStatus = com.example.ModerationManager.fetchMyModerationStatus(context)
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (_: Throwable) {}
-    }
 
     LaunchedEffect(openCreateRoomTrigger) {
         if (openCreateRoomTrigger) {
@@ -833,7 +825,8 @@ fun HomeScreen(
                             hubAvailability = hubAvailability,
                             onOpenStoryViewer = { uid -> activeStoryAuthorUid = uid },
                             onOpenCreateStory = { showCreateStorySheet = true },
-                            onOpenNoteEditor = { showNoteEditorSheet = true }
+                            onOpenNoteEditor = { showNoteEditorSheet = true },
+                            onOpenProfile = { activeTab = "profile" }
                         )
                     }
                     "discover", "rooms" -> {
@@ -1076,14 +1069,15 @@ fun HomeScreen(
         var referralPromptDismissedInSession by remember(currentUserId) { mutableStateOf(false) }
         LaunchedEffect(currentUserId) {
             if (currentUserId.isNotBlank() && currentUserId != "guest") {
-                com.example.repository.AchievementsChestReferralRepository.refreshMyReferral(context)
-                com.example.repository.AchievementsChestReferralRepository.refreshMyChests(context)
-                com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(context)
-            }
-        }
-        LaunchedEffect(activeTab, currentUserId) {
-            if (activeTab == "home" && currentUserId.isNotBlank() && currentUserId != "guest") {
-                com.example.repository.MissionsAndPassRepository.refreshMissionsAndPass(context)
+                com.example.data.AppBootstrapManager.runExtraBootstrap(
+                    context = context,
+                    sections = listOf(
+                        com.example.data.AppBootstrapHelper.SEC_REFERRAL,
+                        com.example.data.AppBootstrapHelper.SEC_CHESTS,
+                        com.example.data.AppBootstrapHelper.SEC_MISSIONS
+                    ),
+                    authViewModel = viewModel
+                )
             }
         }
         val showOnboardingReferralPrompt = currentUserId.isNotBlank() &&
@@ -1240,7 +1234,7 @@ fun HomeScreen(
                     onClick = {
                         homeScope.launch {
                             try {
-                                myModerationStatus = com.example.ModerationManager.fetchMyModerationStatus(context)
+                                viewModel.refreshModerationStatusOnly(context)
                             } catch (ce: kotlinx.coroutines.CancellationException) {
                                 throw ce
                             } catch (_: Throwable) {}

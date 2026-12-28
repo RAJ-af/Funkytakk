@@ -316,8 +316,10 @@ fun ModerationReviewDialog(
     // Revocation state
     var revokeTargetUserId by remember { mutableStateOf<String?>(null) }
     var showRevokeConfirmDialog by remember { mutableStateOf(false) }
+    var reportQueueRefreshSignal by remember { mutableIntStateOf(0) }
 
     fun fetchAllData() {
+        reportQueueRefreshSignal += 1
         isLoading = true
         errorMessage = null
         scope.launch(Dispatchers.IO) {
@@ -604,6 +606,7 @@ fun ModerationReviewDialog(
                                 onReportClick = { reportId ->
                                     activeReportDetailId = reportId
                                 },
+                                refreshSignal = reportQueueRefreshSignal,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -1399,7 +1402,17 @@ private fun AdminModerationActionDialog(
                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                     onActionApplied()
                                 }.onFailure { e ->
-                                    Toast.makeText(context, com.example.util.ErrorMapper.map(e), Toast.LENGTH_LONG).show()
+                                    val msg = e.message
+                                    if (ModerationManager.isReportNotFoundError(msg)) {
+                                        Toast.makeText(
+                                            context,
+                                            ModerationManager.REPORT_NOT_AVAILABLE_MESSAGE,
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        onActionApplied()
+                                    } else {
+                                        Toast.makeText(context, com.example.util.ErrorMapper.map(e), Toast.LENGTH_LONG).show()
+                                    }
                                 }
                             }
                         },
