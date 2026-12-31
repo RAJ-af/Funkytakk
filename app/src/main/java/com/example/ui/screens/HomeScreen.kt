@@ -247,6 +247,7 @@ fun HomeScreen(
     }
 
     LaunchedEffect(Unit) {
+        com.example.voice.AgoraVoiceEngine.preWarm(context.applicationContext)
         com.example.hub.GameHubRepository.resumedToGame.collect {
             activeTab = "games"
         }
@@ -798,9 +799,28 @@ fun HomeScreen(
                                 if (!isOnline) {
                                     Toast.makeText(context, com.example.util.ErrorMapper.MSG_OFFLINE, Toast.LENGTH_SHORT).show()
                                 } else {
-                                    Toast.makeText(context, "Welcome to ${room.title}! Connecting audio...", Toast.LENGTH_LONG).show()
                                     val myRole = if (room.hostId == currentUserId) "speaker" else "listener"
-                                    viewModel.joinRoom(room.id, room.title, context, role = myRole, hostId = room.hostId)
+                                    val seed = com.example.ActiveRoomSeed(
+                                        roomId = room.id,
+                                        title = room.title,
+                                        description = room.subtitle,
+                                        language = room.language,
+                                        countryCode = room.flagCode,
+                                        hostId = room.hostId,
+                                        tag = room.tag,
+                                        speakingCount = room.speakingCount,
+                                        listeningCount = room.listeningCount,
+                                        previewAvatars = room.avatars,
+                                        previewAvatarUserIds = room.avatarUserIds
+                                    )
+                                    viewModel.joinRoom(
+                                        roomId = room.id,
+                                        title = room.title,
+                                        context = context,
+                                        role = myRole,
+                                        hostId = room.hostId,
+                                        seed = seed
+                                    )
                                     onRoomClick()
                                 }
                             },

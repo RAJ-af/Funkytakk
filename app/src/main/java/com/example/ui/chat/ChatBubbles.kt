@@ -407,24 +407,33 @@ fun MessageMeta(
         outgoing -> c.textSecondaryOut
         else -> c.textSecondary
     }
-    val tick = if (onMedia) Color.White else if (status == MessageStatus.Read) c.tickRead else base
+    val targetTickColor = if (onMedia) Color.White else if (status == MessageStatus.Read) c.tickRead else base
+    val tick by animateColorAsState(
+        targetValue = targetTickColor,
+        animationSpec = tween(if (reduceMotion) 0 else 180, easing = FastOutSlowInEasing),
+        label = "tickColor"
+    )
 
-    var sawSending by remember { mutableStateOf(status == MessageStatus.Sending) }
+    var prevStatus by remember { mutableStateOf(status) }
     val tickScale = remember { Animatable(1f) }
     LaunchedEffect(status, reduceMotion) {
-        if (status == MessageStatus.Sending) {
-            sawSending = true
-        } else if (sawSending && (status == MessageStatus.Sent || status == MessageStatus.Delivered || status == MessageStatus.Read)) {
-            sawSending = false
+        val advanced = outgoing && (
+            (prevStatus == MessageStatus.Sending && (status == MessageStatus.Sent || status == MessageStatus.Delivered || status == MessageStatus.Read)) ||
+                (prevStatus == MessageStatus.Sent && (status == MessageStatus.Delivered || status == MessageStatus.Read)) ||
+                (prevStatus == MessageStatus.Delivered && status == MessageStatus.Read)
+            )
+        if (outgoing && (status == MessageStatus.Delivered || status == MessageStatus.Read) && status != prevStatus) {
+            android.util.Log.i("FT_TRACE", "delivered[4/4] tick_render status=$status prev=$prevStatus onMedia=$onMedia")
+        }
+        prevStatus = status
+        if (advanced) {
             if (!reduceMotion) {
-                tickScale.snapTo(0.72f)
-                tickScale.animateTo(1.24f, tween(95))
-                tickScale.animateTo(1.0f, tween(115))
+                tickScale.snapTo(0.76f)
+                tickScale.animateTo(1.20f, tween(90, easing = FastOutSlowInEasing))
+                tickScale.animateTo(1.0f, tween(120, easing = FastOutSlowInEasing))
             } else {
                 tickScale.snapTo(1f)
             }
-        } else if (status == MessageStatus.Failed) {
-            sawSending = false
         }
     }
 
@@ -467,9 +476,9 @@ fun MessageMeta(
 @Composable
 fun TickMark(double: Boolean, color: Color, modifier: Modifier = Modifier) {
     if (double) {
-        ChatIconDoubleTick(modifier = modifier.size(16.dp), tint = color)
+        ChatIconDoubleTick(modifier = modifier.size(width = 18.dp, height = 13.dp), tint = color)
     } else {
-        ChatIconSingleTick(modifier = modifier.size(12.dp), tint = color)
+        ChatIconSingleTick(modifier = modifier.size(width = 13.dp, height = 13.dp), tint = color)
     }
 }
 

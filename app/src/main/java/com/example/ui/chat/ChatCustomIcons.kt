@@ -151,32 +151,36 @@ fun ChatIconPause(modifier: Modifier = Modifier.size(18.dp), tint: Color = Color
 }
 
 @Composable
-fun ChatIconDoubleTick(modifier: Modifier = Modifier.size(16.dp), tint: Color = Color(0xFF2F6FDE)) {
+fun ChatIconDoubleTick(modifier: Modifier = Modifier.size(width = 18.dp, height = 13.dp), tint: Color = Color(0xFF2F6FDE)) {
     Canvas(modifier = modifier) {
-        val s = size.height / 11f
-        val sw = 1.6.dp.toPx()
+        val s = minOf(size.width / 16.5f, size.height / 11f)
+        val sw = 1.55.dp.toPx()
+        val ox = (size.width - 15.8f * s) * 0.5f
+        val oy = (size.height - 10.5f * s) * 0.5f
         fun drawCheck(dx: Float) {
             val p = Path().apply {
-                moveTo(dx + 1f * s, 6f * s)
-                lineTo(dx + 4.2f * s, 9.2f * s)
-                lineTo(dx + 10.2f * s, 2f * s)
+                moveTo(ox + dx + 0.8f * s, oy + 5.8f * s)
+                lineTo(ox + dx + 3.9f * s, oy + 9.0f * s)
+                lineTo(ox + dx + 10.2f * s, oy + 1.8f * s)
             }
             drawPath(p, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
         drawCheck(0f)
-        drawCheck(5f * s)
+        drawCheck(4.8f * s)
     }
 }
 
 @Composable
-fun ChatIconSingleTick(modifier: Modifier = Modifier.size(12.dp), tint: Color = Color(0xFF6B6B66)) {
+fun ChatIconSingleTick(modifier: Modifier = Modifier.size(width = 13.dp, height = 13.dp), tint: Color = Color(0xFF6B6B66)) {
     Canvas(modifier = modifier) {
-        val s = size.height / 11f
-        val sw = 1.6.dp.toPx()
+        val s = minOf(size.width / 11.5f, size.height / 11f)
+        val sw = 1.55.dp.toPx()
+        val ox = (size.width - 10.8f * s) * 0.5f
+        val oy = (size.height - 10.5f * s) * 0.5f
         val p = Path().apply {
-            moveTo(1f * s, 6f * s)
-            lineTo(4.2f * s, 9.2f * s)
-            lineTo(10.2f * s, 2f * s)
+            moveTo(ox + 0.8f * s, oy + 5.8f * s)
+            lineTo(ox + 3.9f * s, oy + 9.0f * s)
+            lineTo(ox + 10.2f * s, oy + 1.8f * s)
         }
         drawPath(p, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }

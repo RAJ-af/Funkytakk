@@ -311,7 +311,7 @@ internal fun VoiceRoomDrawerAndGroupOverlay(
                     onJoiningChange(false)
                     res.onSuccess { joinedRes ->
                         onJoinStatusChange(joinedRes.status)
-                        GroupChatRepository.syncUserGroups(context)
+                        GroupChatRepository.syncUserGroups(context, force = true)
                         if (joinedRes.status.equals("joined", ignoreCase = true)) {
                             val targetGroup = combinedMyGroups.find { it.id == held.groupId } ?: LocalGroupConversation(
                                 id = held.groupId,
@@ -471,9 +471,8 @@ internal fun VoiceRoomSuspensionAndLeaveDialogs(
                     withContext(Dispatchers.Main) {
                         onRoomEnded()
                     }
-                    AgoraVoiceManager.leaveChannel()
-                    AgoraVoiceManager.muteLocalAudioStream(true)
                     viewModel?.setMicEnabled(false)
+                    viewModel?.endVoiceSession()
                     viewModel?.endActiveVoiceRoom(context) {}
                     var summary: RoomEndSummaryResponse? = null
                     for (retry in 1..3) {

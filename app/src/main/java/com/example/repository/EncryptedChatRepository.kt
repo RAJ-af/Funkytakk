@@ -486,8 +486,13 @@ object EncryptedChatRepository : AblyManager.IncomingMessageHandler {
     }
 
     override suspend fun onAblyAckReceived(cid: String, senderId: String) {
-        if (cid.isBlank()) return
+        if (cid.isBlank()) {
+            Log.i("FT_TRACE", "delivered[2/4] db_update DROP reason=blank_cid")
+            return
+        }
+        val cidShort = cid.take(8)
         val normSender = com.example.realtime.AblyProtocolHelper.normalizeUid(senderId)
+        var optimisticMatched = false
         _optimisticMessages.update { list ->
             list.map { msg ->
                 if ((msg.id == cid || msg.clientId == cid) &&
@@ -497,23 +502,45 @@ object EncryptedChatRepository : AblyManager.IncomingMessageHandler {
                         LocalMessageStatus.DELIVERED
                     )
                 ) {
+                    optimisticMatched = true
                     msg.copy(status = LocalMessageStatus.DELIVERED, failReason = null)
                 } else {
                     msg
                 }
             }
         }
-        val db = database ?: return
-        val existing = db.messageDao().getMessage(cid) ?: db.messageDao().getMessageByClientId(cid) ?: return
+        val db = database ?: run {
+            Log.i("FT_TRACE", "delivered[2/4] db_update DROP cid=$cidShort reason=db_null optimisticMatched=$optimisticMatched")
+            return
+        }
+        val existing = db.messageDao().getMessage(cid) ?: db.messageDao().getMessageByClientId(cid) ?: run {
+            Log.i("FT_TRACE", "delivered[2/4] db_update DROP cid=$cidShort reason=row_not_found optimisticMatched=$optimisticMatched")
+            return
+        }
         val normRecip = com.example.realtime.AblyProtocolHelper.normalizeUid(existing.recipientId)
-        if (existing.isOutgoing && (normRecip.isBlank() || normSender.isBlank() || normRecip == normSender)) {
-            if (com.example.realtime.AblyProtocolHelper.canAdvanceOutgoingStatus(
-                    existing.status,
-                    LocalMessageStatus.DELIVERED
+        val peerMatches = normRecip.isBlank() || normSender.isBlank() || normRecip == normSender
+        if (existing.isOutgoing && peerMatches) {
+            val canAdvance = com.example.realtime.AblyProtocolHelper.canAdvanceOutgoingStatus(
+                existing.status,
+                LocalMessageStatus.DELIVERED
+            )
+            if (canAdvance) {
+                val rows = db.messageDao().markDelivered(cid)
+                Log.i(
+                    "FT_TRACE",
+                    "delivered[2/4] db_update OK cid=$cidShort prevStatus=${existing.status} rows=$rows optimisticMatched=$optimisticMatched"
                 )
-            ) {
-                db.messageDao().markDelivered(cid)
+            } else {
+                Log.i(
+                    "FT_TRACE",
+                    "delivered[2/4] db_update SKIP cid=$cidShort reason=no_advance prevStatus=${existing.status} optimisticMatched=$optimisticMatched"
+                )
             }
+        } else {
+            Log.i(
+                "FT_TRACE",
+                "delivered[2/4] db_update DROP cid=$cidShort reason=mismatch isOutgoing=${existing.isOutgoing} peerMatches=$peerMatches"
+            )
         }
     }
 

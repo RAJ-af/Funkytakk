@@ -745,7 +745,7 @@ object DriveBackupEngine {
             // Attach restored group chats to server groups
             onProgress?.invoke(75, "Attaching groups to your account...")
             try {
-                com.example.repository.GroupChatRepository.syncUserGroups(context)
+                com.example.repository.GroupChatRepository.syncUserGroups(context, force = true)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed syncing user groups with server during restore", e)
             }

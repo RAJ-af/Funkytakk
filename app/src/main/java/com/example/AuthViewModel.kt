@@ -99,6 +99,23 @@ data class EditProfileSnapshot(
     val hobbies: List<String> = emptyList()
 )
 
+data class ActiveRoomSeed(
+    val roomId: String,
+    val title: String,
+    val description: String = "",
+    val language: String = "",
+    val countryCode: String = "in",
+    val hostId: String = "",
+    val tag: String = "",
+    val isPrivate: Boolean = false,
+    val joinCode: String = "",
+    val themeKey: String? = null,
+    val speakingCount: Int = 0,
+    val listeningCount: Int = 0,
+    val previewAvatars: List<String> = emptyList(),
+    val previewAvatarUserIds: List<String> = emptyList()
+)
+
 class AuthViewModel : ViewModel() {
 
     // Onboarding persistent state across configuration changes and navigation flow backstacks
@@ -142,6 +159,9 @@ class AuthViewModel : ViewModel() {
 
     private val _activeRoomHostId = MutableStateFlow<String?>(null)
     val activeRoomHostId: StateFlow<String?> = _activeRoomHostId
+
+    private val _activeRoomSeed = MutableStateFlow<ActiveRoomSeed?>(null)
+    val activeRoomSeed: StateFlow<ActiveRoomSeed?> = _activeRoomSeed.asStateFlow()
 
     val isMicEnabled: StateFlow<Boolean> = com.example.realtime.RoomMicController.micOn
 
@@ -1145,6 +1165,17 @@ class AuthViewModel : ViewModel() {
                     val role = body.role ?: (if (body.can_publish) "publisher" else "audience")
                     val canPublish = body.can_publish
                     val rtcToken = body.token ?: body.rtc_token
+                    val cachedUid = ctx?.let { SupabaseSessionManager.getUserId(it) }
+                        ?: (authState.value as? AuthState.Success)?.user?.uid
+                    if (!cachedUid.isNullOrBlank()) {
+                        com.example.voice.VoiceRoomTokenCache.putToken(
+                            roomId = roomId,
+                            userId = cachedUid,
+                            requestedRole = role,
+                            response = body,
+                            context = ctx
+                        )
+                    }
 
                     withContext(Dispatchers.Main) {
                         _lastRoomTokenRole.value = role
@@ -1164,6 +1195,15 @@ class AuthViewModel : ViewModel() {
                     }
                 } else {
                     val errCode = res.code()
+                    if (errCode == 404 || errCode == 410) {
+                        com.example.voice.VoiceRoomTokenCache.invalidateRoom(roomId)
+                    } else if (errCode == 401 || errCode == 403) {
+                        val cachedUid = ctx?.let { SupabaseSessionManager.getUserId(it) }
+                            ?: (authState.value as? AuthState.Success)?.user?.uid
+                        if (!cachedUid.isNullOrBlank()) {
+                            com.example.voice.VoiceRoomTokenCache.invalidateUser(roomId, cachedUid)
+                        }
+                    }
                     val errBodyStr = res.errorBody()?.string() ?: ""
                     val errorMsg = when (errCode) {
                         401 -> "Session expired. Please sign in again."
@@ -1396,13 +1436,20 @@ class AuthViewModel : ViewModel() {
         title: String,
         context: Context? = null,
         role: String = "listener",
-        hostId: String? = null
+        hostId: String? = null,
+        seed: ActiveRoomSeed? = null
     ) {
         _activeRoomId.value = roomId
         _activeRoomTitle.value = title
-        if (hostId != null) {
-            _activeRoomHostId.value = hostId
+        val resolvedHostId = hostId?.takeIf { it.isNotBlank() } ?: seed?.hostId?.takeIf { it.isNotBlank() }
+        if (resolvedHostId != null) {
+            _activeRoomHostId.value = resolvedHostId
         }
+        _activeRoomSeed.value = seed ?: ActiveRoomSeed(
+            roomId = roomId,
+            title = title,
+            hostId = resolvedHostId.orEmpty()
+        )
         roomJoinedAtMs = System.currentTimeMillis()
         TelemetryManager.logRoomJoined()
         
@@ -1722,6 +1769,7 @@ class AuthViewModel : ViewModel() {
         _activeRoomId.value = null
         _activeRoomTitle.value = null
         _activeRoomHostId.value = null
+        _activeRoomSeed.value = null
         if (roomJoinedAtMs > 0L) {
             val durationSec = ((System.currentTimeMillis() - roomJoinedAtMs) / 1000L).coerceAtLeast(0L)
             TelemetryManager.logRoomLeft(durationSec)

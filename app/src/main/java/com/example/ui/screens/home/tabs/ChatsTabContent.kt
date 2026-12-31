@@ -158,7 +158,7 @@ fun ChatsTabContent(
 
     LaunchedEffect(Unit) {
         try {
-            SupportChatManager.init(context)
+            SupportChatManager.ensureListening(context)
             EncryptedChatRepository.init(context)
             ChatPreferencesManager.init(context)
             com.example.repository.GroupChatRepository.init(context)

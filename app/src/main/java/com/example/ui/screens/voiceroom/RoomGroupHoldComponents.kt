@@ -430,7 +430,7 @@ fun VoiceRoomGroupHoldHost(
             onDismiss = onDismissCreateGroup,
             onGroupCreated = { created ->
                 scope.launch {
-                    GroupChatRepository.syncUserGroups(context)
+                    GroupChatRepository.syncUserGroups(context, force = true)
                     var inviteRes = GroupChatRepository.getGroupInvite(context, created.id)
                     if (inviteRes.isFailure) {
                         GroupChatRepository.setGroupInviteEnabled(context, created.id, true)

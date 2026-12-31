@@ -1012,7 +1012,7 @@ object PushNotificationManager : DefaultLifecycleObserver {
         }
 
         if (kind == "support_chat") {
-            com.example.SupportChatManager.fetchSupportSession(context)
+            com.example.SupportChatManager.fetchSupportSession(context, force = true)
             val displayTitle = title?.takeIf { it.isNotBlank() } ?: "FunkyTalk Support"
             val displayBody = body?.takeIf { it.isNotBlank() } ?: "New message from FunkyTalk support"
             val notificationId = "support_chat_notification".hashCode()

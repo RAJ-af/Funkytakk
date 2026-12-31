@@ -70,11 +70,39 @@ object AppBootstrapManager {
     @Volatile
     private var lastCoreSucceededForGamification: Boolean = false
 
+    @Volatile
+    private var lastCoreSucceededForGroups: Boolean = false
+
+    @Volatile
+    private var lastCoreSucceededForSupport: Boolean = false
+
     fun hasRecentGamificationBootstrap(uid: String?): Boolean {
         if (uid.isNullOrBlank()) return false
         return lastCoreSucceededForGamification &&
             lastCoreSuccessUid.equals(uid.trim(), ignoreCase = true) &&
             (System.currentTimeMillis() - lastCoreSuccessAtMs) < 60_000L
+    }
+
+    @Volatile
+    private var coreInFlightUid: String? = null
+
+    fun hasRecentGroupsBootstrap(uid: String?, maxAgeMs: Long = 30_000L): Boolean {
+        if (uid.isNullOrBlank()) return false
+        return lastCoreSucceededForGroups &&
+            lastCoreSuccessUid.equals(uid.trim(), ignoreCase = true) &&
+            (System.currentTimeMillis() - lastCoreSuccessAtMs) < maxAgeMs
+    }
+
+    fun isCoreBootstrapInFlightFor(uid: String?): Boolean {
+        if (uid.isNullOrBlank()) return false
+        return coreInFlightUid.equals(uid.trim(), ignoreCase = true)
+    }
+
+    fun hasRecentSupportBootstrap(uid: String?, maxAgeMs: Long = 30_000L): Boolean {
+        if (uid.isNullOrBlank()) return false
+        return lastCoreSucceededForSupport &&
+            lastCoreSuccessUid.equals(uid.trim(), ignoreCase = true) &&
+            (System.currentTimeMillis() - lastCoreSuccessAtMs) < maxAgeMs
     }
 
     /**
@@ -137,7 +165,12 @@ object AppBootstrapManager {
             }
 
             val known = AppBootstrapHelper.buildKnownMap(cachedVersions, cachedData, emptyList())
-            val parsed = executeBootstrapRpc(appCtx, known, emptyList())
+            coreInFlightUid = cleanUid
+            val parsed = try {
+                executeBootstrapRpc(appCtx, known, emptyList())
+            } finally {
+                coreInFlightUid = null
+            }
 
             if (parsed == null) {
                 if (BuildConfig.DEBUG) {
@@ -173,6 +206,8 @@ object AppBootstrapManager {
             lastCoreSuccessUid = cleanUid
             lastCoreSuccessAtMs = System.currentTimeMillis()
             lastCoreSucceededForGamification = AppBootstrapHelper.SEC_GAMIFICATION !in merged.erroredSections
+            lastCoreSucceededForGroups = AppBootstrapHelper.SEC_GROUPS !in merged.erroredSections
+            lastCoreSucceededForSupport = AppBootstrapHelper.SEC_SUPPORT !in merged.erroredSections
             true
         }
     }
@@ -246,6 +281,8 @@ object AppBootstrapManager {
         lastCoreSuccessUid = null
         lastCoreSuccessAtMs = 0L
         lastCoreSucceededForGamification = false
+        lastCoreSucceededForGroups = false
+        lastCoreSucceededForSupport = false
         if (context != null) {
             runCatching {
                 context.applicationContext
@@ -316,6 +353,8 @@ object AppBootstrapManager {
             lastCoreSuccessUid = null
             lastCoreSuccessAtMs = 0L
             lastCoreSucceededForGamification = false
+            lastCoreSucceededForGroups = false
+            lastCoreSucceededForSupport = false
             return
         }
         loadedUid = uid
@@ -431,12 +470,12 @@ object AppBootstrapManager {
                         AppBootstrapHelper.SEC_ACCOUNT_REVIEW -> authViewModel?.checkAccountReview(appCtx)
                         AppBootstrapHelper.SEC_BAN -> DeviceBanManager.checkBanStatusFallback(appCtx)
                         AppBootstrapHelper.SEC_DELETION -> authViewModel?.checkDeletionStatus(appCtx)
-                        AppBootstrapHelper.SEC_SUPPORT -> SupportChatManager.fetchSupportSession(appCtx)
+                        AppBootstrapHelper.SEC_SUPPORT -> SupportChatManager.fetchSupportSession(appCtx, force = true)
                         AppBootstrapHelper.SEC_GHOST -> GhostModeRepository.refresh(appCtx)
                         AppBootstrapHelper.SEC_GAMIFICATION -> GamificationRepository.refreshMyGamification(appCtx)
                         AppBootstrapHelper.SEC_LEVELS -> LevelRepository.requestLevel(appCtx, uid)
                         AppBootstrapHelper.SEC_COSMETICS -> CosmeticsManager.refreshMyCosmetics(appCtx, uid)
-                        AppBootstrapHelper.SEC_GROUPS -> GroupChatRepository.syncUserGroups(appCtx)
+                        AppBootstrapHelper.SEC_GROUPS -> GroupChatRepository.syncUserGroups(appCtx, force = true)
                         AppBootstrapHelper.SEC_ACTIVE_CALL -> DirectCallManager.syncActiveCallOnStart(appCtx)
                         AppBootstrapHelper.SEC_UNREAD_NOTIFICATIONS -> NotificationsManager.fetchNotifications(appCtx)
                         AppBootstrapHelper.SEC_MISSIONS -> MissionsAndPassRepository.refreshDailyMissions(appCtx)

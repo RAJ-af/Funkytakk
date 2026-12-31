@@ -124,6 +124,92 @@ fun HomeTabContent(
 
     var showMissionsSheet by remember { mutableStateOf(false) }
 
+    val filteredRooms = roomsList.filter { room ->
+        val matchesLang = if (selectedLanguageFilters.isEmpty()) {
+            true
+        } else if (filterSpeakOrLearnMode == "They're learning") {
+            selectedLanguageFilters.any { targetLang ->
+                room.hostLearningLanguages.any { it.equals(targetLang, ignoreCase = true) } ||
+                    room.language.equals(targetLang, ignoreCase = true) ||
+                    room.subtitle.contains(targetLang, ignoreCase = true) ||
+                    room.title.contains(targetLang, ignoreCase = true)
+            }
+        } else {
+            selectedLanguageFilters.any { targetLang ->
+                room.language.equals(targetLang, ignoreCase = true) ||
+                    room.hostNativeLanguages.any { it.equals(targetLang, ignoreCase = true) }
+            }
+        }
+        val matchesQuery = searchQuery.isBlank() ||
+            room.title.contains(searchQuery, ignoreCase = true) ||
+            room.subtitle.contains(searchQuery, ignoreCase = true) ||
+            room.language.contains(searchQuery, ignoreCase = true)
+        val matchesLive = !filterOnlyLive || room.badgeText == "LIVE"
+        val matchesLevel = when (filterByLevel) {
+            "All", "All Levels" -> true
+            "Beginner" -> room.tag.contains("Beginner", ignoreCase = true) ||
+                room.subtitle.contains("Beginner", ignoreCase = true) ||
+                room.title.contains("Beginner", ignoreCase = true)
+            "Intermediate" -> room.tag.contains("Intermediate", ignoreCase = true) ||
+                room.subtitle.contains("Intermediate", ignoreCase = true) ||
+                room.title.contains("Intermediate", ignoreCase = true)
+            "Advanced" -> room.tag.contains("Advanced", ignoreCase = true) ||
+                room.subtitle.contains("Advanced", ignoreCase = true) ||
+                room.title.contains("Advanced", ignoreCase = true) ||
+                room.tag.contains("Fluent", ignoreCase = true) ||
+                room.title.contains("Idioms", ignoreCase = true) ||
+                room.tag.contains("hospitality", ignoreCase = true)
+            else -> true
+        }
+        matchesLang && matchesQuery && matchesLive && matchesLevel
+    }.sortedWith(
+        when (selectedSortOption) {
+            "Popular" -> compareByDescending { it.speakingCount + it.listeningCount }
+            "Most Listeners" -> compareByDescending { it.listeningCount }
+            else -> compareBy { it.id }
+        }
+    )
+
+    if (uiExperiments.isRexDesignActive) {
+        RexHomeTabContent(
+            currentUserProfile = currentUserProfile,
+            activeFriendsList = activeFriendsList,
+            roomsList = roomsList,
+            filteredRooms = filteredRooms,
+            searchQuery = searchQuery,
+            onSearchQueryChange = onSearchQueryChange,
+            selectedLanguageFilters = selectedLanguageFilters,
+            onLanguageSelected = onLanguageSelected,
+            hasActiveEvents = hasActiveEvents,
+            isOnline = isOnline,
+            homeUiState = homeUiState,
+            homeLoadError = homeLoadError,
+            missionsState = missionsState,
+            missionsLoading = missionsLoading,
+            passState = passState,
+            unopenedChestsCount = chestsState.unopenedCount,
+            storyAuthors = storyAuthors,
+            userNotes = userNotes,
+            hubAvailability = hubAvailability,
+            onOpenEvents = onOpenEvents,
+            onOpenNotifications = onOpenNotifications,
+            onOpenChests = onOpenChests,
+            onOpenLeaderboard = onOpenLeaderboard,
+            onOpenSpinOffers = onOpenSpinOffers,
+            onOpenMissions = { showMissionsSheet = true },
+            onOpenLanguagePass = onOpenLanguagePass,
+            onCreateRoom = onCreateRoom,
+            onJoinWithCode = onJoinWithCode,
+            onOpenFilter = onOpenFilter,
+            onJoinRoom = onJoinRoom,
+            onRetryLoad = onRetryLoad,
+            onFriendClick = onFriendClick,
+            onOpenStoryViewer = onOpenStoryViewer,
+            onOpenCreateStory = onOpenCreateStory,
+            onOpenNoteEditor = onOpenNoteEditor,
+            onOpenProfile = onOpenProfile
+        )
+    } else {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 96.dp)
@@ -292,52 +378,7 @@ fun HomeTabContent(
             }
         }
 
-        // 5. HIGH-FIDELITY ACTIVE ROOM CARDS LIST
-        val filteredRooms = roomsList.filter { room ->
-            val matchesLang = if (selectedLanguageFilters.isEmpty()) {
-                true
-            } else if (filterSpeakOrLearnMode == "They're learning") {
-                selectedLanguageFilters.any { targetLang ->
-                    room.hostLearningLanguages.any { it.equals(targetLang, ignoreCase = true) } ||
-                        room.language.equals(targetLang, ignoreCase = true) ||
-                        room.subtitle.contains(targetLang, ignoreCase = true) ||
-                        room.title.contains(targetLang, ignoreCase = true)
-                }
-            } else {
-                selectedLanguageFilters.any { targetLang ->
-                    room.language.equals(targetLang, ignoreCase = true) ||
-                        room.hostNativeLanguages.any { it.equals(targetLang, ignoreCase = true) }
-                }
-            }
-            val matchesQuery = searchQuery.isBlank() ||
-                room.title.contains(searchQuery, ignoreCase = true) ||
-                room.subtitle.contains(searchQuery, ignoreCase = true) ||
-                room.language.contains(searchQuery, ignoreCase = true)
-            val matchesLive = !filterOnlyLive || room.badgeText == "LIVE"
-            val matchesLevel = when (filterByLevel) {
-                "All", "All Levels" -> true
-                "Beginner" -> room.tag.contains("Beginner", ignoreCase = true) ||
-                    room.subtitle.contains("Beginner", ignoreCase = true) ||
-                    room.title.contains("Beginner", ignoreCase = true)
-                "Intermediate" -> room.tag.contains("Intermediate", ignoreCase = true) ||
-                    room.subtitle.contains("Intermediate", ignoreCase = true) ||
-                    room.title.contains("Intermediate", ignoreCase = true)
-                "Advanced" -> room.tag.contains("Advanced", ignoreCase = true) ||
-                    room.subtitle.contains("Advanced", ignoreCase = true) ||
-                    room.title.contains("Advanced", ignoreCase = true) ||
-                    room.tag.contains("Fluent", ignoreCase = true) ||
-                    room.title.contains("Idioms", ignoreCase = true) ||
-                    room.tag.contains("hospitality", ignoreCase = true)
-                else -> true
-            }
-            matchesLang && matchesQuery && matchesLive && matchesLevel
-        }.sortedWith(
-            when (selectedSortOption) {
-                "Popular" -> compareByDescending { it.speakingCount + it.listeningCount }
-                "Most Listeners" -> compareByDescending { it.listeningCount }
-                else -> compareBy { it.id }
-            }
-        )
+        // 5. HIGH-FIDELITY ACTIVE ROOM CARDS LIST (reusing filteredRooms)
 
         when {
             homeUiState is UiState.Loading && roomsList.isEmpty() -> {
@@ -415,6 +456,7 @@ fun HomeTabContent(
                 }
             }
         }
+    }
     }
 
     if (showMissionsSheet) {

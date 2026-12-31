@@ -1343,7 +1343,7 @@ object CloudBackupEngine {
 
         onProgress?.invoke(92, "Syncing group memberships...")
         try {
-            GroupChatRepository.syncUserGroups(context)
+            GroupChatRepository.syncUserGroups(context, force = true)
         } catch (e: Exception) {
             Log.w(RESTORE_TAG, "syncUserGroups after restore skipped: ${e.javaClass.simpleName}: ${e.message}")
         }

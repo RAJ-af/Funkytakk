@@ -692,18 +692,29 @@ fun VoiceRoomScreen(
         }
     }
 
-    // Room Config States (edited by user)
-    var roomTitle by remember { mutableStateOf("Let's chat and play games") }
-    var roomTags by remember { mutableStateOf("Chill") } // default tag chip from mockup
-    var roomDescription by remember { mutableStateOf("A friendly chat room to share good vibes and play music.") }
-    var roomLanguage by remember { mutableStateOf("Hindi + English") } // default from mockup
-    var roomCountryCode by remember { mutableStateOf("in") }
-    var isPrivateRoomState by remember { mutableStateOf(false) }
-    var joinCodeState by remember { mutableStateOf("") }
+    val activeRoomSeed by (viewModel?.activeRoomSeed?.collectAsState() ?: remember { mutableStateOf(null) })
+    val roomConfig = remember(activeRoomId) {
+        VoiceRoomConfigState(
+            resolveVoiceRoomSeededConfig(
+                activeRoomTitle,
+                viewModel?.activeRoomHostId?.value,
+                activeRoomSeed?.takeIf { it.roomId == activeRoomId }
+            )
+        )
+    }
+
+    // Room Config States (seeded immediately from list data so frame 0 renders real metadata)
+    var roomTitle by roomConfig.title
+    var roomTags by roomConfig.tags
+    var roomDescription by roomConfig.description
+    var roomLanguage by roomConfig.language
+    var roomCountryCode by roomConfig.countryCode
+    var isPrivateRoomState by roomConfig.isPrivate
+    var joinCodeState by roomConfig.joinCode
     val serverThemeCatalog by com.example.voiceroom.RoomThemesRepository.themes.collectAsState()
-    var roomThemeKey by remember(activeRoomId) { mutableStateOf(com.example.voiceroom.RoomThemesRepository.DEFAULT_THEME_KEY) }
-    var previewThemeKey by remember(activeRoomId) { mutableStateOf<String?>(null) }
-    var showServerThemeSheet by remember(activeRoomId) { mutableStateOf(false) }
+    var roomThemeKey by roomConfig.themeKey
+    var previewThemeKey by roomConfig.previewThemeKey
+    var showServerThemeSheet by roomConfig.showServerThemeSheet
 
     var myModerationStatus by remember { mutableStateOf<MyModerationStatus?>(null) }
     var showHostLeaveDialog by remember { mutableStateOf(false) }
@@ -769,47 +780,7 @@ fun VoiceRoomScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        RoomScreenShareManager.notices.collect { notice ->
-            when (notice) {
-                is ScreenShareNotice.ToastMessage -> {
-                    com.example.util.ToastDeduper.showOnce(context, notice.message)
-                }
-                is ScreenShareNotice.ReauthRequired -> {
-                    com.example.util.ToastDeduper.showOnce(context, notice.message, Toast.LENGTH_LONG)
-                    SupabaseSessionManager.forceRefreshSession(context)
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        RoomGamesManager.notices.collect { notice ->
-            when (notice) {
-                is RoomGameNotice.ToastMessage -> {
-                    com.example.util.ToastDeduper.showOnce(context, notice.message)
-                }
-                is RoomGameNotice.ReauthRequired -> {
-                    com.example.util.ToastDeduper.showOnce(context, notice.message, Toast.LENGTH_LONG)
-                    SupabaseSessionManager.forceRefreshSession(context)
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        NumberGuessManager.notices.collect { notice ->
-            when (notice) {
-                is RoomGameNotice.ToastMessage -> {
-                    com.example.util.ToastDeduper.showOnce(context, notice.message)
-                }
-                is RoomGameNotice.ReauthRequired -> {
-                    com.example.util.ToastDeduper.showOnce(context, notice.message, Toast.LENGTH_LONG)
-                    SupabaseSessionManager.forceRefreshSession(context)
-                }
-            }
-        }
-    }
+    VoiceRoomNoticesEffect(context)
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -835,8 +806,27 @@ fun VoiceRoomScreen(
             ?: currentUserProfile?.username 
             ?: "User"
     }
-    var participantsData by remember { mutableStateOf<List<SupabaseRoomParticipant>>(emptyList()) }
-    var roomHostId by remember { mutableStateOf<String?>("") }
+    var participantsData by remember(activeRoomId) {
+        val currentSeed = activeRoomSeed?.takeIf { it.roomId == activeRoomId }
+        val initialHostId = currentSeed?.hostId?.takeIf { it.isNotBlank() }
+            ?: viewModel?.activeRoomHostId?.value?.takeIf { it.isNotBlank() }
+            ?: ""
+        mutableStateOf(
+            buildInitialSeededParticipants(
+                activeRoomId = activeRoomId,
+                initialHostId = initialHostId,
+                currentUserId = currentUserId,
+                previewAvatarUserIds = currentSeed?.previewAvatarUserIds.orEmpty()
+            )
+        )
+    }
+    var roomHostId by remember(activeRoomId) {
+        mutableStateOf<String?>(
+            activeRoomSeed?.takeIf { it.roomId == activeRoomId }?.hostId?.takeIf { it.isNotBlank() }
+                ?: viewModel?.activeRoomHostId?.value?.takeIf { it.isNotBlank() }
+                ?: ""
+        )
+    }
     val roomHostProfile = remember(supabaseProfiles, roomHostId) {
         supabaseProfiles.find { it.uid == roomHostId }
     }
@@ -848,7 +838,8 @@ fun VoiceRoomScreen(
         }
     }
 
-    var hostAwaySecondsLeft by remember { mutableStateOf<Int?>(null) }
+    var hostLeftAtIso by roomConfig.hostLeftAtIso
+    var hostAwaySecondsLeft by roomConfig.hostAwaySecondsLeft
     var openDirectChatPartner by remember { mutableStateOf<PrivateChatItem?>(null) }
     var openedDmFromChatList by remember { mutableStateOf(false) }
     var showChatSheet by remember { mutableStateOf(false) }
@@ -868,7 +859,7 @@ fun VoiceRoomScreen(
 
     LaunchedEffect(context) {
         EncryptedChatRepository.init(context)
-        GroupChatRepository.syncUserGroups(context)
+        GroupChatRepository.init(context)
     }
 
     if (isRoomEnded) {
@@ -1108,151 +1099,73 @@ fun VoiceRoomScreen(
     val scope = rememberCoroutineScope()
 
     val startInRoomBoardGame: (String, Int) -> Unit = { gameId, maxPlayers ->
-        RoomGamesManager.dismissGamesPicker()
-        if (hubBoardGamesEnabled && activeRoomId.isNotBlank()) {
-            if (!isCurrentUserHost) {
-                logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Non-host tapped in-room game", "roomId=$activeRoomId, game=$gameId", category = "ROOM_GAME")
-                inRoomGamePill = InRoomInlinePillState.OnlyHost
-            } else {
-                val gameTitle = RoomGameRegistry.titleForHubGame(gameId)
-                inRoomGamePill = InRoomInlinePillState.Starting(
-                    gameId = gameId,
-                    gameTitle = gameTitle,
-                    maxPlayers = maxPlayers
-                )
-                if (!GameHubRepository.canPlayRoomBoardGame(gameId)) {
-                    logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Hub not ready; waking up", "roomId=$activeRoomId, game=$gameId, hub=${hubState::class.simpleName}", category = "ROOM_GAME")
-                    inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
-                    GameHubRepository.reconnectNow()
-                } else {
-                    scope.launch {
-                        val ack = GameHubRepository.createRoom(
-                            game = gameId,
-                            max = maxPlayers,
-                            linkVoiceRoomId = activeRoomId
-                        )
-                        if (ack.ok) {
-                            inRoomGamePill = null
-                            isInRoomStageExpanded = true
-                            isInRoomStageMinimized = false
-                        } else {
-                            when (ack.error) {
-                                "game_already_open", "game_in_voice_room" -> {
-                                    val existingCode = ack.data?.optString("code")
-                                        ?.takeIf { it.isNotBlank() && it != "null" }
-                                        ?: ack.data?.optJSONObject("room")?.optString("code")
-                                            ?.takeIf { it.isNotBlank() && it != "null" }
-                                        ?: activeBoardVroom?.code.orEmpty()
-                                    if (existingCode.isNotBlank()) {
-                                        val alreadySeated = linkedHubRoom?.code == existingCode && isSeatedInBoard
-                                        if (alreadySeated) {
-                                            inRoomGamePill = null
-                                            isInRoomStageExpanded = true
-                                            isInRoomStageMinimized = false
-                                        } else {
-                                            var joinAck = GameHubRepository.joinRoomInVoice(existingCode, activeRoomId)
-                                            if (!joinAck.ok && joinAck.error in setOf("room_full", "game_started", "already_started")) {
-                                                joinAck = GameHubRepository.spectateRoomInVoice(existingCode, activeRoomId)
-                                            }
-                                            inRoomGamePill = null
-                                            if (joinAck.ok) {
-                                                isInRoomStageExpanded = true
-                                                isInRoomStageMinimized = false
-                                            } else {
-                                                logVoiceRoomDiagnostic(false, "VoiceRoomGame.joinExisting", "Failed joining open game", "roomId=$activeRoomId, code=$existingCode, err=${joinAck.error}", category = "ROOM_GAME")
-                                                HubErrorMapper.mapAckError(context, joinAck.error)?.let { msg ->
-                                                    com.example.util.ToastDeduper.showOnce(context, msg)
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Existing game code missing", "roomId=$activeRoomId, game=$gameId, err=${ack.error}", category = "ROOM_GAME")
-                                        inRoomGamePill = null
-                                    }
-                                }
-                                "not_host" -> {
-                                    logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Server rejected game start: not_host", "roomId=$activeRoomId, game=$gameId", category = "ROOM_GAME")
-                                    inRoomGamePill = InRoomInlinePillState.OnlyHost
-                                }
-                                "timeout", "offline", "legacy", "not_ready" -> {
-                                    logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Game hub waking up (${ack.error})", "roomId=$activeRoomId, game=$gameId", category = "ROOM_GAME")
-                                    inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
-                                    GameHubRepository.reconnectNow()
-                                }
-                                else -> {
-                                    if (GameHubRepository.hubState.value !is HubState.Ready) {
-                                        logVoiceRoomDiagnostic(false, "VoiceRoomGame.start", "Game hub disconnected during createRoom", "roomId=$activeRoomId, game=$gameId, err=${ack.error}", category = "ROOM_GAME")
-                                        inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
-                                        GameHubRepository.reconnectNow()
-                                    } else {
-                                        logVoiceRoomDiagnostic(true, "VoiceRoomGame.start", "createRoom failed: ${ack.error}", "roomId=$activeRoomId, game=$gameId", category = "ROOM_GAME")
-                                        inRoomGamePill = null
-                                        HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
-                                            com.example.util.ToastDeduper.showOnce(context, msg)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        startInRoomBoardGameAction(
+            context = context,
+            scope = scope,
+            gameId = gameId,
+            maxPlayers = maxPlayers,
+            hubBoardGamesEnabled = hubBoardGamesEnabled,
+            activeRoomId = activeRoomId,
+            isCurrentUserHost = isCurrentUserHost,
+            hubState = hubState,
+            linkedHubRoom = linkedHubRoom,
+            activeBoardVroom = activeBoardVroom,
+            isSeatedInBoard = isSeatedInBoard,
+            onSetPill = { inRoomGamePill = it },
+            onExpandStage = { expanded, minimized ->
+                isInRoomStageExpanded = expanded
+                isInRoomStageMinimized = minimized
             }
-        }
+        )
     }
 
     val retryInRoomBoardGame: (String, Int) -> Unit = { gameId, maxPlayers ->
-        if (hubBoardGamesEnabled && activeRoomId.isNotBlank() && isCurrentUserHost) {
-            val gameTitle = RoomGameRegistry.titleForHubGame(gameId)
-            inRoomGamePill = InRoomInlinePillState.Starting(gameId, gameTitle, maxPlayers)
-            GameHubRepository.reconnectNow()
-            scope.launch {
-                GameHubRepository.ensureConnected(forceTokenRefresh = false)
-                delay(400L)
-                if (GameHubRepository.canPlayRoomBoardGame(gameId)) {
-                    startInRoomBoardGame(gameId, maxPlayers)
-                } else {
-                    inRoomGamePill = InRoomInlinePillState.WakingUp(gameId, maxPlayers)
-                }
+        retryInRoomBoardGameAction(
+            scope = scope,
+            gameId = gameId,
+            maxPlayers = maxPlayers,
+            hubBoardGamesEnabled = hubBoardGamesEnabled,
+            activeRoomId = activeRoomId,
+            isCurrentUserHost = isCurrentUserHost,
+            onSetPill = { inRoomGamePill = it },
+            onStartBoardGame = { gid, maxP ->
+                startInRoomBoardGameAction(
+                    context = context,
+                    scope = scope,
+                    gameId = gid,
+                    maxPlayers = maxP,
+                    hubBoardGamesEnabled = hubBoardGamesEnabled,
+                    activeRoomId = activeRoomId,
+                    isCurrentUserHost = isCurrentUserHost,
+                    hubState = hubState,
+                    linkedHubRoom = linkedHubRoom,
+                    activeBoardVroom = activeBoardVroom,
+                    isSeatedInBoard = isSeatedInBoard,
+                    onSetPill = { inRoomGamePill = it },
+                    onExpandStage = { expanded, minimized ->
+                        isInRoomStageExpanded = expanded
+                        isInRoomStageMinimized = minimized
+                    }
+                )
             }
-        }
+        )
     }
 
     val openOrJoinInRoomBoardGame: () -> Unit = {
-        val vroom = activeBoardVroom
-        if (vroom != null && activeRoomId.isNotBlank()) {
-            val inLinkedRoom = linkedHubRoom != null && linkedHubRoom.code == vroom.code
-            val alreadySeated = vroom.players.any { it.uid.equals(currentUserId, ignoreCase = true) }
-            if (inLinkedRoom && alreadySeated) {
-                isInRoomStageExpanded = true
-                isInRoomStageMinimized = false
-            } else if (!hubBoardGamesAvailable) {
-                inRoomGamePill = InRoomInlinePillState.WakingUp(vroom.game, vroom.max)
-                GameHubRepository.reconnectNow()
-            } else {
-                scope.launch {
-                    val isWaitingAndOpen = !vroom.status.equals("playing", ignoreCase = true) &&
-                        vroom.players.size < vroom.max &&
-                        !alreadySeated
-                    val ack = when {
-                        isWaitingAndOpen -> GameHubRepository.joinRoomInVoice(vroom.code, activeRoomId)
-                        !inLinkedRoom -> GameHubRepository.spectateRoomInVoice(vroom.code, activeRoomId)
-                        else -> HubAck(ok = true)
-                    }
-                    if (ack.ok) {
-                        inRoomGamePill = null
-                        isInRoomStageExpanded = true
-                        isInRoomStageMinimized = false
-                    } else if (ack.error in setOf("timeout", "offline", "legacy", "not_ready")) {
-                        inRoomGamePill = InRoomInlinePillState.WakingUp(vroom.game, vroom.max)
-                        GameHubRepository.reconnectNow()
-                    } else {
-                        HubErrorMapper.mapAckError(context, ack.error)?.let { msg ->
-                            com.example.util.ToastDeduper.showOnce(context, msg)
-                        }
-                    }
-                }
+        openOrJoinInRoomBoardGameAction(
+            context = context,
+            scope = scope,
+            vroom = activeBoardVroom,
+            linkedHubRoom = linkedHubRoom,
+            activeRoomId = activeRoomId,
+            currentUserId = currentUserId,
+            hubBoardGamesAvailable = hubBoardGamesAvailable,
+            onSetPill = { inRoomGamePill = it },
+            onExpandStage = { expanded, minimized ->
+                isInRoomStageExpanded = expanded
+                isInRoomStageMinimized = minimized
             }
-        }
+        )
     }
 
     val triggerRoomEnded: (String, String) -> Unit = { reason, triggerDesc ->
@@ -1265,8 +1178,6 @@ fun VoiceRoomScreen(
             RoomScreenShareManager.onRoomExited(context, effectiveRoomId.ifBlank { null }, "room_ended")
             RoomGamesManager.onRoomExited(context, effectiveRoomId.ifBlank { null }, "room_ended")
             GameHubRepository.unwatchVoiceRoom(effectiveRoomId.ifBlank { null })
-            com.example.realtime.AgoraVoiceManager.leaveChannel()
-            com.example.realtime.AgoraVoiceManager.muteLocalAudioStream(true)
             viewModel?.setMicEnabled(false)
             viewModel?.roomVoiceSession?.value?.leave()
 
@@ -1345,7 +1256,11 @@ fun VoiceRoomScreen(
 
     LaunchedEffect(activeRoomId, currentUserId) {
         if (activeRoomId.isNotBlank() && currentUserId.isNotBlank()) {
-            val initialRole = if (currentUserId == roomHostId) "speaker" else "listener"
+            val resolvedHost = roomHostId?.takeIf { it.isNotBlank() }
+                ?: activeRoomSeed?.takeIf { it.roomId == activeRoomId }?.hostId?.takeIf { it.isNotBlank() }
+                ?: viewModel?.activeRoomHostId?.value?.takeIf { it.isNotBlank() }
+                ?: ""
+            val initialRole = if (currentUserId == resolvedHost) "speaker" else "listener"
             viewModel?.startVoiceSession(
                 context = context.applicationContext,
                 roomId = activeRoomId,
@@ -1353,7 +1268,7 @@ fun VoiceRoomScreen(
                 userName = currentUserName,
                 initialRole = initialRole
             )
-            if (currentUserId == roomHostId && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            if (currentUserId == resolvedHost && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
@@ -1411,26 +1326,7 @@ fun VoiceRoomScreen(
         }
     }
 
-    // 10-second polling loop to reconcile deleted participants (only when app is in foreground)
     val currentLifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(activeRoomId) {
-        while (isActive) {
-            kotlinx.coroutines.delay(10_000)
-            val isForeground = currentLifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-            if (isForeground && activeRoomId.isNotBlank()) {
-                try {
-                    val token = SupabaseSessionManager.getBearerToken(context)
-                    val partsRes = SupabaseClient.api.getRoomParticipants(auth = token, roomIdEq = "eq.$activeRoomId")
-                    if (partsRes.isSuccessful) {
-                        val freshList = partsRes.body() ?: emptyList()
-                        withContext(Dispatchers.Main) {
-                            participantsData = freshList
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-    }
 
     LaunchedEffect(activeRoomId) {
         performInitialVoiceRoomFetch(
@@ -1458,7 +1354,8 @@ fun VoiceRoomScreen(
             onPendingInviteLoaded = { pendingInviteState = it },
             onParticipantsLoaded = { participantsData = it },
             onModerationLoaded = { myModerationStatus = it },
-            onEntryAnimation = { uid, name -> triggerUserEntryAnimation(context, uid, name) }
+            onEntryAnimation = { uid, name -> triggerUserEntryAnimation(context, uid, name) },
+            onHostLeftAtLoaded = { hostLeftAtIso = it }
         )
     }
 
@@ -1548,6 +1445,12 @@ fun VoiceRoomScreen(
                                 }
                                 val effectiveRole = if (targetUid == roomHostId) "host" else targetRole
                                 withContext(Dispatchers.Main) {
+                                    // Capture previousRole BEFORE mutating participantsData so promotion triggers mic/token upgrade.
+                                    val previousRole = if (targetUid == currentUserId) {
+                                        participantsData.find { it.user_id == currentUserId }?.role ?: "listener"
+                                    } else {
+                                        null
+                                    }
                                     val existingIndex = participantsData.indexOfFirst { it.user_id == targetUid }
                                     if (existingIndex >= 0) {
                                         val updated = participantsData.toMutableList()
@@ -1564,29 +1467,16 @@ fun VoiceRoomScreen(
                                             is_mic_enabled = targetMic
                                         )
                                     }
-                                    if (targetUid == currentUserId) {
-                                        val previousRole = participantsData.find { it.user_id == currentUserId }?.role ?: "listener"
+                                    if (targetUid == currentUserId && previousRole != null) {
                                         if (previousRole != "speaker" && effectiveRole == "speaker") {
                                             isSpeakerRequestPending = false
                                             com.example.realtime.RoomMicController.onRoleChanged("speaker", targetMic)
+                                        } else if (previousRole == "speaker" && effectiveRole == "listener") {
+                                            com.example.realtime.RoomMicController.onRoleChanged("listener", false)
                                         }
                                     }
                                 }
                             }
-                        }
-
-                        // Fetch fresh list from API in background on any participant update event
-                        scope.launch(Dispatchers.IO) {
-                            try {
-                                val token = SupabaseSessionManager.getBearerToken(context)
-                                val partsRes = SupabaseClient.api.getRoomParticipants(auth = token, roomIdEq = "eq.$activeRoomId")
-                                if (partsRes.isSuccessful) {
-                                    val list = partsRes.body() ?: emptyList()
-                                    withContext(Dispatchers.Main) {
-                                        participantsData = list
-                                    }
-                                }
-                            } catch (_: Exception) {}
                         }
                     }
                 }
@@ -1603,23 +1493,6 @@ fun VoiceRoomScreen(
                                         is_mic_enabled = false
                                     )
                                 }
-                            }
-                        }
-                        if (event.message.contains("joined the room", ignoreCase = true) ||
-                            event.message.contains("left the room", ignoreCase = true) ||
-                            event.senderName.equals("System", ignoreCase = true)
-                        ) {
-                            scope.launch(Dispatchers.IO) {
-                                try {
-                                    val token = SupabaseSessionManager.getBearerToken(context)
-                                    val partsRes = SupabaseClient.api.getRoomParticipants(auth = token, roomIdEq = "eq.$activeRoomId")
-                                    if (partsRes.isSuccessful) {
-                                        val list = partsRes.body() ?: emptyList()
-                                        withContext(Dispatchers.Main) {
-                                            participantsData = list
-                                        }
-                                    }
-                                } catch (_: Exception) {}
                             }
                         }
                         withContext(Dispatchers.Main) {
@@ -1792,9 +1665,19 @@ fun VoiceRoomScreen(
                 }
                 is RealtimeTableEvent.RoomLifecycleEvent -> {
                     if (!event.roomId.isNullOrBlank() && event.roomId == activeRoomId) {
-                        if (event.action == "room_ended") {
-                            withContext(Dispatchers.Main) {
-                                triggerRoomEnded("host_ended", "realtime_room_lifecycle_ended")
+                        withContext(Dispatchers.Main) {
+                            when (event.action) {
+                                "room_ended" -> triggerRoomEnded("host_ended", "realtime_room_lifecycle_ended")
+                                "host_away" -> {
+                                    hostLeftAtIso = event.hostLeftAt?.takeIf { it.isNotBlank() }
+                                        ?: java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
+                                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                        }.format(java.util.Date())
+                                }
+                                "host_returned" -> {
+                                    hostLeftAtIso = null
+                                    hostAwaySecondsLeft = null
+                                }
                             }
                         }
                     }
@@ -1803,17 +1686,32 @@ fun VoiceRoomScreen(
                     val record = event.record
                     val rId = record?.optString("id")
                     if (!rId.isNullOrBlank() && rId == activeRoomId) {
-                        val isLive = record?.optBoolean("is_live", true) ?: true
-                        val status = record?.optString("status") ?: "active"
+                        val isLive = record.optBoolean("is_live", true)
+                        val status = record.optString("status", "active")
                         if (!isLive || status == "ended" || event.eventType.equals("DELETE", ignoreCase = true)) {
                             withContext(Dispatchers.Main) {
                                 triggerRoomEnded("host_ended", "realtime_voice_room_changed")
                             }
                         } else {
-                            val updatedThemeKey = record?.optString("theme_key")?.trim()
-                            if (!updatedThemeKey.isNullOrEmpty() && !updatedThemeKey.equals("null", ignoreCase = true)) {
-                                withContext(Dispatchers.Main) {
-                                    roomThemeKey = updatedThemeKey
+                            val delta = parseVoiceRoomChangedDelta(record)
+                            withContext(Dispatchers.Main) {
+                                delta.themeKey?.let { roomThemeKey = it }
+                                delta.title?.let {
+                                    roomTitle = it
+                                    viewModel?.updateActiveRoomTitle(it)
+                                }
+                                delta.description?.let { roomDescription = it }
+                                delta.language?.let {
+                                    roomLanguage = it
+                                    if (delta.countryCode == null) {
+                                        roomCountryCode = LanguageData.getFlagCodeForLanguage(it)
+                                    }
+                                }
+                                delta.countryCode?.let { roomCountryCode = it }
+                                delta.isPrivate?.let { isPrivateRoomState = it }
+                                if (delta.hasHostLeftAt) {
+                                    hostLeftAtIso = delta.hostLeftAt
+                                    if (delta.hostLeftAt == null) hostAwaySecondsLeft = null
                                 }
                             }
                         }
@@ -1851,20 +1749,21 @@ fun VoiceRoomScreen(
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(context, "You are now a speaker!", Toast.LENGTH_SHORT).show()
                                     isSpeakerRequestPending = false
+                                    // Apply role promotion in-place from realtime payload (triggers voiceSession.onRoleChanged via myRole).
+                                    val idx = participantsData.indexOfFirst { it.user_id == currentUserId }
+                                    if (idx >= 0) {
+                                        val updated = participantsData.toMutableList()
+                                        updated[idx] = updated[idx].copy(role = "speaker", is_mic_enabled = true)
+                                        participantsData = updated
+                                    } else if (currentUserId.isNotBlank()) {
+                                        participantsData = participantsData + SupabaseRoomParticipant(
+                                            room_id = activeRoomId,
+                                            user_id = currentUserId,
+                                            role = "speaker",
+                                            is_mic_enabled = true
+                                        )
+                                    }
                                     com.example.realtime.RoomMicController.onRoleChanged("speaker", true)
-                                    viewModel?.fetchRoomToken(activeRoomId, context)
-                                }
-                                scope.launch(Dispatchers.IO) {
-                                    try {
-                                        val token = SupabaseSessionManager.getBearerToken(context)
-                                        val partsRes = SupabaseClient.api.getRoomParticipants(auth = token, roomIdEq = "eq.$activeRoomId")
-                                        if (partsRes.isSuccessful) {
-                                            val list = partsRes.body() ?: emptyList()
-                                            withContext(Dispatchers.Main) {
-                                                participantsData = list
-                                            }
-                                        }
-                                    } catch (_: Exception) {}
                                 }
                             } else if (reqStatus == "declined") {
                                 withContext(Dispatchers.Main) {
@@ -1890,6 +1789,19 @@ fun VoiceRoomScreen(
                 }
                 is RealtimeTableEvent.Reconnected -> {
                     RoomGamesManager.onRealtimeReconnected(context)
+                    // One-time catch-up sync strictly on actual WebSocket reconnect.
+                    if (activeRoomId.isNotBlank()) {
+                        scope.launch(Dispatchers.IO) {
+                            val list = fetchPeopleSheetParticipantsAsync(context, activeRoomId, viewModel)
+                            if (list != null) {
+                                val liveList = com.example.realtime.VoiceRoomRealtimeManager.getLiveParticipants(activeRoomId)
+                                val combined = (list + liveList).distinctBy { it.user_id }
+                                withContext(Dispatchers.Main) {
+                                    if (combined.isNotEmpty()) participantsData = combined
+                                }
+                            }
+                        }
+                    }
                 }
                 else -> {}
             }
@@ -1982,106 +1894,24 @@ fun VoiceRoomScreen(
             if (isHost) {
                 viewModel?.checkPendingSpeakerRequestsForHost(activeRoomId, context)
             }
-            val list = withContext(Dispatchers.IO) {
-                fetchPeopleSheetParticipantsAsync(context, activeRoomId, viewModel)
+            // Rely on live realtime participant state; only fetch if empty (manual pull-to-refresh remains available).
+            if (participantsData.isEmpty()) {
+                val list = withContext(Dispatchers.IO) {
+                    fetchPeopleSheetParticipantsAsync(context, activeRoomId, viewModel)
+                }
+                if (list != null) participantsData = list
             }
-            if (list != null) participantsData = list
         }
     }
 
-    LaunchedEffect(activeRoomId, roomHostId, currentUserId) {
-        while (isActive && activeRoomId.isNotBlank()) {
-            delay(9000)
-            try {
-                // 1. Fetch room status & enforce server-authoritative 3-minute grace period (authenticated for private rooms)
-                val pollToken = SupabaseSessionManager.getBearerToken(context)
-                val roomsRes = SupabaseClient.api.getVoiceRoomById(auth = pollToken, idEq = "eq.$activeRoomId")
-                if (roomsRes.isSuccessful) {
-                    var roomObj = roomsRes.body()?.firstOrNull()
-                    if (roomObj == null) {
-                        // Retry with fresh authenticated bearer token before treating missing row as ended
-                        val maxRetries = if ((System.currentTimeMillis() - roomEnteredAt) < 10_000L) 3 else 1
-                        for (retry in 1..maxRetries) {
-                            delay(if (maxRetries > 1) 2000 else 800)
-                            try {
-                                val freshToken = SupabaseSessionManager.getAuthenticatedBearerToken(context) ?: pollToken
-                                val retryRes = SupabaseClient.api.getVoiceRoomById(auth = freshToken, idEq = "eq.$activeRoomId")
-                                if (retryRes.isSuccessful && !retryRes.body().isNullOrEmpty()) {
-                                    roomObj = retryRes.body()!!.first()
-                                    break
-                                }
-                            } catch (_: Exception) {}
-                        }
-                    }
-
-                    if (roomObj == null || roomObj.is_live == false || roomObj.status == "ended") {
-                        withContext(Dispatchers.Main) {
-                            triggerRoomEnded("host_ended", "polling_room_status_ended")
-                        }
-                        break
-                    } else {
-                        roomObj.theme_key?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }?.let { tk ->
-                            withContext(Dispatchers.Main) {
-                                if (roomThemeKey != tk) roomThemeKey = tk
-                            }
-                        }
-                        val hostLeftStr = roomObj.host_left_at
-                        if (!hostLeftStr.isNullOrBlank()) {
-                            val leftEpoch = try {
-                                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
-                                    timeZone = java.util.TimeZone.getTimeZone("UTC")
-                                }.parse(hostLeftStr)?.time ?: 0L
-                            } catch (_: Exception) { 0L }
-
-                            if (leftEpoch > 0L) {
-                                val elapsedSec = ((System.currentTimeMillis() - leftEpoch) / 1000).toInt()
-                                val remaining = 180 - elapsedSec
-                                if (remaining > 0) {
-                                    withContext(Dispatchers.Main) {
-                                        hostAwaySecondsLeft = remaining
-                                    }
-                                } else {
-                                    // 3-minute grace period expired without host return
-                                    val token = SupabaseSessionManager.getBearerToken(context)
-                                    try {
-                                        SupabaseClient.api.checkAndCleanupEndedRooms(auth = token)
-                                    } catch (_: Exception) {}
-                                    withContext(Dispatchers.Main) {
-                                        triggerRoomEnded("host_timeout", "polling_host_timeout_expired")
-                                    }
-                                    break
-                                }
-                            }
-                        } else {
-                            withContext(Dispatchers.Main) {
-                                hostAwaySecondsLeft = null
-                            }
-                        }
-                    }
-                }
-
-                // 2. Fetch room participants
-                val partsRes = SupabaseClient.api.getRoomParticipants(auth = pollToken, roomIdEq = "eq.$activeRoomId")
-                if (partsRes.isSuccessful) {
-                    val list = partsRes.body() ?: emptyList()
-                    val liveList = com.example.realtime.VoiceRoomRealtimeManager.getLiveParticipants(activeRoomId)
-                    val combined = (list + liveList).distinctBy { it.user_id }
-                    withContext(Dispatchers.Main) {
-                        if (combined.isNotEmpty()) {
-                            participantsData = combined
-                        }
-                    }
-                }
-                val uid = SupabaseSessionManager.getUserId(context) ?: currentUserId
-                val isHost = (uid.isNotBlank() && !roomHostId.isNullOrBlank() && uid.equals(roomHostId, ignoreCase = true))
-                if (isHost) {
-                    viewModel?.checkPendingSpeakerRequestsForHost(activeRoomId, context)
-                } else {
-                    viewModel?.checkMySpeakerRequest(activeRoomId, context)
-                }
-            } catch (_: Exception) {}
-        }
-    }
+    // Pure local 1s countdown driven by host_left_at from initial fetch / realtime payloads (no polling).
+    VoiceRoomHostAwayCountdownEffect(
+        activeRoomId = activeRoomId,
+        hostLeftAtIso = hostLeftAtIso,
+        context = context,
+        onSecondsLeftChanged = { hostAwaySecondsLeft = it },
+        onTimeout = { triggerRoomEnded("host_timeout", "local_host_timeout_expired") }
+    )
 
     LaunchedEffect(activeRoomId, roomHostId, currentUserId) {
         if (activeRoomId.isNotBlank()) {
@@ -2275,7 +2105,7 @@ fun VoiceRoomScreen(
         Modifier
     }
 
-    Box(
+    VoiceRoomRootBox(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { containerWidthPx = it.width.toFloat() }
@@ -2365,7 +2195,7 @@ fun VoiceRoomScreen(
         }
 
         // Foreground Room HUD Container (slides smoothly right on swipe -> when watching screen share)
-        Column(
+        VoiceRoomHudColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {

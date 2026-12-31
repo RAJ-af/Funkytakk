@@ -59,67 +59,37 @@ object SupportChatManager {
     private var initializedUid: String? = null
     private var lastAutoOpenMsgId: String = ""
 
+    private val fetchLock = Any()
+    private var fetchInFlight = false
+    private val pendingFetchCallbacks = mutableListOf<(GetMySupportSessionResponse?) -> Unit>()
+    @Volatile
+    private var lastFetchAtMs: Long = 0L
+    @Volatile
+    private var lastFetchUid: String? = null
+    private const val MIN_FETCH_INTERVAL_MS = 3_000L
+
     fun init(context: Context) {
         val uid = ActiveUserManager.getActiveUid(context)
         if (uid == null) {
             resetForLogout()
             return
         }
-        if (initializedUid != uid) {
-            resetStateFlows()
-            initializedUid = uid
-            val prefs = context.applicationContext.getSharedPreferences(
-                ActiveUserManager.supportPrefsName(uid),
-                Context.MODE_PRIVATE
-            )
-            lastAutoOpenMsgId = prefs.getString(KEY_LAST_AUTO_OPEN_ADMIN_MSG_ID, "").orEmpty()
-        }
-
-        if (!isListening) {
-            isListening = true
-            scope.launch {
-                VoiceRoomRealtimeManager.events.collect { event ->
-                    when (event) {
-                        is RealtimeTableEvent.SupportMessageChanged -> {
-                            Log.d(TAG, "Support message changed via Realtime: ${event.eventType}")
-                            fetchSupportSession(context)
-                            fetchSupportMessages(context)
-                        }
-                        is RealtimeTableEvent.SupportConversationChanged -> {
-                            Log.d(TAG, "Support conversation changed via Realtime: until=${event.chatOpenUntil}")
-                            fetchSupportSession(context)
-                        }
-                        is RealtimeTableEvent.NotificationChanged -> {
-                            val record = event.record
-                            val notifType = record?.optString("type")
-                            val actionType = record?.optString("action_type")
-                            if (notifType == "support_message" && actionType == "support_chat_open") {
-                                Log.d(TAG, "Received support_chat_open notification event")
-                                fetchSupportSession(context)
-                            }
-                        }
-                        is RealtimeTableEvent.Reconnected -> {
-                            fetchSupportSession(context)
-                            fetchSupportMessages(context)
-                        }
-                        else -> Unit
-                    }
-                }
-            }
-        }
-        fetchSupportSession(context)
+        ensureListening(context)
+        fetchSupportSession(context, force = false)
     }
 
     fun ensureListening(context: Context) {
-        val uid = SupabaseSessionManager.getUserId(context)?.trim().orEmpty()
-        if (uid.isBlank()) {
+        val uid = ActiveUserManager.getActiveUid(context)
+            ?: SupabaseSessionManager.getUserId(context)?.trim()?.takeIf { it.isNotBlank() }
+        if (uid.isNullOrBlank()) {
             resetForLogout()
             return
         }
+        val appCtx = context.applicationContext
         if (initializedUid != uid) {
             resetStateFlows()
             initializedUid = uid
-            val prefs = context.applicationContext.getSharedPreferences(
+            val prefs = appCtx.getSharedPreferences(
                 ActiveUserManager.supportPrefsName(uid),
                 Context.MODE_PRIVATE
             )
@@ -132,12 +102,12 @@ object SupportChatManager {
                     when (event) {
                         is RealtimeTableEvent.SupportMessageChanged -> {
                             Log.d(TAG, "Support message changed via Realtime: ${event.eventType}")
-                            fetchSupportSession(context)
-                            fetchSupportMessages(context)
+                            fetchSupportSession(appCtx, force = true)
+                            fetchSupportMessages(appCtx)
                         }
                         is RealtimeTableEvent.SupportConversationChanged -> {
                             Log.d(TAG, "Support conversation changed via Realtime: until=${event.chatOpenUntil}")
-                            fetchSupportSession(context)
+                            fetchSupportSession(appCtx, force = true)
                         }
                         is RealtimeTableEvent.NotificationChanged -> {
                             val record = event.record
@@ -145,12 +115,15 @@ object SupportChatManager {
                             val actionType = record?.optString("action_type")
                             if (notifType == "support_message" && actionType == "support_chat_open") {
                                 Log.d(TAG, "Received support_chat_open notification event")
-                                fetchSupportSession(context)
+                                fetchSupportSession(appCtx, force = true)
                             }
                         }
                         is RealtimeTableEvent.Reconnected -> {
-                            fetchSupportSession(context)
-                            fetchSupportMessages(context)
+                            val activeUid = SupabaseSessionManager.getUserId(appCtx)
+                            if (!com.example.data.AppBootstrapManager.hasRecentSupportBootstrap(activeUid, maxAgeMs = 30_000L)) {
+                                fetchSupportSession(appCtx, force = false)
+                                fetchSupportMessages(appCtx)
+                            }
                         }
                         else -> Unit
                     }
@@ -166,6 +139,11 @@ object SupportChatManager {
         val trimmed = rawJson?.trim().orEmpty()
         if (trimmed.isBlank()) return false
         ensureListening(context)
+        val uid = SupabaseSessionManager.getUserId(context)?.trim()
+        if (!uid.isNullOrBlank()) {
+            lastFetchUid = uid
+            lastFetchAtMs = System.currentTimeMillis()
+        }
         if (trimmed == "null") {
             _session.value = null
             _unreadCount.value = 0
@@ -198,33 +176,82 @@ object SupportChatManager {
 
     /**
      * Calls get_my_support_session() RPC -> {"open": bool, "reason": "support_opened"|"appeal", "until": timestamp, "conversation_id": uuid, "unread": number, "can_appeal": bool}
+     * Coalesces concurrent requests and skips redundant non-forced calls when `app_bootstrap`
+     * or a recent fetch already populated the session.
      */
-    fun fetchSupportSession(context: Context, onComplete: ((GetMySupportSessionResponse?) -> Unit)? = null) {
+    fun fetchSupportSession(
+        context: Context,
+        force: Boolean = false,
+        onComplete: ((GetMySupportSessionResponse?) -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        val uid = SupabaseSessionManager.getUserId(appCtx)?.trim().orEmpty()
+        val now = System.currentTimeMillis()
+
+        if (!force && uid.isNotBlank()) {
+            val recentlyFetched = lastFetchUid.equals(uid, ignoreCase = true) && (now - lastFetchAtMs) < MIN_FETCH_INTERVAL_MS
+            val recentlyBootstrapped = com.example.data.AppBootstrapManager.hasRecentSupportBootstrap(uid, maxAgeMs = 15_000L)
+            if (recentlyFetched || recentlyBootstrapped) {
+                val cached = _session.value
+                if (onComplete != null) {
+                    scope.launch(Dispatchers.Main) { onComplete(cached) }
+                }
+                return
+            }
+        }
+
+        val shouldStart = synchronized(fetchLock) {
+            if (onComplete != null) {
+                pendingFetchCallbacks.add(onComplete)
+            }
+            if (fetchInFlight) {
+                false
+            } else {
+                fetchInFlight = true
+                true
+            }
+        }
+        if (!shouldStart) return
+
         scope.launch {
+            var result: GetMySupportSessionResponse? = _session.value
             try {
-                val token = SupabaseSessionManager.getAuthenticatedBearerToken(context)
+                val token = SupabaseSessionManager.getAuthenticatedBearerToken(appCtx)
                 if (token.isNullOrBlank()) {
                     _session.value = null
-                    withContext(Dispatchers.Main) { onComplete?.invoke(null) }
-                    return@launch
-                }
-
-                val response = SupabaseClient.api.getMySupportSession(auth = token)
-                if (response.isSuccessful && response.body() != null) {
-                    val sess = response.body()!!
-                    applySessionObject(context, sess)
-                    withContext(Dispatchers.Main) { onComplete?.invoke(sess) }
+                    result = null
                 } else {
-                    Log.w(TAG, "getMySupportSession failed: ${response.code()}")
-                    TelemetryManager.recordRpcFailure("get_my_support_session", response.code(), response.errorBody()?.string())
-                    withContext(Dispatchers.Main) { onComplete?.invoke(_session.value) }
+                    val response = SupabaseClient.api.getMySupportSession(auth = token)
+                    if (response.isSuccessful && response.body() != null) {
+                        val sess = response.body()!!
+                        lastFetchUid = uid.ifBlank { SupabaseSessionManager.getUserId(appCtx)?.trim() }
+                        lastFetchAtMs = System.currentTimeMillis()
+                        applySessionObject(appCtx, sess)
+                        result = sess
+                    } else {
+                        Log.w(TAG, "getMySupportSession failed: ${response.code()}")
+                        TelemetryManager.recordRpcFailure("get_my_support_session", response.code(), response.errorBody()?.string())
+                        result = _session.value
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error fetching support session", e)
                 TelemetryManager.recordRpcFailure("get_my_support_session", null, e.message)
-                withContext(Dispatchers.Main) { onComplete?.invoke(_session.value) }
+                result = _session.value
+            } finally {
+                val callbacks = synchronized(fetchLock) {
+                    fetchInFlight = false
+                    val copy = pendingFetchCallbacks.toList()
+                    pendingFetchCallbacks.clear()
+                    copy
+                }
+                if (callbacks.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        callbacks.forEach { cb -> runCatching { cb(result) } }
+                    }
+                }
             }
         }
     }
@@ -356,7 +383,7 @@ object SupportChatManager {
                 if (response.isSuccessful) {
                     Log.d(TAG, "send_support_message RPC successful")
                     TelemetryManager.logSupportMessageSent()
-                    fetchSupportSession(context) {
+                    fetchSupportSession(context, force = true) {
                         fetchSupportMessages(context) {
                             onSuccess?.invoke()
                         }
@@ -460,6 +487,12 @@ object SupportChatManager {
     private fun resetStateFlows() {
         subscribedConversationId = null
         lastAutoOpenMsgId = ""
+        lastFetchAtMs = 0L
+        lastFetchUid = null
+        synchronized(fetchLock) {
+            fetchInFlight = false
+            pendingFetchCallbacks.clear()
+        }
         _session.value = null
         _conversation.value = null
         _messages.value = emptyList()

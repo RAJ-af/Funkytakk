@@ -13,7 +13,13 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -230,6 +236,19 @@ fun DirectChatScreen(
         !isChatBlocked &&
         !isPartnerBlockedLocally &&
         typingPeers.containsKey(normalizedPartnerUid)
+    LaunchedEffect(
+        appFlags.chatAblyEnabled,
+        normalizedPartnerUid,
+        isChatBlocked,
+        isPartnerBlockedLocally,
+        typingPeers,
+        isPartnerTyping
+    ) {
+        android.util.Log.i(
+            "FT_TRACE",
+            "typing[3/4] ui_state ably=${appFlags.chatAblyEnabled} peer=${normalizedPartnerUid.take(8)} blocked=${isChatBlocked || isPartnerBlockedLocally} mapSize=${typingPeers.size} contains=${typingPeers.containsKey(normalizedPartnerUid)} show=$isPartnerTyping"
+        )
+    }
 
     val callAudioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -480,8 +499,33 @@ fun DirectChatScreen(
         com.example.crypto.VaultSecurityManager.ensureAutoUnlocked(context)
         if (conversationId.isNotBlank()) {
             launch {
+                var lastTraceSig = ""
                 EncryptedChatRepository.getMessagesFlow(conversationId).collect { msgs ->
                     rawMessages = msgs
+                    var sending = 0
+                    var sent = 0
+                    var delivered = 0
+                    var read = 0
+                    var failed = 0
+                    msgs.forEach { m ->
+                        if (m.isOutgoing) {
+                            when (m.status) {
+                                LocalMessageStatus.SENDING -> sending++
+                                LocalMessageStatus.SENT -> sent++
+                                LocalMessageStatus.DELIVERED -> delivered++
+                                LocalMessageStatus.READ -> read++
+                                LocalMessageStatus.FAILED -> failed++
+                            }
+                        }
+                    }
+                    val sig = "$sending/$sent/$delivered/$read/$failed/${msgs.size}"
+                    if (sig != lastTraceSig) {
+                        lastTraceSig = sig
+                        android.util.Log.i(
+                            "FT_TRACE",
+                            "delivered[3/4] ui_state conv=${conversationId.take(8)} total=${msgs.size} out(SENDING=$sending SENT=$sent DELIVERED=$delivered READ=$read FAILED=$failed)"
+                        )
+                    }
                 }
             }
             launch {
@@ -906,35 +950,94 @@ fun DirectChatScreen(
                                                 }
                                             }
                                         }
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (isPartnerTyping) {
-                                                Text(
-                                                    text = "typing...",
-                                                    color = colors.accentIn,
-                                                    fontSize = 11.5f.chatSp(),
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                        AnimatedContent(
+                                            targetState = isPartnerTyping,
+                                            transitionSpec = {
+                                                fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                                                    fadeOut(tween(140, easing = FastOutSlowInEasing))
+                                            },
+                                            label = "partnerHeaderStatus"
+                                        ) { typingNow ->
+                                            LaunchedEffect(typingNow) {
+                                                if (typingNow) {
+                                                    android.util.Log.i("FT_TRACE", "typing[4/4] header_render visible=true peer=${normalizedPartnerUid.take(8)}")
+                                                }
+                                            }
+                                            if (typingNow) {
+                                                val reduceMotion = LocalReduceMotion.current
+                                                val infinite = rememberInfiniteTransition(label = "tgTypingDots")
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
                                                     modifier = Modifier.testTag("direct_chat_typing_indicator")
-                                                )
+                                                ) {
+                                                    Text(
+                                                        text = "typing",
+                                                        color = colors.accentIn,
+                                                        fontSize = 11.5f.chatSp(),
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Spacer(modifier = Modifier.width(3.dp))
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier.padding(top = 1.dp)
+                                                    ) {
+                                                        repeat(3) { idx ->
+                                                            val phase = if (reduceMotion) {
+                                                                1f
+                                                            } else {
+                                                                val p by infinite.animateFloat(
+                                                                    initialValue = 0.28f,
+                                                                    targetValue = 1f,
+                                                                    animationSpec = infiniteRepeatable(
+                                                                        animation = tween(
+                                                                            durationMillis = 520,
+                                                                            delayMillis = idx * 140,
+                                                                            easing = FastOutSlowInEasing
+                                                                        ),
+                                                                        repeatMode = RepeatMode.Reverse
+                                                                    ),
+                                                                    label = "tgDot_$idx"
+                                                                )
+                                                                p
+                                                            }
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(3.5.dp)
+                                                                    .graphicsLayer {
+                                                                        alpha = phase
+                                                                        scaleX = 0.72f + 0.28f * phase
+                                                                        scaleY = 0.72f + 0.28f * phase
+                                                                        translationY = -(phase - 0.5f) * 2.2f
+                                                                    }
+                                                                    .clip(CircleShape)
+                                                                    .background(colors.accentIn)
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(7.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (resolvedIsOnline) Color(0xFF22C55E) else Color(0xFF94A3B8))
-                                                )
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                val statusTxt = if (resolvedIsOnline) "Active now" else "Offline"
-                                                val displayLocation = if (resolvedCountryName.isNotBlank()) "$statusTxt · $resolvedCountryName" else statusTxt
-                                                Text(
-                                                    text = displayLocation,
-                                                    color = if (resolvedIsOnline) Color(0xFF16A34A) else colors.textSecondary,
-                                                    fontSize = 11.5f.chatSp(),
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(if (resolvedIsOnline) Color(0xFF22C55E) else Color(0xFF94A3B8))
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    val statusTxt = if (resolvedIsOnline) "Active now" else "Offline"
+                                                    val displayLocation = if (resolvedCountryName.isNotBlank()) "$statusTxt · $resolvedCountryName" else statusTxt
+                                                    Text(
+                                                        text = displayLocation,
+                                                        color = if (resolvedIsOnline) Color(0xFF16A34A) else colors.textSecondary,
+                                                        fontSize = 11.5f.chatSp(),
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }

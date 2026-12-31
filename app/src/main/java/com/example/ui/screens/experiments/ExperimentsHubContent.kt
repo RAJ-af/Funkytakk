@@ -111,7 +111,7 @@ fun ExperimentsHubContent(
                                 color = funkyColors.ink
                             )
                             Text(
-                                text = "Switch live between Open UI, Minimalist & Classic",
+                                text = "Switch live between Rex, Open UI, Minimal & Classic",
                                 fontSize = 12.sp,
                                 color = funkyColors.mute
                             )
@@ -124,6 +124,7 @@ fun ExperimentsHubContent(
                         ) {
                             Text(
                                 text = when (uiExperiments.uiMode) {
+                                    MainScreenUiMode.REX_DESIGN -> "Rex Design"
                                     MainScreenUiMode.OPEN_UI_REMIX -> "Open UI"
                                     MainScreenUiMode.MODERN_MINIMAL -> "Minimal"
                                     MainScreenUiMode.CLASSIC -> "Classic"
@@ -140,7 +141,20 @@ fun ExperimentsHubContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         UiModePreviewCard(
-                            title = "Open UI ★",
+                            title = "Rex Design ★",
+                            subtitle = "iOS liquid glass Home",
+                            isSelected = uiExperiments.isRexDesignActive,
+                            previewKind = UiPreviewKind.REX_DESIGN,
+                            onClick = {
+                                AppThemeManager.switchUiModeWithBackup(context, MainScreenUiMode.REX_DESIGN)
+                                Toast.makeText(context, "Switched to Rex Design (previous UI backed up)", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("experiment_mode_rex_design")
+                        )
+                        UiModePreviewCard(
+                            title = "Open UI",
                             subtitle = "Live island & dock",
                             isSelected = uiExperiments.isOpenUiRemixActive,
                             previewKind = UiPreviewKind.OPEN_UI,
@@ -152,6 +166,11 @@ fun ExperimentsHubContent(
                                 .weight(1f)
                                 .testTag("experiment_mode_open_ui")
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         UiModePreviewCard(
                             title = "Minimal",
                             subtitle = "Glass dock & cards",
@@ -367,7 +386,21 @@ fun ExperimentsHubContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         QuickLookChip(
-                            label = "Open UI ★",
+                            label = "Rex ★",
+                            colors = listOf(NeonLuxeObsidian, NeonLuxeVoltLime, NeonLuxeCrimson),
+                            onClick = {
+                                AppThemeManager.applyNeonLuxeTheme(
+                                    context = context,
+                                    isDark = true,
+                                    uiMode = MainScreenUiMode.REX_DESIGN
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("experiment_look_rex_design")
+                        )
+                        QuickLookChip(
+                            label = "Open UI",
                             colors = listOf(NeonLuxeObsidian, NeonLuxeVoltLime, NeonLuxeCrimson),
                             onClick = {
                                 AppThemeManager.applyNeonLuxeTheme(
@@ -380,6 +413,11 @@ fun ExperimentsHubContent(
                                 .weight(1f)
                                 .testTag("experiment_look_neon_new")
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         QuickLookChip(
                             label = "Neon · Old UI",
                             colors = listOf(NeonLuxeVoltLime, NeonLuxeCrimson),
@@ -670,7 +708,7 @@ fun ExperimentsHubContent(
 }
 
 private enum class UiPreviewKind {
-    OPEN_UI, MINIMAL, CLASSIC
+    REX_DESIGN, OPEN_UI, MINIMAL, CLASSIC
 }
 
 @Composable
@@ -715,20 +753,27 @@ private fun UiModePreviewCard(
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = if (previewKind == UiPreviewKind.OPEN_UI) Alignment.CenterHorizontally else Alignment.Start
                 ) {
-                    // Open UI preview highlights the top Live Pulse Island pill
+                    // Preview highlights Rex glass pulse card & Open UI top pill
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(
                                 when (previewKind) {
+                                    UiPreviewKind.REX_DESIGN -> 0.88f
                                     UiPreviewKind.OPEN_UI -> 0.58f
                                     UiPreviewKind.MINIMAL -> 0.52f
                                     UiPreviewKind.CLASSIC -> 0.72f
                                 }
                             )
-                            .height(if (previewKind == UiPreviewKind.OPEN_UI) 7.dp else 5.5.dp)
-                            .clip(CircleShape)
+                            .height(
+                                when (previewKind) {
+                                    UiPreviewKind.REX_DESIGN -> 11.dp
+                                    UiPreviewKind.OPEN_UI -> 7.dp
+                                    else -> 5.5.dp
+                                }
+                            )
+                            .clip(if (previewKind == UiPreviewKind.REX_DESIGN) RoundedCornerShape(6.dp) else CircleShape)
                             .background(
-                                if (previewKind == UiPreviewKind.OPEN_UI) funkyColors.accentBrush()
+                                if (previewKind == UiPreviewKind.OPEN_UI || previewKind == UiPreviewKind.REX_DESIGN) funkyColors.accentBrush()
                                 else Brush.horizontalGradient(listOf(funkyColors.mango.copy(alpha = 0.85f), funkyColors.mango.copy(alpha = 0.85f)))
                             )
                     )

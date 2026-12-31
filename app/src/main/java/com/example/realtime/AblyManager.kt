@@ -430,6 +430,11 @@ object AblyManager : DefaultLifecycleObserver {
             AblyProtocolHelper.ALL_EVENT_NAMES.forEach { eventName ->
                 channel.subscribe(eventName, channelMessageListener)
             }
+        }.onFailure { err ->
+            Log.e(
+                "FT_TRACE",
+                "subscribe_failed channel=$targetChannelName err=${err.javaClass.simpleName}: ${err.message.orEmpty()}"
+            )
         }
         if (BuildConfig.DEBUG) {
             AblyDiagnosticsStore.recordChannelState(
@@ -866,6 +871,9 @@ object AblyManager : DefaultLifecycleObserver {
         val senderId = AblyProtocolHelper.normalizeUid(rawClientId)
         if (senderId.isBlank()) {
             Log.w(FT_TAG, "Dropping Ably event=${message.name} without clientId")
+            if (message.name == AblyProtocolHelper.EVENT_ACK || message.name == AblyProtocolHelper.EVENT_TYPING) {
+                Log.i("FT_TRACE", "${if (message.name == AblyProtocolHelper.EVENT_ACK) "delivered" else "typing"}[1/4] ably_recv DROP reason=no_client_id channel=$chName")
+            }
             if (BuildConfig.DEBUG) {
                 AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "no_client_id")
             }
@@ -873,10 +881,16 @@ object AblyManager : DefaultLifecycleObserver {
         }
         val selfId = activeUserId
         if (!selfId.isNullOrBlank() && senderId == selfId) {
+            if (message.name == AblyProtocolHelper.EVENT_ACK || message.name == AblyProtocolHelper.EVENT_TYPING) {
+                Log.i("FT_TRACE", "${if (message.name == AblyProtocolHelper.EVENT_ACK) "delivered" else "typing"}[1/4] ably_recv DROP reason=self_echo channel=$chName")
+            }
             return
         }
         if (BlockRepository.isBlockedLocally(senderId)) {
             Log.i(FT_TAG, "Dropped Ably event=${message.name} from blocked peer")
+            if (message.name == AblyProtocolHelper.EVENT_ACK || message.name == AblyProtocolHelper.EVENT_TYPING) {
+                Log.i("FT_TRACE", "${if (message.name == AblyProtocolHelper.EVENT_ACK) "delivered" else "typing"}[1/4] ably_recv DROP reason=blocked_peer channel=$chName")
+            }
             if (BuildConfig.DEBUG) {
                 AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "blocked_peer")
             }
@@ -885,6 +899,7 @@ object AblyManager : DefaultLifecycleObserver {
 
         when (message.name) {
             AblyProtocolHelper.EVENT_TYPING -> {
+                Log.i("FT_TRACE", "typing[1/4] ably_recv OK channel=$chName peer=${senderId.take(8)}")
                 if (BuildConfig.DEBUG) {
                     AblyDiagnosticsStore.recordEvent("receive", message.name, ok = true, detail = "OK")
                 }
@@ -892,6 +907,7 @@ object AblyManager : DefaultLifecycleObserver {
             }
             AblyProtocolHelper.EVENT_ACK -> {
                 val json = parseAblyPayloadJson(message.data) ?: run {
+                    Log.i("FT_TRACE", "delivered[1/4] ably_recv DROP reason=bad_payload dataType=${message.data?.javaClass?.simpleName ?: "null"}")
                     if (BuildConfig.DEBUG) {
                         AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "bad_payload")
                     }
@@ -899,17 +915,20 @@ object AblyManager : DefaultLifecycleObserver {
                 }
                 val cid = json.optString("cid").trim()
                 if (cid.isBlank()) {
+                    Log.i("FT_TRACE", "delivered[1/4] ably_recv DROP reason=missing_cid")
                     if (BuildConfig.DEBUG) {
                         AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "missing_cid")
                     }
                     return
                 }
                 val handler = incomingHandler ?: run {
+                    Log.i("FT_TRACE", "delivered[1/4] ably_recv DROP reason=no_handler cid=${cid.take(8)}")
                     if (BuildConfig.DEBUG) {
                         AblyDiagnosticsStore.recordEvent("receive", message.name, ok = false, detail = "no_handler")
                     }
                     return
                 }
+                Log.i("FT_TRACE", "delivered[1/4] ably_recv OK cid=${cid.take(8)} peer=${senderId.take(8)}")
                 if (BuildConfig.DEBUG) {
                     AblyDiagnosticsStore.recordEvent("receive", message.name, ok = true, detail = "OK")
                 }
@@ -993,9 +1012,14 @@ object AblyManager : DefaultLifecycleObserver {
 
     internal fun onIncomingTyping(senderId: String, ttlMs: Long = TYPING_DISPLAY_TTL_MS) {
         val peerKey = AblyProtocolHelper.normalizeUid(senderId)
-        if (peerKey.isBlank() || BlockRepository.isBlockedLocally(peerKey)) return
+        val blocked = peerKey.isNotBlank() && BlockRepository.isBlockedLocally(peerKey)
+        if (peerKey.isBlank() || blocked) {
+            Log.i("FT_TRACE", "typing[2/4] state_update DROP blank=${peerKey.isBlank()} blocked=$blocked")
+            return
+        }
         val expiresAt = System.currentTimeMillis() + ttlMs
         _typingPeers.update { it + (peerKey to expiresAt) }
+        Log.i("FT_TRACE", "typing[2/4] state_update OK peer=${peerKey.take(8)} activePeers=${_typingPeers.value.size} ttlMs=$ttlMs")
         typingExpiryJobs.remove(peerKey)?.cancel()
         typingExpiryJobs[peerKey] = scope.launch {
             delay(ttlMs)

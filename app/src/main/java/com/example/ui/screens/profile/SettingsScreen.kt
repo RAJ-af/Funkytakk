@@ -1312,6 +1312,7 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                            com.example.voice.cf.CfSfuDebugSection()
                         }
                     }
                 }

@@ -24,9 +24,27 @@
     <string name="daily_streak_continue">Continue</string>
     <string name="daily_streak_title_format">Day %1$d Streak!</string>
     <string name="daily_streak_subtitle_new_streak">New streak</string>
+    <string name="daily_streak_subtitle_ongoing">Day streak</string>
     <string name="daily_streak_bonus_badge">7-Day Streak Bonus!</string>
     <string name="daily_streak_xp_format">+%1$d XP earned</string>
     <string name="daily_streak_day_label">DAYS</string>
+    <string name="daily_streak_screen_title">Streak</string>
+    <string name="daily_streak_checked_in_today">Checked in today</string>
+    <string name="daily_streak_keep_it_going">Come back today to keep your flame alive</string>
+    <string name="daily_streak_start_today">Check in daily to build your streak</string>
+    <string name="daily_streak_this_week">THIS WEEK</string>
+    <string name="daily_streak_best_label">Best streak</string>
+    <string name="daily_streak_level_label">Current level</string>
+    <string name="daily_streak_best_format">Best %1$dd</string>
+    <string name="daily_streak_days_value_format">%1$d days</string>
+    <string name="daily_streak_milestones_title">Milestones</string>
+    <string name="daily_streak_next_milestone_format">%1$d days to %2$dd</string>
+    <string name="daily_streak_all_milestones_unlocked">All milestones unlocked</string>
+    <string name="daily_streak_done">Done</string>
+    <string name="daily_streak_view_details">View streak</string>
+    <string name="daily_streak_cd_close">Close</string>
+    <string name="daily_streak_cd_flame">Streak flame</string>
+    <string name="daily_streak_cd_milestone_unlocked">Milestone unlocked</string>
     <string name="room_translate">Translate</string>
     <string name="room_show_original">Show original</string>
     <string name="room_apply_seat">Apply</string>
@@ -408,4 +426,20 @@
     <string name="room_song_delete_title">Delete song?</string>
     <string name="room_song_delete_confirm_format">Remove \"%1$s\" from your library?</string>
     <string name="room_song_delete_action">Delete</string>
+
+    <!-- Cloudflare SFU (Debug Only) -->
+    <string name="cf_sfu_debug_title">Cloudflare SFU (Debug)</string>
+    <string name="cf_sfu_debug_subtitle">Isolated WebRTC test client · server flag is currently off</string>
+    <string name="cf_sfu_debug_room_id_label">Room ID</string>
+    <string name="cf_sfu_debug_connect">Connect</string>
+    <string name="cf_sfu_debug_leave">Leave</string>
+    <string name="cf_sfu_debug_speak">Speak</string>
+    <string name="cf_sfu_debug_mute">Mute</string>
+    <string name="cf_sfu_debug_unmute">Unmute</string>
+    <string name="cf_sfu_debug_sync">Sync</string>
+    <string name="cf_sfu_debug_mic_denied">Microphone permission is required to publish audio.</string>
+    <string name="cf_sfu_debug_room_required">Enter a room ID first.</string>
+    <string name="cf_sfu_debug_enable_first">Enable the Cloudflare SFU debug switch first.</string>
+    <string name="cf_sfu_debug_events_title">Recent events (last 20)</string>
+    <string name="cf_sfu_debug_events_empty">No SFU events yet.</string>
 </resources>

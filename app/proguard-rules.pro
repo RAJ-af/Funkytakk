@@ -73,6 +73,14 @@
 -keep class org.webrtc.** { *; }
 -dontwarn org.webrtc.**
 
+# Ably Realtime SDK (DM live messages, ack/delivered, read, typing)
+-keep class io.ably.** { *; }
+-keepclassmembers class io.ably.** { *; }
+-dontwarn io.ably.**
+-keep class org.msgpack.** { *; }
+-dontwarn org.msgpack.**
+-dontwarn org.slf4j.**
+
 # Firebase (Auth, Firestore, Messaging, Crashlytics, Analytics, App Check)
 -keepattributes *Annotation*
 -keepclassmembers class * {

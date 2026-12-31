@@ -62,10 +62,17 @@ class RoomVoiceSession(
         connect()
     }
 
-    private fun connect() {
+    private fun connect(forceTokenRefresh: Boolean = false) {
+        if (isLeaving) return
         scope.launch(Dispatchers.IO) {
+            if (isLeaving) return@launch
             _connectionState.value = VoiceConnectionState.Connecting
-            val tokenResponse = fetchRoomToken()
+            val requestedRole = currentRole
+            val tokenResponse = fetchRoomToken(
+                requestedRole = requestedRole,
+                forceRefresh = forceTokenRefresh
+            )
+            if (isLeaving) return@launch
             if (tokenResponse == null) {
                 val code = lastTokenErrorCode
                 val retryable = code == null || (code !in setOf(401, 403, 404, 410))
@@ -173,7 +180,19 @@ class RoomVoiceSession(
         }
     }
 
-    private suspend fun fetchRoomToken(): GetRoomTokenResponse? {
+    private suspend fun fetchRoomToken(
+        requestedRole: String = currentRole,
+        forceRefresh: Boolean = false
+    ): GetRoomTokenResponse? {
+        if (!forceRefresh) {
+            VoiceRoomTokenCache.getValidToken(roomId, userId, requestedRole)?.let { cached ->
+                // Make sure cached app_id is persisted for pre-warming.
+                cached.app_id?.let { VoiceRoomTokenCache.persistAppId(appContext, it) }
+                return cached
+            }
+        } else {
+            VoiceRoomTokenCache.invalidateUser(roomId, userId)
+        }
         return try {
             lastTokenErrorCode = null
             lastTokenErrorMsg = null
@@ -194,11 +213,24 @@ class RoomVoiceSession(
                 )
             }
             if (res.isSuccessful && res.body() != null) {
-                res.body()
+                val body = res.body()!!
+                VoiceRoomTokenCache.putToken(
+                    roomId = roomId,
+                    userId = userId,
+                    requestedRole = requestedRole,
+                    response = body,
+                    context = appContext
+                )
+                body
             } else {
                 val code = res.code()
                 val errBody = res.errorBody()?.string() ?: ""
                 lastTokenErrorCode = code
+                if (code == 404 || code == 410) {
+                    VoiceRoomTokenCache.invalidateRoom(roomId)
+                } else if (code == 401 || code == 403) {
+                    VoiceRoomTokenCache.invalidateUser(roomId, userId)
+                }
                 lastTokenErrorMsg = when (code) {
                     401 -> "Session expired. Please sign in again."
                     403 -> "Voice permission restricted for this room."
@@ -217,7 +249,7 @@ class RoomVoiceSession(
                     category = "VOICE_TOKEN",
                     source = "RoomVoiceSession.fetchRoomToken",
                     message = lastTokenErrorMsg ?: "get-room-token HTTP $code",
-                    detail = "roomId=$roomId, role=$currentRole, $crumb"
+                    detail = "roomId=$roomId, role=$requestedRole, $crumb"
                 )
                 null
             }
@@ -236,7 +268,7 @@ class RoomVoiceSession(
                 category = "VOICE_TOKEN",
                 source = "RoomVoiceSession.fetchRoomToken",
                 message = if (isNetworkDrop) "Network drop while fetching room voice token" else "Exception while fetching room voice token",
-                detail = "roomId=$roomId, role=$currentRole, $crumb",
+                detail = "roomId=$roomId, role=$requestedRole, $crumb",
                 throwable = e
             )
             null
@@ -245,16 +277,18 @@ class RoomVoiceSession(
 
     fun onRoleChanged(newRole: String) {
         val oldRole = currentRole
-        if (newRole == oldRole) return
+        val oldNormalized = VoiceRoomTokenCache.normalizeRole(oldRole)
+        val newNormalized = VoiceRoomTokenCache.normalizeRole(newRole)
+        if (newRole == oldRole && newNormalized == oldNormalized) return
         currentRole = newRole
-        Log.d(TAG, "onRoleChanged: $oldRole -> $newRole")
+        Log.d(TAG, "onRoleChanged: $oldRole ($oldNormalized) -> $newRole ($newNormalized)")
 
         val engine = currentEngine ?: return
-        if ((newRole == "speaker" || newRole == "host") && oldRole == "listener") {
-            // Upgrade: listener -> speaker
+        if (newNormalized == "publisher" && oldNormalized == "listener") {
+            // Upgrade: listener -> speaker/host: always fetch a fresh publisher token
             scope.launch(Dispatchers.IO) {
                 Log.d(TAG, "Upgrading role to publisher, requesting fresh publisher token")
-                val response = fetchRoomToken()
+                val response = fetchRoomToken(requestedRole = newRole, forceRefresh = true)
                 val freshToken = response?.token ?: response?.rtc_token
                 if (!freshToken.isNullOrBlank()) {
                     engine.upgradeToPublisher(freshToken)
@@ -271,9 +305,10 @@ class RoomVoiceSession(
                     )
                 }
             }
-        } else if (newRole == "listener" && (oldRole == "speaker" || oldRole == "host")) {
-            // Downgrade: speaker -> listener
+        } else if (newNormalized == "listener" && oldNormalized == "publisher") {
+            // Downgrade: speaker/host -> listener: invalidate stale publisher token
             Log.d(TAG, "Downgrading role to listener")
+            VoiceRoomTokenCache.invalidateUser(roomId, userId)
             engine.downgradeToListener()
             engine.setMicEnabled(false)
         }
@@ -281,7 +316,7 @@ class RoomVoiceSession(
 
     fun renewToken() {
         scope.launch(Dispatchers.IO) {
-            val response = fetchRoomToken()
+            val response = fetchRoomToken(requestedRole = currentRole, forceRefresh = true)
             val freshToken = response?.token ?: response?.rtc_token
             if (!freshToken.isNullOrBlank()) {
                 Log.d(TAG, "Renewing voice token on engine")
@@ -352,7 +387,7 @@ class RoomVoiceSession(
     fun retry() {
         Log.d(TAG, "User requested voice retry")
         reconnectAttempts = 0
-        connect()
+        connect(forceTokenRefresh = false)
     }
 
     fun leave() {

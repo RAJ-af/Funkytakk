@@ -92,11 +92,12 @@ fun SupportChatScreen(
         }
     }
 
-    // Lifecycle observer to mark conversation read on open/resume & refresh session
+    // Lifecycle observer to refresh session & mark conversation read on open/resume (1 call instead of 3)
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                SupportChatManager.ensureListening(context)
                 SupportChatManager.fetchSupportSession(context) {
                     SupportChatManager.markSupportConversationRead(context)
                 }
@@ -110,10 +111,6 @@ fun SupportChatScreen(
 
     LaunchedEffect(Unit) {
         com.example.TelemetryManager.logSupportChatOpened()
-        SupportChatManager.init(context)
-        SupportChatManager.fetchSupportSession(context) {
-            SupportChatManager.markSupportConversationRead(context)
-        }
     }
 
     // Auto-scroll to bottom on new messages

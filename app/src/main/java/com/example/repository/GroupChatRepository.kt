@@ -170,7 +170,7 @@ object GroupChatRepository {
         scope.launch {
             try {
                 VoiceRoomRealtimeManager.reconnectNowIfNeeded(forceVerify = true)
-                launch { runCatching { syncUserGroups(appContext) } }
+                // `groups` is refreshed via AppBootstrapManager.runCoreBootstrap on ON_RESUME.
                 launch { runCatching { fetchAndProcessPendingGroupMessages(appContext) } }
                 launch { runCatching { resumePendingGroupOutbox(appContext) } }
                 activeOpenGroupId?.let { runCatching { syncMissedGroupEvents(appContext, it) } }
@@ -197,6 +197,25 @@ object GroupChatRepository {
     private val groupSendMutexes = ConcurrentHashMap<String, Mutex>()
     private val activeGroupSendIds = ConcurrentHashMap.newKeySet<String>()
     private val outboxResumeMutex = Mutex()
+    private val syncGroupsMutex = Mutex()
+    @Volatile
+    private var lastGroupsSyncAtMs: Long = 0L
+    @Volatile
+    private var lastGroupsSyncUid: String? = null
+    @Volatile
+    private var pendingBootstrapGroups: Pair<String, List<com.example.MyGroupRow>>? = null
+    private var pendingRealtimeGroupSyncJob: Job? = null
+    private const val MIN_GROUPS_SYNC_INTERVAL_MS = 2_500L
+    private const val REALTIME_GROUPS_DEBOUNCE_MS = 300L
+
+    private fun scheduleRealtimeGroupSync(context: Context) {
+        val appCtx = context.applicationContext
+        pendingRealtimeGroupSyncJob?.cancel()
+        pendingRealtimeGroupSyncJob = scope.launch {
+            delay(REALTIME_GROUPS_DEBOUNCE_MS)
+            syncUserGroups(appCtx, force = true)
+        }
+    }
 
     private var groupCollectJob: Job? = null
     private var inviteCollectJob: Job? = null
@@ -292,7 +311,10 @@ object GroupChatRepository {
             AppNetworkManager.networkRestoredEvents.collect {
                 Log.d(TAG, "Network restored; reconnecting realtime, draining group inbox, and retrying group outbox")
                 VoiceRoomRealtimeManager.reconnectNowIfNeeded()
-                launch { syncUserGroups(context) }
+                val myUserId = SupabaseSessionManager.getUserId(context)
+                if (!com.example.data.AppBootstrapManager.hasRecentGroupsBootstrap(myUserId, maxAgeMs = 30_000L)) {
+                    launch { syncUserGroups(context, force = false) }
+                }
                 launch { fetchAndProcessPendingGroupMessages(context) }
                 launch { resumePendingGroupOutbox(context) }
             }
@@ -350,7 +372,20 @@ object GroupChatRepository {
                 if (!myUserId.isNullOrBlank()) {
                     launch { E2EEManager.ensureIdentityKeyInitialized(context) }
                     VoiceRoomRealtimeManager.subscribeGroupInbox(myUserId)
-                    launch { syncUserGroups(context) }
+                    val pending = pendingBootstrapGroups
+                    val flushedFromBootstrap = if (pending != null && pending.first.equals(myUserId, ignoreCase = true)) {
+                        pendingBootstrapGroups = null
+                        persistGroupRows(myUserId, pending.second, emptySet())
+                        true
+                    } else {
+                        false
+                    }
+                    if (!flushedFromBootstrap &&
+                        !com.example.data.AppBootstrapManager.hasRecentGroupsBootstrap(myUserId, maxAgeMs = 60_000L) &&
+                        !com.example.data.AppBootstrapManager.isCoreBootstrapInFlightFor(myUserId)
+                    ) {
+                        launch { syncUserGroups(context, force = false) }
+                    }
                     launch { fetchAndProcessPendingGroupMessages(context) }
                     launch { resumePendingGroupOutbox(context, fromColdStart = true) }
                 }
@@ -387,6 +422,11 @@ object GroupChatRepository {
         groupSendMutexes.clear()
         activeGroupSendIds.clear()
         userProfileCache.clear()
+        pendingBootstrapGroups = null
+        pendingRealtimeGroupSyncJob?.cancel()
+        pendingRealtimeGroupSyncJob = null
+        lastGroupsSyncAtMs = 0L
+        lastGroupsSyncUid = null
     }
 
     private fun startRealtimeListener(context: Context) {
@@ -430,7 +470,7 @@ object GroupChatRepository {
                         if (!gid.isNullOrBlank()) {
                             groupMemberIdsCache.remove(gid)
                             groupMembersCache.remove(gid)
-                            syncUserGroups(context)
+                            scheduleRealtimeGroupSync(context)
                             getGroupOverview(context, gid)
                             _liveGroupUpdates.tryEmit(gid)
                         }
@@ -438,7 +478,7 @@ object GroupChatRepository {
                     is RealtimeTableEvent.GroupConversationChanged -> {
                         val gid = event.groupId
                         if (!gid.isNullOrBlank()) {
-                            syncUserGroups(context)
+                            scheduleRealtimeGroupSync(context)
                             getGroupOverview(context, gid)
                             _liveGroupUpdates.tryEmit(gid)
                         }
@@ -447,7 +487,7 @@ object GroupChatRepository {
                         val notifType = event.record?.optString("type")?.lowercase()
                         if (notifType == "group_invite" || notifType == "group_join_request") {
                             Log.d(TAG, "Group notification ($notifType) received; syncing groups...")
-                            syncUserGroups(context)
+                            scheduleRealtimeGroupSync(context)
                             val gid = event.record?.optString("group_id")
                             if (!gid.isNullOrBlank()) {
                                 _liveGroupUpdates.tryEmit(gid)
@@ -455,7 +495,10 @@ object GroupChatRepository {
                         }
                     }
                     is RealtimeTableEvent.Reconnected -> {
-                        launch { syncUserGroups(context) }
+                        val myUserId = SupabaseSessionManager.getUserId(context)
+                        if (!com.example.data.AppBootstrapManager.hasRecentGroupsBootstrap(myUserId, maxAgeMs = 30_000L)) {
+                            launch { syncUserGroups(context, force = false) }
+                        }
                         launch { fetchAndProcessPendingGroupMessages(context) }
                         launch { resumePendingGroupOutbox(context) }
                         activeOpenGroupId?.let { openGid ->
@@ -489,9 +532,9 @@ object GroupChatRepository {
             processAndPersistGroupEventJson(context, token, groupId, synthetic)
         }
 
-        // Sync overview & group list
+        // Sync overview & debounced group list
         getGroupOverview(context, groupId)
-        syncUserGroups(context)
+        scheduleRealtimeGroupSync(context)
         _liveGroupUpdates.tryEmit(groupId)
     }
 
@@ -710,7 +753,21 @@ object GroupChatRepository {
      * (group_id, name, avatar_url, my_role, my_status [joined|invited|requested],
      *  joined_count, muted_until, notify_level, who_can_send, disappearing_seconds, created_at)
      */
-    suspend fun syncUserGroups(context: Context) = withContext(Dispatchers.IO) {
+    suspend fun syncUserGroups(context: Context, force: Boolean = false) = withContext(Dispatchers.IO) {
+        val myUserIdHint = SupabaseSessionManager.getUserId(context)?.trim().orEmpty()
+        if (!force && myUserIdHint.isNotBlank()) {
+            val recentlySynced = lastGroupsSyncUid.equals(myUserIdHint, ignoreCase = true) &&
+                (System.currentTimeMillis() - lastGroupsSyncAtMs) < MIN_GROUPS_SYNC_INTERVAL_MS
+            val recentlyBootstrapped = com.example.data.AppBootstrapManager.hasRecentGroupsBootstrap(myUserIdHint, maxAgeMs = 15_000L)
+            if (recentlySynced || recentlyBootstrapped) {
+                return@withContext
+            }
+            if (!syncGroupsMutex.tryLock()) {
+                return@withContext
+            }
+        } else {
+            syncGroupsMutex.lock()
+        }
         try {
             SupabaseSessionManager.ensureActiveSession(context)
             val token = SupabaseSessionManager.getAuthenticatedBearerToken(context) ?: return@withContext
@@ -738,31 +795,44 @@ object GroupChatRepository {
                 } else emptySet()
             }.getOrDefault(emptySet())
             persistGroupRows(myUserId, rows, unreadMentionGroupIds)
+            lastGroupsSyncUid = myUserId
+            lastGroupsSyncAtMs = System.currentTimeMillis()
         } catch (e: Exception) {
             Log.e(TAG, "Error in syncUserGroups (get_my_groups)", e)
+        } finally {
+            syncGroupsMutex.unlock()
         }
     }
 
     /**
      * Hydrates the `groups` section returned by `app_bootstrap` (same shape as `get_my_groups`).
+     * Buffers rows in memory if the encrypted local database has not unlocked yet so startup
+     * persists them instead of issuing a duplicate `get_my_groups` RPC.
      */
     suspend fun applyBootstrapGroupsJson(context: Context, myUserId: String, rawJson: String?): Boolean = withContext(Dispatchers.IO) {
         val trimmed = rawJson?.trim().orEmpty()
         if (trimmed.isBlank()) return@withContext false
         if (myUserId.isBlank()) return@withContext false
-        if (trimmed == "null") {
-            persistGroupRows(myUserId, emptyList(), emptySet())
+        val rows: List<com.example.MyGroupRow> = if (trimmed == "null") {
+            emptyList()
+        } else {
+            try {
+                val listType = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.MyGroupRow::class.java)
+                val adapter = com.example.data.AppBootstrapHelper.moshi.adapter<List<com.example.MyGroupRow>>(listType)
+                adapter.fromJson(trimmed) ?: return@withContext false
+            } catch (_: Exception) {
+                return@withContext false
+            }
+        }
+        lastGroupsSyncUid = myUserId
+        lastGroupsSyncAtMs = System.currentTimeMillis()
+        if (database == null) {
+            pendingBootstrapGroups = myUserId to rows
             return@withContext true
         }
-        return@withContext try {
-            val listType = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.MyGroupRow::class.java)
-            val adapter = com.example.data.AppBootstrapHelper.moshi.adapter<List<com.example.MyGroupRow>>(listType)
-            val rows = adapter.fromJson(trimmed) ?: return@withContext false
-            persistGroupRows(myUserId, rows, emptySet())
-            true
-        } catch (_: Exception) {
-            false
-        }
+        pendingBootstrapGroups = null
+        persistGroupRows(myUserId, rows, emptySet())
+        true
     }
 
     private suspend fun persistGroupRows(
@@ -920,7 +990,7 @@ object GroupChatRepository {
             database?.groupConversationDao()?.insertOrUpdate(localGroup)
 
             VoiceRoomRealtimeManager.subscribeGroupRealtime(groupId)
-            syncUserGroups(context)
+            syncUserGroups(context, force = true)
             getGroupOverview(context, groupId)
             syncMissedGroupEvents(context, groupId)
 
@@ -964,7 +1034,7 @@ object GroupChatRepository {
             if (resp.isSuccessful) {
                 database?.groupConversationDao()?.updateStatus(targetGroupId, "joined")
                 VoiceRoomRealtimeManager.subscribeGroupRealtime(targetGroupId)
-                syncUserGroups(context)
+                syncUserGroups(context, force = true)
                 getGroupOverview(context, targetGroupId)
                 fetchAndProcessPendingGroupMessages(context)
                 Result.success(Unit)
@@ -995,7 +1065,7 @@ object GroupChatRepository {
 
             if (resp.isSuccessful) {
                 database?.groupConversationDao()?.deleteGroup(targetGroupId)
-                syncUserGroups(context)
+                syncUserGroups(context, force = true)
                 Result.success(Unit)
             } else {
                 val err = resp.errorBody()?.string()
@@ -1167,7 +1237,7 @@ object GroupChatRepository {
             if (resp.isSuccessful) {
                 getGroupOverview(context, cleanGroupId)
                 syncMissedGroupEvents(context, cleanGroupId)
-                syncUserGroups(context)
+                syncUserGroups(context, force = true)
                 _liveGroupUpdates.tryEmit(cleanGroupId)
                 Result.success(Unit)
             } else {
@@ -1210,7 +1280,7 @@ object GroupChatRepository {
 
             if (resp.isSuccessful) {
                 getGroupOverview(context, cleanGroupId)
-                syncUserGroups(context)
+                syncUserGroups(context, force = true)
                 _liveGroupUpdates.tryEmit(cleanGroupId)
                 Result.success(Unit)
             } else {
@@ -1519,7 +1589,7 @@ object GroupChatRepository {
 
             if (resp.isSuccessful) {
                 getGroupOverview(context, cleanGroupId)
-                syncUserGroups(context)
+                syncUserGroups(context, force = true)
                 _liveGroupUpdates.tryEmit(cleanGroupId)
                 Result.success(Unit)
             } else {
@@ -1573,7 +1643,7 @@ object GroupChatRepository {
             if (resp.isSuccessful) {
                 database?.groupConversationDao()?.deleteGroup(cleanGroupId)
                 database?.groupMessageDao()?.clearGroupMessages(cleanGroupId)
-                syncUserGroups(context)
+                syncUserGroups(context, force = true)
                 Result.success(Unit)
             } else {
                 val err = resp.errorBody()?.string()
@@ -1600,7 +1670,7 @@ object GroupChatRepository {
             if (resp.isSuccessful) {
                 database?.groupConversationDao()?.deleteGroup(cleanGroupId)
                 database?.groupMessageDao()?.clearGroupMessages(cleanGroupId)
-                syncUserGroups(context)
+                syncUserGroups(context, force = true)
                 Result.success(Unit)
             } else {
                 val err = resp.errorBody()?.string()
@@ -1625,7 +1695,7 @@ object GroupChatRepository {
             )
 
             if (resp.isSuccessful) {
-                syncUserGroups(context)
+                syncUserGroups(context, force = true)
                 Result.success(Unit)
             } else {
                 val err = resp.errorBody()?.string()
@@ -1673,7 +1743,7 @@ object GroupChatRepository {
             if (resp.isSuccessful) {
                 database?.groupConversationDao()?.deleteGroup(cleanGroupId)
                 database?.groupMessageDao()?.clearGroupMessages(cleanGroupId)
-                syncUserGroups(context)
+                syncUserGroups(context, force = true)
                 Result.success(Unit)
             } else {
                 val err = resp.errorBody()?.string()
@@ -1920,7 +1990,7 @@ object GroupChatRepository {
             val groupId = json.optString("group_id").ifBlank { json.optString("id") }
             val status = json.optString("status", "joined").lowercase()
 
-            syncUserGroups(context)
+            syncUserGroups(context, force = true)
             if (groupId.isNotBlank() && status == "joined") {
                 VoiceRoomRealtimeManager.subscribeGroupRealtime(groupId)
                 getGroupOverview(context, groupId)
@@ -2811,7 +2881,7 @@ object GroupChatRepository {
         // Auto-fetch unknown groups using get_my_groups RPC
         var localGroup = db.groupConversationDao().getGroup(groupId)
         if (localGroup == null) {
-            syncUserGroups(context)
+            syncUserGroups(context, force = true)
             localGroup = db.groupConversationDao().getGroup(groupId)
             if (localGroup == null) {
                 db.inboxFailureDao().insertFailure(

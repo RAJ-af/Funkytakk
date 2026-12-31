@@ -1340,7 +1340,7 @@ class MainActivity : FragmentActivity() {
 
         if (kind == "support_chat" || navigateTo == "support_chat") {
             pendingNavigateTo = "support_chat"
-            com.example.SupportChatManager.fetchSupportSession(applicationContext)
+            com.example.SupportChatManager.fetchSupportSession(applicationContext, force = true)
             intent.removeExtra("from_push")
             intent.removeExtra("kind")
             intent.removeExtra("navigate_to")
